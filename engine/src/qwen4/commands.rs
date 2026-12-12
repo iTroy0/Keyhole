@@ -686,6 +686,10 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
     }
     let t0 = Instant::now();
     let logits = m.batch(&prompt, false)?;
+    // --foresight OUT.bin: h′, the picks and VRAM's experts of every written position (foresight.rs);
+    // the record from here on, the prompt read as without it.
+    let mut foresight = file("--foresight").map(|p| super::foresight::Foresight::create(&p, &m, prompt.len())).transpose()?;
+    m.record = foresight.is_some();
     let written_only = file("--learn-written");
     let mut learned: Vec<u16> = m.routed.iter().filter(|_| written_only.is_none()).map(|&e| e as u16).collect();
     let (prompt_s, prompt_stats) = (t0.elapsed().as_secs_f64(), std::mem::take(&mut m.stats));
@@ -721,6 +725,7 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
     let mut firsts: Vec<(usize, f64, usize, usize)> = vec![];
     while run < tokens {
         let token = written[run];
+        let traced = foresight.as_ref().map(|_| (m.vram_held(), m.pos)); // VRAM's experts as the pass begins
         if greedy {
             m.write_most_likely(token, &mut |best| {
                 run += 1;
@@ -740,12 +745,19 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
             })?;
         }
         learned.extend(m.routed.iter().map(|&e| e as u16));
+        if let (Some(f), Some((held, first))) = (foresight.as_mut(), traced) {
+            f.pass(&m, &held, first, |p| if p < prompt.len() { prompt[p] } else { written[p - prompt.len()] })?;
+        }
         while firsts.len() < FIRSTS.len() && run >= FIRSTS[firsts.len()] {
             let s = &m.stats;
             firsts.push((run, t0.elapsed().as_secs_f64(), s.from_vram, s.from_vram + s.from_ram + s.from_ssd));
         }
     }
     let written_s = t0.elapsed().as_secs_f64();
+    if let Some(f) = foresight.take() {
+        f.finish()?;
+        m.record = false;
+    }
     if let Some(path) = learn.or(written_only.as_deref()) {
         Trace::write_wide(path, m.layers, m.used, m.experts, &learned)?;
     }
@@ -920,6 +932,7 @@ pub fn command(args: &[String]) -> io::Result<()> {
             eprintln!("       engine run MODEL.gguf WARM.bin PROMPT.bin [--tokens N] [--ctx N] [--learn OUT.bin]  the prompt's tokens (u32 each) in batches, then N more");
             eprintln!("       engine dump MODEL.gguf WARM.bin SEQS.bin OUT.bin --head HEAD.gguf [--batch N]   for every position of each sequence, the");
             eprintln!("              model's residual (what the head reads, and the output layer's input), for training a head (lab/headtrain.py)");
+            eprintln!("              [--foresight OUT.bin]  h′, picks and VRAM's experts of every written position, for lab/foresight.py (slower: not for speeds)");
             eprintln!("              [--learn-written OUT.bin]  the routing of the written tokens alone, for a warm-up of what the model writes (then: --warm-written)");
             eprintln!("              [--save RUN.bin | --follow RUN.bin]   keep the run, or write a kept run's tokens and say how far from its logits");
             eprintln!("              [--temperature T] [--top-p P] [--top-k K] [--seed S]   each written token drawn as the server draws (sampling.rs), from seed S (1)");

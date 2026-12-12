@@ -503,6 +503,7 @@ mod times; // where the time goes
 mod commands; // the engine's commands
 mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM (KEYHOLE_KVRAM)
+mod foresight; // run --foresight: h′, picks and VRAM's experts of every written position, for lab/foresight.py
 
 use layout::{spare, reach, below, slot_sizes, deal_by_size, spare_slots, vacate, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
 use encode::{enc, Ahead, Enc, Made, dispatch};

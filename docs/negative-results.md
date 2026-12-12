@@ -45,6 +45,7 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | The driver's command memory made at the load for fewer encoders | measured | lost | 80 encoders' blocks (161.5 MB): grew by 178 MB; 110 (224.4 MB): by 43 | 2026-12-08 |
 | The encoders made at the load with a dispatch that binds | measured | no gain | 42 MB for 43 | — |
 | No runs made ahead, for less command memory | measured | lost | 253 MB for 352 | — |
+| A learned guess of a token's misses, from h′ | replayed | no gain | 39.2% of the misses with four a layer, a layer ahead; a token ahead no better than the picks now | 2026-12-11 |
 
 ### Fewer bits
 
@@ -237,7 +238,7 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 One line an area; every entry is below, in the order listed. Overturned ones are marked.
 
 - [Reading from the drive](#reading-from-the-drive): reading ahead on the next layer's router; one-piece experts; guessing misses from the last token; reading ahead the runners-up; five reads in flight; ordinary stores for the moves' leavers; a deeper line for a short prompt's pieces; counting an expert as held a token late.
-- [What RAM and VRAM hold](#what-ram-and-vram-hold): rules for what leaves RAM; the router's scores as worth; a warm-up from the served text; a table of experts picked together; the processor's cache as a tier (priced, then built); leaving out the lightest experts; one benchmark for every question; fewer moves, and 8 moves in exact mode (Flash-Next's; Qwen4-35B-A3B's 4-bit-experts file moves 8 since 2026-12-06); shared batch buffers; the moves that arrive late packed at once on their own thread, and 16 of them a step; the cache as a tier on Qwen4-35B-A3B by a layer's lately used experts; a pair's first piece's moves arriving late; the driver's command memory made at the load for fewer encoders, or with a dispatch that binds; no runs made ahead, for less command memory.
+- [What RAM and VRAM hold](#what-ram-and-vram-hold): rules for what leaves RAM; the router's scores as worth; a warm-up from the served text; a table of experts picked together; the processor's cache as a tier (priced, then built); leaving out the lightest experts; one benchmark for every question; fewer moves, and 8 moves in exact mode (Flash-Next's; Qwen4-35B-A3B's 4-bit-experts file moves 8 since 2026-12-06); shared batch buffers; the moves that arrive late packed at once on their own thread, and 16 of them a step; the cache as a tier on Qwen4-35B-A3B by a layer's lately used experts; a pair's first piece's moves arriving late; the driver's command memory made at the load for fewer encoders, or with a dispatch that binds; no runs made ahead, for less command memory; a learned guess of a token's misses.
 - [Fewer bits](#fewer-bits): all fixed weights in 4 bits; 3-bit experts in RAM; the output matrix in two steps, in the lab and with a bound by proof; GPTQ-style rounding; 8-bit experts beside 4-bit ones; `qwen-lean` as the default; Q4_0 or a table of levels; lossless packing; factored experts; the fixed weights and experts coded without loss (UD-IQ4_XS).
 - [Several tokens a pass](#several-tokens-a-pass): **the drafting head in the default mode (overturned on 2026-11-30: the default mode now takes it)**; a lighter head; drafts copied from the context; more drafts a pass; the head's output over a list as the default; the next layer's mask before B's experts; B computing A's experts first; drafts coupled to the sampler's draw; drafts kept by rejection sampling; drafts by the draw's number; the head's list with the tokens the model writes; a pass past 8 positions; block verification of a drawn chain; copies by counts, across sessions, or over the head's chain.
 - [The mode that never waits](#the-mode-that-never-waits): waiting less than for the heaviest missing pick; other stand-ins; never waiting on Qwen4-35B-A3B; its experts in mapped VRAM; drafts copied from the context.
@@ -392,6 +393,15 @@ One line an area; every entry is below, in the order listed. Overturned ones are
   tokens and a reply of 1,500): the reply grew the engine's VRAM by 253 MB for 352. The runs made
   ahead were a third of it; the rest was each encoder keeping the most it ever made, which command
   buffers of three layers fixed (99 MB over the reply). Runs made ahead stay.
+- **A learned guess of a token's misses, from h′** (replayed, 2026-12-11: `engine run ... --foresight`
+  and `lab/foresight.py` on two traces of UD-IQ4_XS on an RX 9070 XT without the head, 1,500 written
+  positions, the last 375 held out). A linear probe and a two-layer MLP a layer, on h′ and the picks, rank
+  the experts VRAM does not hold; VRAM held 94 to 96% of the picks, 0.3 misses a layer a token. The next
+  token's misses: with sixteen a layer the linear probe names 33.4%, the MLP 28.9%, the experts picked now
+  35.6%. The same token's at the next layer (the cache tier's horizon): the linear probe 39.2% with four a
+  layer, under the next layer's router run one layer early (48 to 51%, above), and 60.6% with sixteen, under
+  the 70% the tier needs, for 47 MB of weights read a token. The probes overfit on so few positions; more
+  traces of more kinds of text before it comes back. (`results/foresight.md`.)
 
 ## Fewer bits
 
