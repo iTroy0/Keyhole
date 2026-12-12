@@ -299,7 +299,7 @@ pub fn bench(pos: usize, rounds: usize) {
     let markers = [
         "    // The first round: every score's first digit",
         "    tallied(r);\n    workgroupBarrier();\n    find(lane, BINS, BUDGET);",
-        "    let fits = many <= CAP;",
+        "    let fits = many <= cap;",
         "    var lo = d1 << 19u;",
         "    if (lane == 0u) {\n        quick = ",
     ];

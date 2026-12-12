@@ -410,6 +410,7 @@ impl Qwen4 {
         let attend_class = make("attention", class_source.clone());
         // KEYHOLE_KVRAM (kvram.rs): the cache's kernels, from the attention's own sources.
         let kv_slots = super::kvram::asked(ctx);
+        super::kvram::long_check(&gpu.device.limits(), ctx, blocks, kv_slots, kv * dim * if kv16 { 2 } else { 4 })?; // past 262,144 positions: what grows with the context fits the card
         let kv_kernels = kv_slots.map(|slots| {
             let sources = [prep_source.clone(), scores_source.clone(), attend_source.clone(), class_source.clone(), group_source.clone()];
             super::kvram::Kernels::make(&mut make, sources, [attend_scores, attend, attend_class, attend_group], blocks, ctx, slots, 4 * kv * dim * if kv16 { 2 } else { 4 } / 16)
@@ -461,7 +462,7 @@ impl Qwen4 {
         let [head_idx_prep, head_idx_pool] = [k::idx_prep(), k::idx_pool()].map(|source| make("indexer", (source, vec![("EPS", eps), ("RAW_RING", f(head_ring))])));
         let score_row = k::score_row(ctx); // blocks a position's row of the indexer's scores holds
         let idx_scores = make("indexer", (k::idx_scores(), vec![("BUDGET", f(blocks)), ("ROW", f(score_row))]));
-        let idx_select = make("indexer", (k::idx_select(), vec![("BUDGET", f(blocks)), ("ROW", f(score_row))]));
+        let idx_select = make("indexer", (k::idx_select_rows(score_row), vec![("BUDGET", f(blocks)), ("ROW", f(score_row))])); // its array sized in the source for the context's rows
         // A batch's piece's scores (k::idx_scores_long): IDX_SCORES's words for a fraction of its
         // reads and workgroups. KEYHOLE_LONG_SCORES=0: IDX_SCORES for every run, as before.
         let idx_scores_long = (std::env::var("KEYHOLE_LONG_SCORES").as_deref() != Ok("0")).then(|| make("indexer", (k::idx_scores_long(), vec![("BUDGET", f(blocks)), ("ROW", f(score_row))])));

@@ -216,12 +216,26 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 /// a token at 131,000 positions; this way 0.18; `kbench indexer`.) One workgroup of WG threads
 /// per position of the run; a position within the budget is left alone (ATTEND reads every
 /// position for it). Dispatch (count).
+///
+/// Its workgroup memory is one array (`hist`) of POOL words beside `counts`: 32,688 bytes up to a
+/// context of about 780,000 positions, under the 32 KB the RX 9070 XT's driver gives
+/// (`maxComputeSharedMemorySize`), where the first round's bins, the bitmap, the bin's kept
+/// scores and their blocks each had an array of their own: 36.9 KB and ctx / 32 bytes more, 45.1 KB
+/// at 262,144 and 53.3 KB at 524,288. The first round's 4,096 bins are done with before the
+/// bitmap (from MARKS) is cleared and the scores are kept; the later rounds take the first 1,024
+/// bins; the kept scores and their blocks follow the bitmap, as many as the rest of POOL holds up
+/// to CAP: CAP itself (2,048) up to a row of 64,512 blocks (some 258,000 positions), 2,032 at
+/// 262,144, 1,008 at 524,288 (a bin of more takes the way that reads the scores again). Nothing
+/// else changed: the same blocks are chosen and written in the same order (`kbench indexer`,
+/// results/kv-ram.md, "Past 262,144 in the engine").
 const IDX_SELECT: &str = r#"
 override BUDGET: u32;
 override ROW: u32;           // blocks a row of `scores` holds, a multiple of 64
-override CAP: u32 = 2048u;   // scores of the first digit's bin that workgroup memory holds
+override CAP: u32 = 2048u;   // scores of the first digit's bin that workgroup memory holds at most
 const WG = 1024u;            // threads
 const BINS = 4096u;          // the first digit: bits 30 to 19 (a score's sign bit is 0)
+const POOL = POOL_WORDSu;    // `hist`'s words (idx_select_rows)
+const MARKS = 1024u;         // where in `hist` the bitmap is: past the later rounds' 1,024 bins
 const LOW = 0x7ffffu;        // the bits below it
 const AHEAD = 8u;            // loads a thread asks for at once
 
@@ -229,10 +243,10 @@ const AHEAD = 8u;            // loads a thread asks for at once
 @group(0) @binding(1) var<storage, read> scores: array<vec4<u32>>;   // [position][ROW / 4]: each block's score, as bits (IDX_SCORES)
 @group(0) @binding(2) var<storage, read_write> chosen: array<u32>;   // [position][BUDGET]
 
-var<workgroup> hist: array<atomic<u32>, BINS>;        // a round's scores by digit
-var<workgroup> held: array<u32, CAP>;                 // the low bits of the scores in the first digit's bin
-var<workgroup> held_at: array<u32, CAP>;              // and their blocks
-var<workgroup> marks: array<atomic<u32>, ROW / 32u>;  // the chosen blocks, a bit each
+// A round's scores by digit; once the first round is done, from MARKS the chosen blocks, a bit each
+// (ROW / 32 words), and after them the low bits of the scores in the first digit's bin (`held`),
+// then their blocks (`held_at`).
+var<workgroup> hist: array<atomic<u32>, POOL>;
 var<workgroup> counts: array<u32, WG>;
 var<workgroup> digit: vec3<u32>;                      // a round's digit, how many are above it, how many at it
 var<workgroup> kept: atomic<u32>;                     // how many `held` has
@@ -291,7 +305,7 @@ fn tallied(r: vec2<u32>) {
 }
 
 fn mark(b: u32) {
-    atomicOr(&marks[b / 32u], 1u << (b % 32u));
+    atomicOr(&hist[MARKS + b / 32u], 1u << (b % 32u));
 }
 
 // The first digits of quad q's scores, those of blocks below `blocks`.
@@ -303,8 +317,9 @@ fn first_digits(r: ptr<function, vec2<u32>>, q: u32, blocks: u32, v: vec4<u32>) 
     }
 }
 
-// Of quad q's scores, those above the bin d1 marked, those in it kept.
-fn keep(q: u32, blocks: u32, d1: u32, v: vec4<u32>) {
+// Of quad q's scores, those above the bin d1 marked, those in it kept: their low bits from
+// `held`, their blocks `cap` words on.
+fn keep(q: u32, blocks: u32, d1: u32, v: vec4<u32>, held: u32, cap: u32) {
     for (var c = 0u; c < 4u; c++) {
         let d = v[c] >> 19u;
         if (4u * q + c < blocks && d >= d1) {
@@ -312,8 +327,8 @@ fn keep(q: u32, blocks: u32, d1: u32, v: vec4<u32>) {
                 mark(4u * q + c);
             } else {
                 let k = atomicAdd(&kept, 1u);
-                held[k] = v[c] & LOW;
-                held_at[k] = 4u * q + c;
+                atomicStore(&hist[held + k], v[c] & LOW);
+                atomicStore(&hist[held + cap + k], 4u * q + c);
             }
         }
     }
@@ -356,9 +371,6 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     for (var i = lane; i < BINS; i += WG) {
         atomicStore(&hist[i], 0u);
     }
-    for (var i = lane; i < ROW / 32u; i += WG) {
-        atomicStore(&marks[i], 0u);
-    }
     if (lane == 0u) {
         atomicStore(&kept, 0u);
     }
@@ -382,7 +394,14 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     var left = BUDGET - digit.y; // of the first digit's bin, how many are chosen
     let many = digit.z;
     workgroupBarrier(); // all have read digit before it is written again
-    let fits = many <= CAP;
+    // The first round's bins are done with: the bitmap, then the bin's scores and blocks.
+    for (var i = lane; i < ROW / 32u; i += WG) {
+        atomicStore(&hist[MARKS + i], 0u);
+    }
+    let held = MARKS + ROW / 32u;
+    let cap = min(CAP, (POOL - min(held, POOL)) / 2u);
+    workgroupBarrier();
+    let fits = many <= cap;
     if (fits) {
         // The blocks above the bin are chosen; the bin's scores are kept.
         for (var base = 0u; base < quads; base += AHEAD * WG) {
@@ -391,7 +410,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
                 v[i] = scores[row + min(base + i * WG + lane, quads - 1u)];
             }
             for (var i = 0u; i < AHEAD; i++) {
-                keep(base + i * WG + lane, blocks, d1, v[i]);
+                keep(base + i * WG + lane, blocks, d1, v[i], held, cap);
             }
         }
     }
@@ -409,7 +428,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
         if (fits) {
             let want = (lo & LOW) >> top;
             for (var i = lane; i < many; i += WG) {
-                let v = held[i];
+                let v = atomicLoad(&hist[held + i]);
                 if (v >> top == want) {
                     tally(&r, (v >> sh) & mask);
                 }
@@ -438,8 +457,8 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     }
     if (workgroupUniformLoad(&quick) == 1u) {
         for (var i = lane; i < many; i += WG) {
-            if (held[i] >= (lo & LOW)) {
-                mark(held_at[i]);
+            if (atomicLoad(&hist[held + i]) >= (lo & LOW)) {
+                mark(atomicLoad(&hist[held + cap + i]));
             }
         }
         workgroupBarrier();
@@ -450,11 +469,11 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
         let w1 = min(w0 + per, words);
         var mine = 0u;
         for (var w = w0; w < w1; w++) {
-            mine += countOneBits(atomicLoad(&marks[w]));
+            mine += countOneBits(atomicLoad(&hist[MARKS + w]));
         }
         var out = at * BUDGET + before(lane, mine);
         for (var w = w0; w < w1; w++) {
-            var m = atomicLoad(&marks[w]);
+            var m = atomicLoad(&hist[MARKS + w]);
             while (m != 0u) {
                 chosen[out] = w * 32u + firstTrailingBit(m);
                 out += 1u;
@@ -518,8 +537,26 @@ pub fn idx_scores() -> String {
     [POS, DOT4, IDX_SCORES].concat()
 }
 
+/// IDX_SELECT for rows of up to 195,584 blocks (`SELECT_POOL`; a context of some 780,000).
 pub fn idx_select() -> String {
-    [POS, IDX_SELECT].concat()
+    idx_select_rows(0)
+}
+
+/// Words of IDX_SELECT's one array of workgroup memory: with `counts` (4,096 bytes) and its three
+/// small variables 32,688 bytes, under the RX 9070 XT's 32 KB, while the bitmap of a row's blocks
+/// and the first round's bins leave it room (a row of up to 195,584 blocks, a context of some
+/// 780,000); past that the bitmap and 1,024 bins, and the kernel's workgroup memory grows with the
+/// row (qwen4/kvram.rs `long_check` says where a card no longer holds it).
+pub const SELECT_POOL: usize = 7_136;
+
+/// IDX_SELECT for rows of up to `row` blocks (a context of 4 `row`): its array sized in the source
+/// (`SELECT_POOL` words, or the bitmap and the later rounds' bins where they take more), so that no
+/// array is sized by an override (naga 24, which wgpu 24 compiles a kernel with, panics where an
+/// override's array comes out as a type the kernel has already: the bitmap at 524,288 positions,
+/// as large as the first round's bins).
+pub fn idx_select_rows(row: usize) -> String {
+    let words = SELECT_POOL.max(1024 + row.div_ceil(32));
+    [POS, &IDX_SELECT.replace("POOL_WORDS", &words.to_string())].concat()
 }
 
 /// Blocks a row of IDX_SCORES's `scores` holds for a context of `ctx` positions.

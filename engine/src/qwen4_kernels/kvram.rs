@@ -419,6 +419,27 @@ pub fn resolve(slots: usize) -> String {
     [POS, &RESOLVE.replace("PER_SLOTS", &slots.div_ceil(1024).to_string())].concat()
 }
 
+/// `resolve` for contexts past 262,144 (qwen4/kvram.rs `LONG`), its bitmap of the context's blocks
+/// (`need`) sized in the source, `words` words, where `resolve` sizes it by WORDS: naga 24 panics
+/// where an override's array comes out as a type the kernel has already, as `need` does `hist`'s at
+/// 4,096 words, a context of 524,288. And `hist` is that same array: the bitmap is read for the last
+/// time when the blocks without a slot are listed, and `hist` is used only after, to rank the slots
+/// when the queue is made again, so it is zeroed there. The kernel's workgroup memory is then the
+/// larger of the two, not their sum: 20.6 KB at 524,288 where it would be 36.9, more than the 32 KB
+/// the RX 9070 XT's driver gives. What it computes is as before.
+pub fn resolve_words(slots: usize, words: usize) -> String {
+    let mut source = resolve(slots);
+    let mut swap = |from: &str, to: &str| {
+        assert_eq!(source.matches(from).count(), 1, "resolve no longer has {from:?}");
+        source = source.replacen(from, to, 1);
+    };
+    swap("var<workgroup> need: array<atomic<u32>, WORDS>; // the run's blocks, a bit each\n", &format!("var<workgroup> need: array<atomic<u32>, {}u>; // the run's blocks, a bit each; after they are listed, the free slots by rank (`hist`)\n", words.max(4096)));
+    swap("var<workgroup> hist: array<atomic<u32>, 4096>;  // the free slots by rank\n", "");
+    swap("    for (var i = lane; i < 4096u; i += WG) {\n        atomicStore(&hist[i], 0u);\n    }\n", "");
+    swap("            given = 0u;\n            let sper", "            given = 0u;\n            for (var i = lane; i < 4096u; i += WG) {\n                atomicStore(&hist[i], 0u);\n            }\n            workgroupBarrier();\n            let sper");
+    source.replace("&hist[", "&need[")
+}
+
 /// The blocks `resolve` listed moved over the card's link, keys and values: the one a slot held
 /// to its slot in the pool, and the one coming in from its slot there, both read before either is
 /// written (they may share the pool's slot). GROUPS workgroups, each listed block by one of them in
