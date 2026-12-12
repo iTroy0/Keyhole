@@ -127,5 +127,6 @@ export const effort = (e, context) => `Thinking up to ${(reply(context, e) / 2).
  *  Qwen3.8-Flash-Next's default mode's measure, or a mode of another model's own. */
 export const context = (n, e, mode) => {
     return `Replies up to ${reply(n, e).toLocaleString("en-US")} tokens` // no speed here: the Start page gives none (the Engine screen shows this PC's)
-        + (n > 131072 ? "; the attention's keys and values in 16 bits, to fit VRAM: a little further from exact" : "");
+        + (n > 131072 ? "; the attention's keys and values in 16 bits, to fit VRAM: a little further from exact" : "")
+        + (n > 262144 ? "; the old ones in RAM, 9 GB of the RAM for experts" : "");
 };

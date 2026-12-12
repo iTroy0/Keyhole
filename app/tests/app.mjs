@@ -148,14 +148,18 @@ try {
     const before = fs.readFileSync(path.join(home, "settings", "settings.json"), "utf8"); // this PC's context and RAM settled into it at the first run
     assert.ok(JSON.parse(before).context > 0 && JSON.parse(before).ramGb >= 8, before);
     const bad = [{ mode: "qwen; touch " + mark }, { mode: "$(touch " + mark + ")" }, { mode: "qwen", context: "32768; touch " + mark }, { mode: "qwen", context: `a[$(touch ${mark})]` }, { mode: "qwen", context: 12345 }, { mode: "qwen", context: 262144 },
+        { mode: "qwen4-35b-exact", context: 524288 }, { mode: "qwen4-35b", context: 524288 },
         { mode: "qwen", effort: "$(touch " + mark + ")" }, { mode: "qwen", folder: "relative/folder" }, { mode: "qwen", folder: path.join(home, "no such folder") }, { mode: "qwen", folder: work + "\n" }, { mode: "nothing" }];
     for (const b of bad) assert.strictEqual((await post("/api/app/start", { folder: work, ...b })).status, 400, JSON.stringify(b));
     for (const set of [{ context: "65536 && touch x" }, { effort: ["low"] }, { look: "<b>" }, { asks: "yes" }, { nothing: 1 }, { folder: "C:" }]) assert.strictEqual((await post("/api/app/settings", { set })).status, 400, JSON.stringify(set));
     await sleep(300);
     assert.deepStrictEqual([fs.existsSync(mark), starts().length, state.app.phase, fs.readFileSync(path.join(home, "settings", "settings.json"), "utf8")], [false, 0, "idle", before]); // the settings untouched
-    // A context of 262,144 is Qwen4-35B-A3B's alone (above: refused for qwen), with its keys and values in 16 bits there.
-    assert.deepStrictEqual([state.app.contextsOf.qwen.at(-1), state.app.contextsOf["qwen4-35b-q4"].at(-1)], [131072, 262144]);
+    // A context of 262,144 is Qwen4-35B-A3B's alone (above: refused for qwen), with its keys and values in 16 bits there;
+    // 524,288 its exact modes' of the files in 4 to 6 bits alone (above: refused for the 8-bit file, in both its modes).
+    assert.deepStrictEqual(["qwen", "qwen4-35b-q4", "qwen4-35b-iq4xs", "qwen4-35b-unc", "qwen4-35b-exact", "qwen4-35b-unc-q8", "qwen4-35b"].map(word => state.app.contextsOf[word].at(-1)),
+        [131072, 524288, 524288, 524288, 262144, 262144, 262144]);
     assert.deepStrictEqual([131072, 262144].map(n => plan("qwen4-35b-exact", { KEYHOLE_CTX: String(n) }, repo).env.KEYHOLE_KV16), [undefined, "1"]);
+    assert.deepStrictEqual(["KEYHOLE_KV16", "KEYHOLE_KVRAM"].map(name => plan("qwen4-35b-iq4xs", { KEYHOLE_CTX: "524288" }, repo).env[name]), ["1", "1"]);
     // Past 131,072 Qwen4-35B-A3B's exact modes keep the old positions' keys and values in RAM (KEYHOLE_KVRAM), unless the
     // settings' switch says 0; the never-waiting mode does not (here an empty file stands in for the one made on this PC).
     const made = STARTS.find(s => s.word === "qwen4-35b-q4").file, stand = path.join(home, "kvram-models");

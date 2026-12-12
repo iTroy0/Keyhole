@@ -16,7 +16,7 @@ after this section gives each section's standing.
   (every matrix F16, rows of 2,048; [section 14](#14-f16-matrices-as-stored-and-qwen4-35b-a3bs-vision-part-2026-12-04)),
   which serves its uncensored copy too. Every launcher word of either model gives the engine `--vision FILE` where the
   file is there and the model is served (the app, Claude Code, `serve.sh`; not `chat.sh`'s own chat in the terminal),
-  unless `KEYHOLE_VISION=0` or the app's setting "Pictures" is off. Exact and never waiting alike: a picture's rows
+  unless `KEYHOLE_VISION=0` or the app's setting "Vision" is off. Exact and never waiting alike: a picture's rows
   enter the text model at its embedding and every layer after is the same ([section 6](#6-into-the-text-model)).
 - **What a request may hold** (`look`, `picture_text`): a picture in a user's message or in a tool's result, as the
   Messages API's `image` block with a base64 source (how Claude Code sends a Read of a picture file) or as chat

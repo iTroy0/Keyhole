@@ -63,6 +63,7 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 | `qdrive.py` | what never waiting reads from the drive behind a written token, how much of it is wasted, and what a faster token leaves the drive |
 | `qcache.py` | the processor's cache as a tier: how well a guess names the experts the CPU will compute |
 | `qcachetrace.py` | the same question on a run's recorded routing (`engine run --learn`), with the engine's rule for what VRAM holds replayed: the layer's lately used RAM experts as the guess |
+| `foresight.py` | whether a small network on h′ could name a written token's misses (the picks VRAM does not hold) a token or a layer ahead, on traces of `engine run --foresight` (`results/foresight.md`: no gain) |
 | `qlookup.py` | drafts copied from the context: what a checking pass would have accepted |
 | `qparts.py` | where two traces of the engine (`KEYHOLE_TRACE`) first part in their picks, and whether it is a tie |
 | `tiersim.py` | a routing trace replayed through this PC's tiers, for gpt-oss (whose engine is gone: kept as it was, a text the Qwen sessions read) |

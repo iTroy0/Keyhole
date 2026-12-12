@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### The engine (`engine/`)
+
+- **Contexts past 262,144.** The engine loads a context past 262,144 positions: naga no longer panics at 524,288;
+  the indexer's choice takes 32,688 bytes of workgroup memory at every context up to some 780,000 (it took 36.9 to
+  45.1 KB up to 262,144, more than the 32 KB the RX 9070 XT's and the RX 7900 GRE's drivers give); `KEYHOLE_KVRAM` is
+  on by itself past 262,144; and the load names the largest context that fits where one does not. The same blocks
+  are chosen, and every gate prints the hash it printed. On the reference PC a prompt of 280,000 tokens at 524,288
+  was read at 1,337.90 tok/s and written after at 120.98, 0 faults (`results/kv-ram.md`, "Past 262,144 in the
+  engine"). Contributed by Sharkjpg (pull request #3).
+- **`run --foresight`**: every written position's h′, picks and the experts VRAM held, for `lab/foresight.py`, which
+  asks whether a small network could name a token's misses ahead: not with h′ alone (`results/foresight.md`). Off
+  unless given. Contributed by Sharkjpg (pull request #4).
+
+### The app (`app/`)
+
+- **A context of 524,288** ("512k tokens") for Qwen4-35B-A3B's exact modes of the files in 4 to 6 bits, chosen by
+  hand: the old positions' keys and values in RAM, 9.06 GB of the RAM for experts there, so that a file holds every
+  expert only with more RAM locked (the RAM row offers the figure). Not for the 8-bit files or the never-waiting mode.
+- **This PC's RAM figure past 131,072** counts the old keys and values the RAM holds and, past 262,144, the VRAM the
+  load reserves a position (`app/fit.mjs`): at 524,288 on a PC of 32 GB with a 16 GB card, 21 GB for UD-IQ4_XS where it
+  said 19. The figures up to 262,144 are as they were there.
+- **The Start page** shows the RAM's figure for the context chosen on it, before a start, and also has the **Vision**
+  switch and the mode's **LoRA adapter**, as the Settings screen has them.
+
+### Records
+
+- `docs/negative-results.md`: a learned guess of a token's misses (pull request #4), and a run that finds every block
+  in the cache stopping its slots' choice there, measured as too small (pull request #5); both by Sharkjpg.
+
 ## 0.1.10 (2026-12-12)
 
 Faster prompt reads, and a reply's calls shown as they are written. Writing is as in 0.1.9 (the code reply at 246.3 tok/s

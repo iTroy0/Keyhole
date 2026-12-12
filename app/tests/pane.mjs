@@ -345,9 +345,9 @@ try {
     await page.say("Show the site");
     await page.until(`/^Console 3 errors, 1 warning$/.test(document.querySelector(".console-count")?.textContent) && document.querySelector(".pane-status").textContent === "Live"`, "the page in the preview, loaded, its console counted");
     assert.deepStrictEqual(await page.run(`[document.activeElement.className, document.querySelector(".preview-frame").getAttribute("sandbox"), new URL(document.querySelector(".preview-frame").src).origin !== location.origin,
-        [...document.querySelectorAll(".preview-badge")].map(b => b.textContent), document.querySelector(".pane-view[aria-selected=true]").textContent, document.querySelector(".pane-status").textContent,
-        document.querySelector("[data-name=kept]")?.textContent]`),
-        ["box", "allow-scripts", true, ["Sandboxed", "Network off"], "Preview", "Live", `Kept from 127.0.0.1:${new URL(host.url).port}`]); // the network is off at each start: its fetch of the app's server was kept back
+        [...document.querySelectorAll(".preview-badge")].map(b => b.textContent), document.querySelector("[data-name=network]").textContent, document.querySelector("[data-name=network]").getAttribute("role"),
+        document.querySelector(".pane-view[aria-selected=true]").textContent, document.querySelector(".pane-status").textContent, document.querySelector("[data-name=kept]")?.textContent]`),
+        ["box", "allow-scripts", true, ["Sandboxed"], "Network off", "switch", "Preview", "Live", `Kept from 127.0.0.1:${new URL(host.url).port}`]); // the network is off at each start: its fetch of the app's server was kept back
     await page.run(`document.querySelector(".console-count").click()`);
     const lines = await page.run(`[...document.querySelectorAll(".console-line .console-text")].map(t => t.textContent)`);
     assert.ok(["the app's page is out of reach", "the app is out of reach", "kept dark"].every(l => lines.includes(l)) && lines.some(l => /textContent/.test(l)), lines.join(" | "));

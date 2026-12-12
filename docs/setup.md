@@ -298,7 +298,7 @@ first group from its settings, and a terminal can set any.
 
 | Variable | Read by | What it does | Unset |
 |---|---|---|---|
-| `KEYHOLE_CTX` | `chat.sh`, the app | the context; 262,144 only for the Qwen4-35B-A3B words | `chat.sh` 32,768; the app's "auto" (below) |
+| `KEYHOLE_CTX` | `chat.sh`, the app | the context; 262,144 only for the Qwen4-35B-A3B words, 524,288 in the app only for their exact words of the files in 4 to 6 bits | `chat.sh` 32,768; the app's "auto" (below) |
 | `KEYHOLE_MODELS` | `chat.sh`, the app | the folder that holds the model folders | `models/` beside the scripts |
 | `KEYHOLE_RAM_GB` | `chat.sh`, the app | the RAM locked for experts, in GB | `chat.sh`: 24; 16 for the 4- to 6-bit Qwen4-35B-A3B words, 17 for `qwen4-35b-q5kxl` and `qwen4-35b-q6kxl`, 21 for `qwen4-35b-q4km` and `qwen4-35b-q4kxl` past a context of 131,072 (results/quants.md, "The XL files" and "A context of 262,144 with 16-bit keys"). The app: what it reckons for this PC ([app.md](app.md), "Defaults from this PC") |
 | `KEYHOLE_HEAD=0` | `chat.sh`, the app | no drafting head: its VRAM goes to experts; exact modes write the same text slower | with it, where its file is |
@@ -357,7 +357,8 @@ GPU ([results/qwen-vram.md](../results/qwen-vram.md), section 3).
 ### Contexts
 
 [modes.md](modes.md), "Context", says what each context costs. The scripts' default is 32,768 tokens; the choices are
-32,768, 49,152, 65,536, 98,304 and 131,072, and 262,144 for Qwen4-35B-A3B's words (`app/settings.mjs`). The app's
+32,768, 49,152, 65,536, 98,304 and 131,072, 262,144 for Qwen4-35B-A3B's words, and 524,288 for its exact words of the
+files in 4 to 6 bits (`app/settings.mjs`). The app's
 "auto" is the longest context whose full keys and values in 32 bits fit in 45% of the card, never past 131,072
 (`app/fit.mjs`). Claude Code's longest reply is a quarter of the context (`code.sh`).
 

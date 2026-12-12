@@ -27,7 +27,7 @@ const contextsOf = (app, mode) => app.contextsOf?.[mode] ?? app.contexts ?? [];
 /** The chosen start's file in the app's catalog, this PC's defaults for it (app/fit.mjs), and the context a choice of 0
  *  ("auto") comes to. */
 const fileOf = (app, word) => (app.catalog ?? []).flatMap(m => m.files).find(f => f.modes.some(x => x.word === word));
-const autoOf = (app, word) => app.fits?.byFile?.[fileOf(app, word)?.id] ?? {};
+const autoOf = (app, word, ctx = 0) => (ctx && app.fitsAt?.[ctx]?.[fileOf(app, word)?.id]) || app.fits?.byFile?.[fileOf(app, word)?.id] || {};
 const ctxOf = (app, word, n) => n || autoOf(app, word).context || 32768;
 /** The files on this PC that a start can run, in the catalog's order, each with its model's name: the Start page's
  *  list. Null until the app has looked at the models' folder. */
@@ -37,7 +37,7 @@ const daily = file => (file.modes.find(m => !m.more) ?? file.modes[0]).word;
 /** The first start's line over the choices: the chosen file's size, this PC's card, and where its experts will be
  *  (app/fit.mjs). None before the app has read this PC. */
 function lede(app) {
-    const file = fileOf(app, draft.mode), item = (app.models ?? []).find(i => i.id === file?.id), f = autoOf(app, draft.mode), card = app.pc?.gpu?.bytes;
+    const file = fileOf(app, draft.mode), item = (app.models ?? []).find(i => i.id === file?.id), f = autoOf(app, draft.mode, ctxOf(app, draft.mode, draft.context)), card = app.pc?.gpu?.bytes;
     if (!file || !item || f.fits == null) return null;
     return `${file.id} is ${gb(item.size)}${card ? ` and this PC's card holds ${Math.round(card / 2 ** 30)} GB` : ""}: the engine keeps the experts it uses most in VRAM, `
         + (f.fits ? "the others in RAM, so no token reads the drive." : "more in RAM, and reads the rest from the drive when a token picks them.");
@@ -79,7 +79,7 @@ function leftOut(app, word) {
  *  a load at a longer one holds a little fewer (the IQ4_NL-experts file's: 5,400 at 32,768, 4,982 at 131,072). While
  *  the model loads, the tiers fill over the time this PC's last load took. */
 function shelf(app) {
-    const ctx = ctxOf(app, draft.mode, draft.context), key = `${draft.mode} ${ctx}`, mine = app.loads?.[key], file = fileOf(app, draft.mode), auto = autoOf(app, draft.mode);
+    const ctx = ctxOf(app, draft.mode, draft.context), key = `${draft.mode} ${ctx}`, mine = app.loads?.[key], file = fileOf(app, draft.mode), auto = autoOf(app, draft.mode, ctx);
     const live = app.ran && app.ran.mode === draft.mode && app.ran.context === ctx && (app.phase === "loading" || app.phase === "ready") ? app.load : null;
     const rec = F.LOADS[draft.mode]?.[ctx] ?? (file?.fit?.vram && (ctx === 32768 || !F.LOADS[draft.mode])
         && { n: [file.fit.vram], from: "the records' load at a context of 32,768 on a 16 GB card (results/quants.md, results/qwen4-35b.md)" }), full = F.FULL[draft.mode]?.[ctx];
@@ -88,7 +88,8 @@ function shelf(app) {
     const share = n => `${Math.max(0, Math.min(100, (100 * n) / total)).toFixed(2)}%`;
     const filling = app.phase === "loading" && !app.load && app.ran?.mode === draft.mode && app.ran?.context === ctx;
     const part = filling ? Math.min(1, (Date.now() - app.since) / expected(app).ms) : 1;
-    const gbRam = app.settings.ramGb ?? auto.ram, byRam = gbRam && file?.fit ? Math.floor((gbRam * 1e9) / file.fit.slot) : null;
+    // Past 131,072 a 35B start's old keys and values take `pool` GB of the RAM locked before any expert (app/fit.mjs).
+    const gbRam = app.settings.ramGb ?? auto.ram, byRam = gbRam && file?.fit ? Math.max(0, Math.floor((gbRam - (auto.pool ?? 0)) * 1e9 / file.fit.slot)) : null;
     const ram = Math.min(seen ? seen.ram : byRam ?? F.MODES[draft.mode]?.ram ?? F.ramExperts(24), total - low), ssd = total - low - ram; // RAM holds no more than VRAM leaves
     const row = (name, cls, n, count, word, more) => el("div", { class: "tier-row " + cls }, el("b", {}, name),
         el("div", { class: "track", "aria-hidden": "true" }, n != null && el("i", { class: "fill", style: `width: ${share(n * part)}` }), more),
@@ -100,7 +101,7 @@ function shelf(app) {
         row("RAM", "ram", ram, number(ram), seen && !seen.locked ? "not locked" : "locked"),
         row("SSD", "ssd", ssd > 0 ? ssd : null, vram ? number(ssd) : "the rest", "on the drive")),
         full && el("p", { class: "expect muted small" }, `A full context leaves ${number(full[0])} in VRAM.`),
-        el("p", { class: "source faint small" }, `VRAM: ${from}. RAM: ${gbRam ? `${gbRam} GB${app.settings.ramGb == null ? " (auto)" : ""}, ${file?.fit ? `slots of ${(file.fit.slot / 1e6).toFixed(2)} MB` : "by the engine's rule (store.rs)"}` : "by the engine's rule (store.rs), 8,642 at 24 GB"}.`));
+        el("p", { class: "source faint small" }, `VRAM: ${from}. RAM: ${gbRam ? `${gbRam} GB${app.settings.ramGb == null ? " (auto)" : ""}, ${file?.fit ? `slots of ${(file.fit.slot / 1e6).toFixed(2)} MB${auto.pool ? `, ${auto.pool} GB of it the old positions' keys and values` : ""}` : "by the engine's rule (store.rs)"}` : "by the engine's rule (store.rs), 8,642 at 24 GB"}.`));
 }
 
 async function check(dir) {
@@ -208,8 +209,10 @@ function choices(app) {
     if (files == null) return card("What to start", null, el("p", { class: "muted" }, "Looking at the models' folder…"));
     if (!files.length) return none(app);
     const s = app.settings, left = leftOut(app, draft.mode), auto = autoOf(app, draft.mode), ctx = ctxOf(app, draft.mode, draft.context);
-    // The one setting tied to the chosen file, as the Settings screen has it; the rest are there.
-    const at = scope(app, draft.mode), ram = (app.schema ?? []).find(i => i.key === "ramGb"), altered = changed(at);
+    // The settings a start is chosen with, as the Settings screen has them: the RAM, reckoned for the context chosen here,
+    // pictures and the mode's LoRA adapter. The rest are there.
+    const at = scope(app, draft.mode, ctx), item = key => (app.schema ?? []).find(i => i.key === key), altered = changed(at);
+    const rows = [["ramGb", "RAM"], ["vision", "Vision"], ["lora", "LoRA adapter"], ["lora35", "LoRA adapter"]].map(([key, short]) => [item(key), short]).filter(([i]) => i && takes(i, draft.mode));
     const set = (name, value) => { draft = { ...draft, [name]: value }; again(); };
     const recent = (s.recent ?? []).filter(dir => dir !== draft.folder);
     return card("What to start", null, el("div", { class: "choose" },
@@ -221,9 +224,9 @@ function choices(app) {
                 // A context of 0 is this PC's own, until the app has read this PC and made it the setting (app.mjs, `settleDefaults`).
                 !draft.context && el("option", { value: "0", selected: true }, `${(auto.context ?? 32768) / 1024}k tokens (longest exact)`),
                 contextsOf(app, draft.mode).map(n => el("option", { value: String(n), selected: draft.context === n },
-                    `${n / 1024}k tokens` + (n === auto.context ? " (longest exact)" : n > 131072 ? " (16-bit keys)" : ""))))),
+                    `${n / 1024}k tokens` + (n === auto.context ? " (longest exact)" : n > 262144 ? " (16-bit keys, old ones in RAM)" : n > 131072 ? " (16-bit keys)" : ""))))),
             el("p", { class: "hint-line muted small" }, `${F.effort(draft.effort, ctx)}. ${F.context(ctx, draft.effort, draft.mode)}.`),
-            ram && takes(ram, draft.mode) && settingRow(ram, at, "RAM"),
+            rows.map(([i, short]) => settingRow(i, at, short)),
             left.length > 0 && el("p", { class: "mode-left notice warm" }, el("b", {}, "Left out for this mode: "), left.join("; "), "."),
             el("div", { class: "field-row" }, el("span", {}, "Folder"), el("div", { class: "folder-row" },
                 el("input", { type: "text", class: "path", "data-name": "folder", value: draft.folder, title: draft.folder, spellcheck: false, "aria-label": "The folder the model works in",
@@ -268,7 +271,8 @@ export function drawEngine(root) {
     // A mode whose file is not on this PC gives way to the first file there, in its mode for daily use.
     const files = onPc(app);
     if (files?.length && !files.some(f => f.modes.some(m => m.word === draft.mode))) draft = { ...draft, mode: daily(files[0]) };
-    // A context the chosen mode does not take (262,144 is Qwen4-35B-A3B's alone) becomes the longest it takes below it.
+    // A context the chosen mode does not take (past 131,072 Qwen4-35B-A3B's alone, 524,288 its exact modes of the files in
+    // 4 to 6 bits) becomes the longest it takes below it.
     const takes = contextsOf(app, draft.mode);
     if (takes.length && draft.context && !takes.includes(draft.context)) draft = { ...draft, context: Math.max(takes[0], ...takes.filter(n => n < draft.context)) };
     if (wide.folder !== draft.folder) check(draft.folder);

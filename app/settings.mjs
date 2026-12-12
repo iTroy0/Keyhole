@@ -6,12 +6,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { STARTS } from "./models/catalog.mjs";
 
-/** The contexts a start may ask for (`--ctx`); 262,144 is Qwen4-35B-A3B's alone (`contexts`). */
-export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144];
-/** The contexts of a mode. Qwen4-35B-A3B's modes take 262,144 too: at that many positions its ten attention layers' keys
- *  and values would take 10.7 GB of VRAM in 32 bits, more than its weights leave of a 16 GB card, so they are filed in
- *  16 bits there (app/engine/modes.mjs). */
-export const contexts = mode => CONTEXTS.filter(n => n <= 131072 || /^qwen4-35b/.test(mode));
+/** The contexts a start may ask for (`--ctx`); past 131,072 Qwen4-35B-A3B's alone (`contexts`). */
+export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144, 524288];
+/** The longest context of a mode. Qwen4-35B-A3B's modes take 262,144: at that many positions its ten attention layers'
+ *  keys and values would take 10.7 GB of VRAM in 32 bits, more than its weights leave of a 16 GB card, so they are filed
+ *  in 16 bits there (app/engine/modes.mjs). Its exact modes of the files in 4 to 6 bits take 524,288: past 262,144 the
+ *  keys no longer fit VRAM even in 16 bits, and the old ones go to RAM (KEYHOLE_KVRAM, exact; 9.06 GB of the RAM for
+ *  experts at 524,288; results/kv-ram.md, "Past 262,144 in the engine"). Not the 8-bit files, whose experts the drive
+ *  serves in part already, and not the never-waiting mode, not tried with the old keys in RAM. */
+const longest = mode => {
+    const start = STARTS.find(s => s.word === mode);
+    if (start?.file.kind === "q35-4bit" && start.mode.name === "Exact") return 524288;
+    return /^qwen4-35b/.test(mode) ? 262144 : 131072;
+};
+/** The contexts of a mode, up to its longest. */
+export const contexts = mode => CONTEXTS.filter(n => n <= longest(mode));
 /** A context of 0 is "auto": the longest this PC and the chosen file allow (app/fit.mjs), reckoned at the start. */
 export const AUTO = 0;
 const refuse = words => Object.assign(new Error(words), { status: 400 });
@@ -118,7 +127,7 @@ export const ADVANCED = {
         says: "How many tokens the drafting head proposes a pass (--draft)." },
     showPreview: { group: "Replies", label: "Let the model open the preview", kind: "bool", default: true, check: yes("letting the model open the preview"), says: "The model may put a file of the folder before you beside the chat (its tool Show): never asked, once a reply at most, never taking the focus. Off: it is not offered the tool. Taken at the next message." },
     pickSkills: { group: "Replies", label: "Let the model pick skills", kind: "bool", default: false, check: yes("letting the model pick skills"), says: "The model is told every installed skill's name and what it is for (some 30 tokens a skill, in every request) and loads one itself when a request fits it (its tool Skill). Off: a skill is used when you ask for it, with /NAME at the start of a message or by its name. Skills are read from ~/.claude/skills and the working folder's .claude/skills. Taken at the next message." },
-    vision: { group: "Replies", label: "Pictures", kind: "bool", default: true, only: ONLY.served, restart: true, check: yes("pictures"),
+    vision: { group: "Replies", label: "Vision", kind: "bool", default: true, only: ONLY.served, restart: true, check: yes("vision"),
         says: "The model sees pictures through its vision file, which is read when the first picture comes (834 MB of RAM for a second or two). Off: the model does not see pictures." },
     waitHeaviest: { group: "Never waiting", label: "Missing experts waited for", only: ONLY.never, min: 0, max: 10, default: 1, restart: true, check: whole(0, 10, "the experts waited for"),
         says: "While a never-waiting mode writes, it still waits for this many of a layer's heaviest wanted experts that memory lacks (--wait-heaviest). Waiting for fewer was a quarter faster in one test, and the model acted worse." },

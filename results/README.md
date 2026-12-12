@@ -273,6 +273,7 @@ drafted less of. `run` now opens the model with the file's budget whatever its `
 | `qwen-served.md` | a served token against the benchmark's; the drive's waits |
 | `qwen-vram.md` | another program's GPU memory beside the engine, the spare the launchers leave for it, and how an engine ends without a GPU reset |
 | `qwen-ahead.md` | reading experts ahead in exact mode by the router's runners-up, and its scores in what RAM keeps |
+| `foresight.md` | a learned guess of a written token's misses (the picks VRAM does not hold) from h′, a token or a layer ahead, on traces of `engine run --foresight`: no gain |
 | `qwen-check.md` | a release check of main 57da17f (Flash-Next) |
 | `client.md` | Claude Code as the client: what it sends, what the server does, the real sessions |
 

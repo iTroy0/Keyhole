@@ -38,7 +38,8 @@ export function launch({ root, program, args, env, log, rig, first = "" }) {
     const ended = new Promise(resolve => {
         child.on("error", () => resolve(-1));
         child.on("exit", code => {
-            fs.appendFileSync(log, fs.existsSync(stopFile) ? "the engine was stopped\n" : "error: the engine has ended\n");
+            // A log whose folder has gone takes no line: the host stays up and the end is still said to its waiters.
+            try { fs.appendFileSync(log, fs.existsSync(stopFile) ? "the engine was stopped\n" : "error: the engine has ended\n"); } catch {}
             fs.rmSync(stopFile, { force: true });
             resolve(code ?? -1);
         });

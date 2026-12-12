@@ -21,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { engineExe } from "./common.mjs";
 import { checks, fileLine } from "./checks.mjs";
-import { fit, fits } from "./fit.mjs";
+import { fit, fits, fitsAt } from "./fit.mjs";
 import { ITEMS, MODELS, STARTS } from "./models/catalog.mjs";
 import { loadOf } from "./engine/load.mjs";
 import { WORDS, plan, served } from "./engine/modes.mjs";
@@ -224,7 +224,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
     // stdio servers in Claude Code's configuration, and why the chosen one cannot be used (nothing else of an entry).
     const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && JSON.stringify(launch(settings.get(), ran.mode)) !== used, teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
-        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), rewrite: anew.view(), make: makes.view(), starts: startsNow(), reset, update: updates?.view() ?? null });
+        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), rewrite: anew.view(), make: makes.view(), starts: startsNow(), reset, update: updates?.view() ?? null });
     let used = "", teardown = 0; // teardown: how long the last engine's process was still listed after its script had ended, in ms
     const tell = () => hooks.emit({ type: "app", app: view() });
     // The models' files: downloads (app/models/download.mjs) into the models' folder of the settings, and writing them

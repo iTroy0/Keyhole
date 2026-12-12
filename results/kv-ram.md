@@ -523,6 +523,46 @@ KEYHOLE_TABLE=1 $E run $MUX $C4/warm-wiki-1200.bin PROMPT --tokens 64 --ctx N --
   the pools 9.06 GB. No text to compare it with: main cannot load 524,288, and 262,144 does not hold the
   prompt.
 
+**On the reference PC** (2026-12-12; this build against main at 0.1.10, in one sitting). The RX 7900 GRE's
+driver (2.0.416) gives 32,768 bytes of workgroup memory too (`maxComputeSharedMemorySize`, `vulkaninfo`), so
+main's indexer's choice took more than it gives there as well, and ran.
+
+- main at 524,288 (UD-IQ4_XS, the code prompt): the same panic, exit 101.
+- The gates print their hashes: UD-IQ4_XS `ccedd55e2892fec9` and UD-Q4_K_M `60a33d67c58763ac` (batches of 46),
+  the 4-bit-experts file `7b1ae35bde8da98a` (moving: `8186ed5c33755dce`), Flash-Next `f6619eb5c28cdb77`, the
+  tokenizer 329 of 329, the chat format 27 of 27. The budget of 8, where the indexer's choice runs, in a step
+  and in a batch of 49: Flash-Next `0887f49479e0968f`, Qwen4-35B-A3B's 8-bit file `ab9d8fa397960c8b`; with
+  `KEYHOLE_KVRAM=1` and 4 or 6 slots the same two, and going back to 40 with the head `9aef1ff30e0ac980` (the
+  same bits at 9 of 9 rows). `kbench rewrites`: the same bits. `cargo test --release`: 225 passed, 0 failed.
+- `kbench indexer 131000 7` and `kbench indexer 250000 7`: "ALL THE SAME" with both programs. The choice, us
+  for 12 layers in runs of 1, 4 and 8: at 131,000, 179.2, 183.1, 182.4 for main's 176.8, 180.5, 179.6; at
+  250,000, 233.9, 236.7, 240.6 for main's 231.5, 233.8, 237.4. Some 1.3% more, 0.2 us a layer.
+- UD-Q5_K_M at 262,144 as the app loads it, a prompt of 100,000 tokens (`p100k.bin`,
+  [vs-llamacpp.md](vs-llamacpp.md)) and 256 tokens written: **the same text** (the `written:` line's
+  sha256 `94ad67389f15`); read at 1,375.94 tok/s for main's 1,369.98, written at 129.05 for 126.55.
+- The speed of record (the code reply, 3,000 tokens, UD-IQ4_XS as the app runs it, `KEYHOLE_TIMES=1`):
+  247.78 and 246.32 tok/s for main's 246.48 and 247.43 in turn, the same text.
+- **524,288**, UD-IQ4_XS, the switch on by itself (`KEYHOLE_KVRAM` not set), a prompt of the first 280,000
+  tokens of this repository's text, 128 tokens written: loaded (4,261 experts in VRAM, room for 4,043 in RAM),
+  read the prompt in 209.3 s (1,337.90 tok/s) and wrote at 120.98 tok/s, exit 0. The cache was put in use
+  once and stayed in use for all 5,175 runs: blocks found in it 3,494.0 a layer a run, read from RAM 255.96,
+  written to RAM 265.53, new 9.58; 0 faults; the pools 9.06 GB.
+
+The runs' command: `KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1
+KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_REJECT=1
+KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 $E run MODEL $C4/warm-wiki-1200.bin PROMPT --tokens N --ctx N --ram-gb 16 --head
+$HEAD4Q --draft 8` (pieces of 2,048; at 524,288 without `KEYHOLE_KVRAM=1`). The speed of record: the same
+without `KEYHOLE_KV16` and `KEYHOLE_KVRAM`, with `KEYHOLE_TURNS=1 KEYHOLE_TIMES=1`, on
+`engine/fixtures/qwen-code-prompt.bin` with `--tokens 3000 --ctx 32768`.
+
+**A session in the app at 524,288** (2026-12-12, UD-IQ4_XS, exact, Claude Code through the app; the log's request
+lines). The load held 4,941 experts in VRAM (3,961 once the cache fills), and the RAM set, 20 GB, gave the pools their
+9.06 GB and room for 6,374 more: 10,335, every expert. 147 requests, prompts up to 388,292 tokens, no error line; the
+cache in use for 59,886 runs, 0 faults. Written: 161,824 tokens at 162.6 tok/s; 178.5 under 131,072 (19 requests),
+167.6 from 131,072 to 262,144 (50), **157.6 from 262,144 to 388,292** (78). Read: 227,908 tokens at 1,083 tok/s;
+1,273 under 131,072, 1,024 from 131,072 to 262,144, 809 past 262,144. The app's figure for this file at 524,288 is 21 GB
+(app/fit.mjs).
+
 Not checked: the text of a prompt that fills 524,288 against another build's; the head's own layer (1.41 GB in VRAM at 524,288) and the scores' buffer (0.54 GB at
 batches of 1,024), which still grow with the context; Flash-Next; a 48 KB or 64 KB card.
 

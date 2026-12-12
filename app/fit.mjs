@@ -17,6 +17,17 @@ const CARD = 16 * GIB;
  *  output: that is on only where a person chooses 262,144. 131,072 on a 16 GB card, as the records ran it. */
 const KV = { flash: 52e3, q35: 10.7e9 / 262144 }, KV_SHARE = 0.45;
 export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144];
+/** Past 131,072 positions Qwen4-35B-A3B's starts hold only a cache of 81,920 positions' keys and values in VRAM (1.68 GB in
+ *  16 bits) and the rest, at least as many, in a pool in RAM that comes out of the RAM locked (KEYHOLE_KVRAM, which
+ *  app/engine/modes.mjs sets for the exact modes; engine/src/qwen4/kvram.rs): 3.69 GB at 262,144, 9.06 at 524,288. The
+ *  cache and the pool come to every position's keys, so the RAM is the one a reckoning of every key in VRAM gives, but
+ *  for where those keys would take more than the experts' whole room in VRAM, as at 524,288, which this one keeps. */
+const CACHE = 81920, KV16 = 20480; // positions; bytes a position takes of the ten layers' keys and values in 16 bits
+/** Bytes of VRAM a position takes past 262,144 beside the keys, reserved at the load (engine/src/qwen4/layout.rs,
+ *  `ledger`): the indexer's scores at batches of 1,024 (1,024), its pooled keys (1,280), the rotary table (256) and the
+ *  head's cache with its raw and pooled keys (2,688). Up to 262,144 the 1 GB beside the experts holds it: the app's
+ *  sessions there kept every expert at the RAM reckoned without it. */
+const BESIDE = 5248;
 
 /** This PC's defaults for `file` (a catalog file) at a context of `ctx` positions (0 or none: `context`, the auto one),
  *  given `pc` ({ ram, gpu: { bytes } }, null where not read): `ram` the GB to lock (whole, 8 to 28), `need` the GB that
@@ -24,22 +35,25 @@ export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144];
  *  in VRAM or RAM), `drive` the GB of experts held nowhere, read from the drive when a token picks them (exact mode waits
  *  for them, never waiting stands in for them), `more` the GB of RAM it lacks to load at all (where this PC leaves the
  *  engine less than the 8 GB it locks at least), `context` the longest context, `vram` the GB the engine takes (all but
- *  the 0.6 GB left to other programs). The experts in VRAM are the load's; as the context fills, its keys and values take
+ *  the 0.6 GB left to other programs), `pool` the GB of the RAM locked that the old positions' keys and values take past
+ *  131,072 (0 below). The experts in VRAM are the load's; as the context fills, its keys and values take
  *  the room of experts, which then need RAM: a full 262,144 of Qwen4-35B-A3B's 16-bit keys took 3,020 of a load's 4,934
  *  (results/qwen4-35b.md, "What a long context costs a token"). Null figures where the file or the PC gives none. */
 export function fit(file, pc, ctx = 0) {
     const f = file?.fit, total = pc?.ram, card = pc?.gpu?.bytes;
-    if (!f || !total) return { ram: null, need: null, room: null, fits: null, more: null, drive: null, context: null, vram: null };
+    if (!f || !total) return { ram: null, need: null, room: null, fits: null, more: null, drive: null, context: null, vram: null, pool: null };
     const free = Math.floor((total - reserve(total)) / GB), room = Math.max(8, Math.min(28, free));
     const flash = file.kind.startsWith("flash"), kv = flash ? KV.flash : KV.q35, can = (card ?? CARD) * KV_SHARE;
     const context = CONTEXTS.filter(n => n <= 131072 && n * kv <= can).at(-1) ?? 32768;
-    const full = ctx || context, keys = full * kv / (!flash && full > 131072 ? 2 : 1); // past 131,072 a start holds the 35B's keys in 16 bits
+    // Past 131,072 a start holds the 35B's keys in 16 bits, the cache's in VRAM and the rest in RAM (CACHE, BESIDE).
+    const full = ctx || context, pooled = !flash && full > 131072;
+    const keys = pooled ? Math.min(full, CACHE) * KV16 + Math.max(0, full - 262144) * BESIDE : full * kv, pool = pooled ? Math.max(full - CACHE, CACHE) * KV16 : 0;
     const loaded = Math.max(0, Math.round(f.vram + (card ? (card - CARD) / f.slot : 0)));
-    const inVram = Math.max(0, loaded - Math.ceil(keys / f.slot)), left = Math.max(0, f.experts - inVram) * f.slot;
+    const inVram = Math.max(0, loaded - Math.ceil(keys / f.slot)), left = Math.max(0, f.experts - inVram) * f.slot + pool;
     const need = Math.ceil(left / GB + 1); // and 1 GB more: the slots' pages, and a few experts more than a load's count
     const ram = Math.max(8, Math.min(room, need));
     return { ram, need, room, fits: !f.drive && need <= room, more: Math.max(0, 8 - free), drive: !f.drive && need <= room ? 0 : Math.max(1, Math.round((left - ram * GB) / GB)),
-        context, vram: card ? Math.round((card / GIB - 0.6) * 10) / 10 : null };
+        context, vram: card ? Math.round((card / GIB - 0.6) * 10) / 10 : null, pool: Math.round(pool / GB * 100) / 100 };
 }
 
 /** Of Qwen4-35B-A3B's files that fit this PC at a context of `ctx` (0: auto), the one that `better` puts first. */
@@ -53,3 +67,6 @@ export const nearest = (pc, ctx = 0) => best(pc, ctx, f => f?.kl != null, (a, b)
 /** Every file's defaults at the context the settings name (0: auto), by its id, and the two tags' files: what the page is
  *  told. */
 export const fits = (pc, ctx = 0) => ({ byFile: Object.fromEntries(FILES.map(f => [f.id, fit(f, pc, ctx)])), fastest: pc ? fastest(pc, ctx) : null, nearest: pc ? nearest(pc, ctx) : null });
+/** Every file's defaults at each of `contexts`, by context and id: the Start page's RAM row follows the context chosen
+ *  there before it is started (the settings' context changes only at a start). */
+export const fitsAt = (pc, contexts) => Object.fromEntries(contexts.map(n => [n, Object.fromEntries(FILES.map(f => [f.id, fit(f, pc, n)]))]));

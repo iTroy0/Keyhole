@@ -27,10 +27,12 @@ export const changed = at => (at.app.schema ?? []).filter(item => away(item, at)
 
 /** What the rows are drawn for: the settings, the start of the mode `word` (its file in the catalog), this PC's defaults
  *  for that file (app/fit.mjs) by the setting they stand for when it is not set, the file's whole reckoning (`fitted`: the
- *  RAM that holds every expert, what this PC leaves), and the context the start takes. */
-export function scope(app, word) {
-    const file = (app.catalog ?? []).flatMap(m => m.files).find(f => f.modes.some(x => x.word === word)), f = app.fits?.byFile?.[file?.id] ?? {};
-    return { app, s: app.settings, word, auto: { ramGb: f.ram ?? null, vramGb: f.vram ?? null }, fitted: f, ctxNow: app.settings.context || f.context || 32768 };
+ *  RAM that holds every expert, what this PC leaves), and the context the start takes: `ctx` where the Start page has
+ *  chosen one not started yet, else the settings'. */
+export function scope(app, word, ctx = 0) {
+    const file = (app.catalog ?? []).flatMap(m => m.files).find(f => f.modes.some(x => x.word === word));
+    const f = (ctx && app.fitsAt?.[ctx]?.[file?.id]) || app.fits?.byFile?.[file?.id] || {};
+    return { app, s: app.settings, word, auto: { ramGb: f.ram ?? null, vramGb: f.vram ?? null }, fitted: f, ctxNow: ctx || app.settings.context || f.context || 32768 };
 }
 /** Whether a start of the mode `word` takes the setting. */
 export const takes = (item, word) => !item.only || item.only.words.includes(word);

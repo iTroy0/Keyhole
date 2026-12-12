@@ -43,10 +43,13 @@ function network(tab) {
     const on = page.state.network === true, kept = on ? [] : [...(tab.log?.kept ?? [])];
     return [kept.length > 0 && el("span", { class: "preview-kept", "data-name": "kept", title: `The page tried to reach ${kept.join(", ")}: the network is off, so it reached none of them. Turn it on if you trust the page` },
         `Kept from ${kept.slice(0, 2).join(", ")}${kept.length > 2 ? ` and ${many(kept.length - 2, "other")}` : ""}`),
-    el("button", { type: "button", role: "switch", class: "preview-badge network" + (on ? "" : " off"), "aria-checked": String(on), "data-name": "network",
+    // A switch as the Settings screen draws one: its knob right and in the accent while on. Its word says "Network"; the
+    // state is the knob's, and for a reader the word after it.
+    el("button", { type: "button", role: "switch", class: "preview-network" + (on ? " on" : ""), "aria-checked": String(on), "data-name": "network",
         title: on ? "The page may load from the internet (fonts, libraries) and send to it, as in a browser: what it read of the folder too. Off: it loads and sends nothing beyond the folder's own server"
             : "The page loads and sends nothing beyond the folder's own server: what it asks of the internet fails. On, for this session: it may load and send as in a browser",
-        onclick: () => post("/api/preview-network", { on: !on }) }, on ? "Network on" : "Network off")];
+        onclick: () => post("/api/preview-network", { on: !on }) },
+        el("span", {}, "Network"), el("span", { class: "sr-only" }, on ? " on" : " off"), el("span", { class: "network-track", "aria-hidden": "true" }))];
 }
 /** "Open the page in the browser", where the network is on: there no frame holds the page, so nothing keeps it from going
  *  to another address with what it knows, and the switch's "off" would not hold. */

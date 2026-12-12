@@ -96,7 +96,8 @@ top ("Updates").
 - **No models detected**, in place of the choices, when no model file the engine can start is here: the folder it
   looked in, and **Go to Models**.
 - **Beside the list**: the effort (low, medium, high, xhigh, max), the context, a line of what they give (how long a
-  reply may think and be), the **RAM for experts**, a line naming any setting the chosen mode's engine does not take,
+  reply may think and be), the **RAM for experts**, **Vision** and the mode's **LoRA adapter** (the Settings screen's
+  rows, here as well), a line naming any setting the chosen mode's engine does not take,
   the folder the model works in (typed, or chosen in Windows' folder dialog, with the folders used before), and **All
   settings** with how many are changed. What the effort and the context do is in [modes.md](modes.md), "Effort" and
   "Context". A folder that is too wide for one project is marked so ("Wide folders" below).
@@ -117,7 +118,12 @@ the bytes a slot of VRAM or RAM takes for one, the experts a 16 GB card held at 
 context and the RAM it reckons for the chosen file become the settings themselves, so every field shows a number and
 nothing moves behind it afterwards; a setting put back to its default is reckoned again at the app's next start. A
 field not set shows the value it has then, as "auto on this PC: N GB"; the context's list marks its value "longest
-exact". Where the RAM set holds fewer experts than this PC could, the RAM's row says so and offers the figure.
+exact". Where the RAM set holds fewer experts than this PC could, the RAM's row says so and offers the figure: on the
+Start page for the context chosen there, before it is started. Past 131,072 Qwen4-35B-A3B's old positions' keys and
+values take their part of the RAM first (3.69 GB at 262,144, 9.06 at 524,288), and past 262,144 the load reserves some
+5 KB of VRAM a position more; the figure counts both. On a PC of 32 GB with a 16 GB card, at 524,288: 21 GB for
+UD-IQ4_XS, which then holds every expert; 22 for the IQ4_NL-experts file and 27 for UD-Q5_K_M, more than the 21 this PC
+leaves, so a few GB of their experts are read from the drive.
 
 - **RAM to lock**: what holds every expert VRAM will not once the context is full (the experts not in VRAM at the load,
   scaled by this card's memory beside a 16 GB one, plus those the chosen context's keys and values take the room of,
@@ -127,8 +133,8 @@ exact". Where the RAM set holds fewer experts than this PC could, the RAM's row 
   launch scripts lock 24); at 32,768: 16, 11 and 10.
 - **VRAM**: all the driver gives but 0.6 GB, as the engine takes it by itself.
 - **Context**: the longest whose keys and values, full and in 32 bits, fit in 45% of the card (Flash-Next's 52 KB a
-  position, Qwen4-35B-A3B's 41 KB), never past 131,072: 131,072 on a 16 GB card. 262,144 is only chosen by hand
-  ([modes.md](modes.md), "Context").
+  position, Qwen4-35B-A3B's 41 KB), never past 131,072: 131,072 on a 16 GB card. 262,144, and 524,288 for the exact
+  modes of Qwen4-35B-A3B's files in 4 to 6 bits, are only chosen by hand ([modes.md](modes.md), "Context").
 - **fastest**: of Qwen4-35B-A3B's files that fit this PC, the one that wrote the same reply fastest
   ([results/quants.md](../results/quants.md), "The CPU's experts of several inputs, and an AVX2 path"). **nearest the
   8-bit file**: of those, the lowest KL from the 8-bit file's output on the code reply. On the PC above at 131,072:
@@ -229,7 +235,7 @@ default and the range that `app/settings.mjs` checks:
 | Thinking cap | half of a reply's room | 0 (none) to 32,768 tokens, steps of 256 | a cap on a reply's thinking at every effort (`KEYHOLE_THINK`) |
 | Drafting head (exact modes; the never-waiting modes have a switch of their own) | on | on or off | the model's own head drafts tokens for the model to check (`KEYHOLE_HEAD`) |
 | Drafts a pass (exact modes) | 3 | 1 to 8 | what the head proposes a pass (`--draft`) |
-| Pictures | on | on or off | the vision file, read when the first picture comes (`KEYHOLE_VISION`) |
+| Vision | on | on or off | the vision file, read when the first picture comes (`KEYHOLE_VISION`) |
 | Let the model open the preview | on | on or off | whether the model is offered its tool Show |
 | Let the model pick skills | off | on or off | whether the model is told every skill and offered its tool Skill |
 | Missing experts waited for (never waiting) | 1 | 0 to 10 | `--wait-heaviest` |

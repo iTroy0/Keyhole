@@ -46,7 +46,9 @@ otherwise ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.8"). How they came to 
 - **A long context.** Past a context of 131,072 the exact words hold the keys and values in 16 bits and the old positions' in RAM
   (`KEYHOLE_KV16`, `KEYHOLE_KVRAM`), so that they do not take the experts' room in VRAM. Two sessions in the app at a
   context of 262,144 wrote 168 to 175 tok/s on the 4-bit-experts file and 127 to 130 on UD-Q6_K_XL from 132,000 to
-  255,000 tokens ([kv-ram.md](kv-ram.md), "Two sessions in the app").
+  255,000 tokens ([kv-ram.md](kv-ram.md), "Two sessions in the app"). The app offers 524,288 for the exact words of the
+  files in 4 to 6 bits: a session there on UD-IQ4_XS wrote 157.6 tok/s from 262,144 to 388,292 tokens and read at 809
+  ([kv-ram.md](kv-ram.md), "A session in the app at 524,288").
 - **The other files** were not measured on 0.1.8. Each file's mean KL from the 8-bit file on the code reply
   ([quants.md](quants.md)): the IQ4_NL-experts file made on this PC 1.37e-2, UD-IQ4_XS 1.77e-2, UD-Q4_K_M 1.20e-2,
   UD-Q4_K_XL 9.44e-3, UD-Q5_K_M 5.90e-3, UD-Q5_K_XL 4.70e-3, UD-Q6_K_XL 5.38e-3. The larger a file's experts, the

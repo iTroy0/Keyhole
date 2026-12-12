@@ -241,8 +241,11 @@ answered").
 
 ## Context: how much it holds, and what that costs
 
-The choices are 32,768 tokens (the scripts' default), 49,152, 65,536, 98,304 and 131,072, and for Qwen4-35B-A3B's
-words 262,144. In the app the context is "auto" unless chosen: the longest whose keys and values, full and in 32 bits,
+The choices are 32,768 tokens (the scripts' default), 49,152, 65,536, 98,304 and 131,072, for Qwen4-35B-A3B's
+words 262,144, and for its exact words of the files in 4 to 6 bits 524,288: past 262,144 the old positions' keys and
+values go to RAM (9.06 GB of the RAM for experts at 524,288 in 16 bits; [results/kv-ram.md](../results/kv-ram.md),
+"Past 262,144 in the engine"), so that RAM holds fewer experts; the 8-bit files and the never-waiting mode do not offer
+it. In the app the context is "auto" unless chosen: the longest whose keys and values, full and in 32 bits,
 fit in 45% of the card, never past 131,072 ([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code
 may ask for is a quarter of the context.
 

@@ -107,10 +107,10 @@ try {
     // The file's mark by this PC's defaults (app/fit.mjs), and the two tags of the records where it has them.
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".file-facts .fit")].every(m => /^(fits this PC|needs \\d+ GB more RAM|reads \\d+ GB from the drive)$/.test(m.textContent)), [...document.querySelectorAll(".file-facts .tag.good")].every(t => /^(fastest|nearest the 8-bit file)$/.test(t.textContent))]`), [true, true]);
     assert.deepStrictEqual((await page.run(SHELF)).map((t, i) => (i ? /^[\d,]+ (locked|on the drive)$/.test(t) : /^[\d,]+( to [\d,]+)? at the load$/.test(t))), [true, true, true]);
-    // The RAM's row beside the list, its field set to this PC's figure at the first run (app.mjs, `settleDefaults`); no
-    // other setting on the Start page, and a link to them all.
+    // The RAM's row beside the list, its field set to this PC's figure at the first run (app.mjs, `settleDefaults`), then
+    // pictures and the mode's LoRA adapter (Flash-Next's here); no other setting on the Start page, and a link to them all.
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".form .setting")].map(r => r.dataset.key), /^\\d+$/.test(${field("ramGb")}.value), ${field("ramGb")}.closest(".setting").querySelector(".setting-name").textContent,
-        document.querySelectorAll(".screen .setting-group, .screen .settings-card").length, ${field("all-settings")}.textContent]`), [["ramGb"], true, "RAM", 0, "All settings"]);
+        document.querySelectorAll(".screen .setting-group, .screen .settings-card").length, ${field("all-settings")}.textContent]`), [["ramGb", "vision", "lora"], true, "RAM", 0, "All settings"]);
     // Before the first start (no load kept): one sentence of what the engine does with the chosen file on this PC.
     assert.match(await page.run(`[...document.querySelectorAll(".screen-head .lede")].map(l => l.textContent).join("|")`),
         /^Qwen3\.8-Flash-Next-IQ4_NL is 102 GB( and this PC's card holds \d+ GB)?: the engine keeps the experts it uses most in VRAM, (more in RAM, and reads the rest from the drive when a token picks them|the others in RAM, so no token reads the drive)\.$/);
@@ -155,6 +155,18 @@ try {
     await pick("context", 131072);
     assert.strictEqual((await page.run(SHELF))[0], "3,258 at the load"); // the records' load of never waiting at this context
     await shot("3-start-131072-dark");
+    // A context of 524,288 for the 35B file's exact mode: its option says where the old keys and values go, and the RAM's
+    // figure and the shelf follow the context chosen here, before a start (app/fit.mjs, `fitsAt`).
+    await pick("file", "Qwen4-35B-A3B-UD-IQ4_XS");
+    await page.until(`${field("file")}.value === "Qwen4-35B-A3B-UD-IQ4_XS" && document.querySelectorAll("[data-name=mode] .mode-option").length === 1`, "the 35B file, its one mode");
+    const AUTO_RAM = `+(/Auto on this PC: (\\d+) GB/.exec(document.querySelector("#says-ramGb")?.textContent ?? "")?.[1] ?? NaN)`;
+    await pick("context", 262144);
+    const at262 = await page.run(AUTO_RAM);
+    await pick("context", 524288);
+    assert.deepStrictEqual(await page.run(`[document.querySelector("[data-name=context]").selectedOptions[0]?.textContent, / GB of it the old positions' keys and values/.test(document.querySelector(".source")?.textContent ?? ""), ${AUTO_RAM} >= ${at262}]`),
+        ["512k tokens (16-bit keys, old ones in RAM)", true, true]);
+    await pick("file", "Qwen3.8-Flash-Next-IQ4_NL");
+    await page.until(`${field("file")}.value === "Qwen3.8-Flash-Next-IQ4_NL" && ${CHOSEN}`, "Flash-Next chosen again");
 
     // 3. Start: the scripts run, the shelf fills while the model loads, and the load's own line ends it. In the chat
     // meanwhile the top bar and the right bar say so; when the engine answers, the chat is ready.
