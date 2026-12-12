@@ -206,6 +206,7 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | The cache's blocks found in fewer steps | measured | no gain | 157.35 tok/s for main's 156.28 | 2026-12-10 |
 | The indexer's scores in chunks of a piece | measured | lost | 184.54 and 192.91 tok/s for main's 188.16 and 195.75 | 2026-12-10 |
 | A sparse layer taking a neighbour's indexer choice (lossy) | priced | not built | some 0.7% of a session | 2026-12-11 |
+| A run that finds every block in the cache stopping its slots' choice there | measured | too small | 92.0 us for 144.2 over ten layers, where a run seldom misses none | 2026-12-11 |
 
 ### A pass's commands and the CPU's pool
 
@@ -249,7 +250,7 @@ One line an area; every entry is below, in the order listed. Overturned ones are
 - [The machine](#the-machine): heat as why the CPU slows in a sitting; the fabric clock raised.
 - [The CPU's kernels](#the-cpus-kernels): a decode by shifts for the AVX2 path; a K-quant expert's call of one, rows one at a time or down in fewer tasks; an IQ4_NL expert's product in tiles with all of its vectors in one decode; a K-quant call's tasks in other sizes; K-quant codes widened within each 128-bit lane; K-quant tiles on the down's rows and at four vectors.
 - [A pass's first draft step](#a-passs-first-draft-step): the moves' copies and the head's catch-up as what delays it; the first draft step on a guess behind the output.
-- [A long context's old keys and values in RAM](#a-long-contexts-old-keys-and-values-in-ram): every position's keys in RAM with a cache of the indexer's blocks in VRAM (`KEYHOLE_KVRAM`); built again since, free below its cache, it pays past some 150,000 positions; its blocks found in fewer steps; the indexer's scores in chunks of a piece; a neighbour layer's indexer choice (lossy, priced).
+- [A long context's old keys and values in RAM](#a-long-contexts-old-keys-and-values-in-ram): every position's keys in RAM with a cache of the indexer's blocks in VRAM (`KEYHOLE_KVRAM`); built again since, free below its cache, it pays past some 150,000 positions; its blocks found in fewer steps; the indexer's scores in chunks of a piece; a neighbour layer's indexer choice (lossy, priced); its slots' choice stopped where a run misses no block.
 - [A pass's commands and the CPU's pool](#a-passs-commands-and-the-cpus-pool): a checking run's commands made only while its picks are not there; a made run in one command buffer with its output; two layers of commands a CPU part; every worker of the pool looking; smaller tasks; a run's read-ahead and n-gram rows after its first submission; every worker looking through a written run's layers; a checking run of two in halves; the commands' thread waiting out the pool's calls; a run of four's commands made ahead; a long run's commands behind its last layer made during its layers; the CPU taking some of VRAM's experts in a written pass; late experts a layer later (lossy).
 - [On an RX 9070 XT and a Ryzen 9 5900X](#on-an-rx-9070-xt-and-a-ryzen-9-5900x): the CPU's pool on fewer threads; UD-IQ4_XS's experts by expert on RDNA4's matrix units; the scratch from RAM at the default load.
 
@@ -1430,6 +1431,23 @@ layer at a time and comes 18 to 22 ms after it where it came after 12 to 14:
   ([results/qwen4-35b.md](../results/qwen4-35b.md)); keeping one layer in four would save some 0.5 ms, 3% of a pass there
   and 1.8% at 131,072, some 0.7% of a session weighed by the time past 131,072. Another layer's choice changes the
   attention's output: lossy, and small. Not built ([prior-art.md](prior-art.md#faster-decoding-for-one-user-a-search-of-2026-12-11)).
+- **A run that finds every block in the cache stopping its slots' choice there** (`KEYHOLE_KVRAM_FAST`, measured,
+  2026-12-11, not merged; UD-IQ4_XS on an RX 9070 XT). The first entry of this part asked for the fetch and the slots'
+  choice skipped while every block is in VRAM; below the cache's rows `rest` skips them already, so this was the part
+  past them: `resolve` stops once a run's blocks are stamped and none is missing, leaving the same state (its clock,
+  limit, list, counts; the queue and the pool's stack untouched). The same bits: `back` with a cache of 4 slots, the
+  switch off and on, the same rows (9 of 9) and the same `KEYHOLE_KVRAM since the load` line. `kbench kvcache` at
+  position 199,999, ten layers with the gather: 92.0 us for 144.2 where nothing is missing; with 8 blocks missing, or
+  a new one, as before (212.8 for 210.2, 201.5 for 212.4). But a run seldom misses none: at 96,000 positions a run read
+  13.6 blocks a layer from RAM and made 7.4 new, and the reply, the switch off, on, off, on, wrote 86.58, 100.53,
+  105.20 and 102.92 tok/s (four texts: a read that large does not repeat to the bit), no difference beyond the
+  noise. Not merged: it would save about 0.05 ms a token where it applies, and adds a way out of a kernel.
+  Commands: `KEYHOLE_KVRAM=1 KEYHOLE_KVRAM_SLOTS=4 KEYHOLE_KVRAM_FAST=0|1 $E back $MUX $C4/warm-wiki-1200.bin
+  engine/fixtures/qwen-ref-code-tokens.bin --vram-gb 9 --still --batch 4 --tokens 8 --at 40 --top-k 8 --head $HEAD4Q`;
+  `KBENCH_POS=199999 kbench kvcache 15`; `KEYHOLE_KV16=1 KEYHOLE_TIMES=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_BAR=0
+  KEYHOLE_HALVES=0 KEYHOLE_TABLE=1 KEYHOLE_HEAD_LIST=65536 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_FEW=1
+  KEYHOLE_KVRAM=1 $E run $MUX $C4/warm-wiki-1200.bin PROMPT --tokens 256 --ctx 262144 --ram-gb 16 --batch 1024
+  --head $HEAD4Q --draft 8`, PROMPT 96,000 tokens.
 
 ## A pass's commands and the CPU's pool
 
