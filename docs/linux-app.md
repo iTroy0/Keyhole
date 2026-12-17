@@ -4,8 +4,10 @@
 [release](https://github.com/iTroy0/Keyhole/releases) that has one; it is marked as a pre-release. What was run and what
 was not is under [Known limits](#known-limits); please say how it runs on your PC in
 [issue #17](https://github.com/iTroy0/Keyhole/issues/17). Every change is built for Linux by
-[the Build workflow](https://github.com/iTroy0/Keyhole/actions/workflows/build.yml), whose newest run keeps the same file
-for 14 days, for anyone signed in to GitHub.
+[the Build workflow](https://github.com/iTroy0/Keyhole/actions/workflows/build.yml). Push a `vVERSION` tag matching
+`app/version.mjs` to publish both the Linux `.tar.gz` and Windows `.zip` packages as a GitHub Release; for example,
+`v0.1.18`. The workflow also keeps the `Keyhole-linux-x64` and `Keyhole-windows-x64` artifacts from each build run for
+14 days.
 
 The app's own window (`Keyhole`, built from `app/native`) runs on Linux as `Keyhole.exe` does on Windows: the same
 page, the same host (`app/main.mjs`), the same engine. Its window is WebKitGTK instead of WebView2. Nothing in the

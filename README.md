@@ -169,7 +169,7 @@ stands in for those rather than wait.
   ([docs/benchmarks.md](docs/benchmarks.md), "Other PCs"). Cards with less VRAM, NVIDIA and Intel cards and less RAM may
   work but are not verified.
 - **Linux is a preview** ([docs/linux-app.md](docs/linux-app.md)): the engine and the app run there, on an RX 9070 XT and a
-  Radeon 890M so far.
+  Radeon 890M so far; a version tag publishes its archive alongside the Windows release.
 - One request at a time.
 - A long context costs speed as it fills, and past 131,072 tokens Qwen4-35B-A3B holds its keys in 16 bits, which
   moves its output a little.
