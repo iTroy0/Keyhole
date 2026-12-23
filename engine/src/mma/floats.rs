@@ -12,7 +12,8 @@
 //!
 //! Only on RDNA3's cards (`CARDS`), where the placed kernels take the units (`super::Way::floats`); measured on an RX 7900
 //! GRE alone. An RX 9070 XT's units make 2.6 times the int8 products of that card's a second (results/rx9070xt.md), and an
-//! integrated GPU reads the weights, here again for every 16 positions, from the machine's RAM: both keep their units.
+//! integrated GPU reads the weights, here again for every 16 positions, from the machine's RAM: both keep their units,
+//! unless KEYHOLE_MMA_FLOATS=1 asks for these (`asked`), to find out there.
 
 use super::Codes;
 use crate::kquant_many::{self as km, Many, Way};
@@ -32,13 +33,19 @@ pub fn of_rdna3(vendor: u32, device: u32) -> bool {
 
 /// Whether a card of `vendor` and PCI `device` takes them: one of `CARDS`, unless KEYHOLE_MMA_FLOATS=0 (every product on the
 /// units, as before: to compare) or KEYHOLE_MMA_PLACED names the units' shape for every product; with KEYHOLE_MMA_FLOATS=1
-/// any card.
+/// any card (`asked`).
 pub fn wanted(vendor: u32, device: u32) -> bool {
     match std::env::var("KEYHOLE_MMA_FLOATS").ok().as_deref() {
         Some("0") => false,
         Some(_) => true,
         None => of_rdna3(vendor, device) && std::env::var_os("KEYHOLE_MMA_PLACED").is_none(),
     }
+}
+
+/// Whether KEYHOLE_MMA_FLOATS asks for them: then on any card with AMD's units, whether these take the placed kernels or
+/// not (RDNA4's threads hold other components than those are written for).
+pub fn asked() -> bool {
+    std::env::var_os("KEYHOLE_MMA_FLOATS").is_some_and(|v| v != "0")
 }
 
 /// The form of a long piece's product of rows of `cols` weights in `codes`, as measured on an RX 7900 GRE (`kbench mma

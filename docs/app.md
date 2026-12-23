@@ -264,7 +264,7 @@ start. A measurement stopped (its Stop, the window closed, a restart) asks its e
 app's own engine is asked, and ends it 3 s later only if it is still there; if the host itself is gone, the engine does
 not run on and the rig is freed at once (`app/engine/watch.mjs`). About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
 seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
-says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.24's, the README's:
+says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.25's, the README's:
 [benchmarks.md](benchmarks.md), "Other PCs"), with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this
@@ -505,7 +505,7 @@ default and the range that `app/settings.mjs` checks:
 | Other devices on the network | off | on or off | whether the programs of the network's other devices may use the model too, with a key the Engine screen shows, on this PC's addresses in a home or office network as they change, not a VPN's or a virtual machine's; its switch is also on the Engine screen, under **Use it from other programs** (`KEYHOLE_LAN_KEY`, `KEYHOLE_LAN_AT`; [other-tools.md](other-tools.md), "From another device on the network") |
 | Model files | `models` beside the scripts | a folder | the folder that holds the model folders (`KEYHOLE_MODELS`) |
 | LoRA adapter (Flash-Next), and one for Qwen4-35B-A3B | none | a GGUF file | merged into the weights at the load (`KEYHOLE_LORA`); each model has its own |
-| Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
+| Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_MMA_FLOATS`, `KEYHOLE_TURN`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
 | Look | dark | dark, light, or the system's | |
 | Check for updates | on | on or off | "Updates" below |
 

@@ -1073,21 +1073,23 @@ pub fn as_written(gpu: &crate::gpu::Gpu) -> bool {
     let mut way = choose(if wide { WIDE_ON_AMD } else { units });
     // AMD's placed kernels for a run's products where the probe found each thread's components where they are written for
     // (thread t of 64 holds (4 j + t / 16, t % 16), out[768 + 4 t + j] = 16 r + c), unless KEYHOLE_MMA_PLACED=0 or
-    // KEYHOLE_MMA_SHAPE names a shape for the engine's own kernels.
-    if way.units == AMD && placed::wanted() {
-        let places = (0..64usize).all(|t| (0..4usize).all(|j| got[768 + 4 * t + j] == (16 * (4 * j + t / 16) + t % 16) as f32));
-        if places {
-            way.placed = true;
-            way.floats = floats::wanted(gpu.vendor, gpu.device_id);
+    // KEYHOLE_MMA_SHAPE names a shape for the engine's own kernels. The shader's kernels in f32 (`floats`) hold no
+    // components: where the placed ones stand aside, as on RDNA4's cards, KEYHOLE_MMA_FLOATS=1 takes them all the same.
+    if way.units == AMD {
+        way.placed = placed::wanted() && (0..64usize).all(|t| (0..4usize).all(|j| got[768 + 4 * t + j] == (16 * (4 * j + t / 16) + t % 16) as f32));
+        way.floats = floats::wanted(gpu.vendor, gpu.device_id) && (way.placed || floats::asked());
+        let floats = if way.floats { "; those the shader computes faster in f32, and K-quant experts, off them (KEYHOLE_MMA_FLOATS=0: on them)" } else { "" };
+        if way.placed {
             let wanted = held::wanted(gpu.vendor, gpu.device_id);
             way.held = wanted && held::holds(gpu);
             if wanted && !way.held {
                 eprintln!("the matrix units' threads hold other parts of an int8 matrix than the kernels of the mixers' down products are written for: the placed kernels take those");
             }
-            let floats = if way.floats { "; those the shader computes faster in f32, and K-quant experts, off them (KEYHOLE_MMA_FLOATS=0: on them)" } else { "" };
             eprintln!("the matrix units: a run's products in the kernels placed for AMD's threads (KEYHOLE_MMA_PLACED=0: the engine's own){floats}");
-        } else {
-            eprintln!("the matrix units' threads hold other components than AMD's placed kernels are written for: the engine's own kernels take a run's products");
+        } else if placed::wanted() {
+            eprintln!("the matrix units' threads hold other components than AMD's placed kernels are written for: the engine's own kernels take a run's products{floats}");
+        } else if way.floats {
+            eprintln!("the matrix units: a run's products in the engine's own kernels{floats}");
         }
     }
     // Units other than AMD's are taken only once one product of every kind has given every output the CPU's bits
@@ -1178,7 +1180,8 @@ pub struct Way {
     /// (`placed`), each product in its own shape (`placed::shape_for`), where `dense` names none.
     pub placed: bool,
     /// Whether the products of a long piece that the shader computes faster than these units take its kernels in f32
-    /// (`floats`), and its K-quant experts by expert kquant_many's: where `placed`, on RDNA3's cards.
+    /// (`floats`), and its K-quant experts by expert kquant_many's: where `placed`, on RDNA3's cards; with
+    /// KEYHOLE_MMA_FLOATS=1 on any card with AMD's units.
     pub floats: bool,
     /// Whether a long piece's Q8_0 products of few rows take the kernels whose subgroups each work by themselves (`held`)
     /// where no tune says: where `placed`, on RDNA3's cards whose threads hold what they are written for (held::holds).

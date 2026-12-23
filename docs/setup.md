@@ -363,14 +363,15 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_KV16` | `1`: the keys and values in 16 bits | every Qwen4-35B-A3B word past a context of 131,072; `qwen-lean` | 32 bits |
 | `KEYHOLE_KVRAM` | `1`: past a cache of 81,920 positions a layer, the old positions' keys and values in RAM, exact; their RAM (3.69 GB at 262,144 in 16 bits) is taken from `--ram-gb` ([results/kv-ram.md](../results/kv-ram.md), "Ported"); `0`: off | the exact Qwen4-35B-A3B words past 131,072; the engine itself past a context of 262,144, where every position's keys no longer fit VRAM ([results/kv-ram.md](../results/kv-ram.md), "Past 262,144 in the engine") | every position's in VRAM, up to 262,144 |
 | `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units; `dense`: the experts by expert off them; `all`: the K-quant files' experts by expert on AMD's units too | every Flash-Next word | on with AMD's units, and with NVIDIA's where the load's own check of them passes (else the load says why they stay off) |
-| `KEYHOLE_MMA_FLOATS` | `0`: every product of a long prompt that has a kernel on AMD's units runs there; `1`: those the shader computes faster in 32-bit floats on an RX 7900 GRE run off them, on any AMD card with the units | nothing: to compare | off the units on RDNA3's cards (RX 7600 to 7900), on them elsewhere |
+| `KEYHOLE_MMA_FLOATS` | `0`: every product of a long prompt that has a kernel on AMD's units runs there; `1`: those the shader computes faster in 32-bit floats on an RX 7900 GRE run off them, on any AMD card with the units (on an RX 9070 XT since 0.1.25: before, it did nothing there) | nothing: to compare | off the units on RDNA3's cards (RX 7600 to 7900), on them elsewhere |
+| `KEYHOLE_TURN` | `0`: the linear attention's input matrices in Q5_K (UD-IQ4_XS's) lie in VRAM in the file's order; `1`: in the order the shader reads them, on any card without matrix units too; the same bits | nothing: to compare | in the shader's order on RDNA3's cards and with `KEYHOLE_MMA_FLOATS=1`, in the file's elsewhere |
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
 `KEYHOLE_KQ_SHAPE` (the VRAM experts' kernels of unsloth's files, the same bits: `0` as built, `1` with fewer threads a row,
 two shapes as `32x4/gather+16x2` with each input read once for several rows, or a list by packing as a tune keeps it,
 `in:iq4xs=32x1g32,in:q5k=32x1g32,out=16x2`; unless it is set the load chooses by card and packing,
-[results/kernels-kq.md](../results/kernels-kq.md), "By card and packing", or by this card's tune, [above](#tune-for-this-card)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
+[results/kernels-kq.md](../results/kernels-kq.md), "By card and packing", or by this card's tune, [above](#tune-for-this-card)), `KEYHOLE_MMA_FLOATS`, `KEYHOLE_TURN`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or

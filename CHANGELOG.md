@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.1.25 (2026-12-23)
 
 ### The engine (`engine/`)
 
 - **A reply deep in a long chat is written some 4% faster** ([results/qwen4-35b.md](results/qwen4-35b.md), "A long run's
   commands, the moves' gaps and a draft step without its checks"). On UD-IQ4_XS and an RX 7900 GRE, writing for five minutes
-  in a chat of 113,000 tokens: 301.4 and 300.1 tok/s for 0.1.24's 289.4, with as many tokens a pass and the same bits. A
+  in a chat of 113,000 tokens: 301.4 and 300.1 tok/s for 0.1.24's 289.4, with as many tokens a pass and the same bits. The
+  code reply of the README, right after a load: UD-IQ4_XS 296 tok/s for 292 and UD-Q4_K_XL 281 for 277, UD-Q5_K_M 249 for 238
+  and UD-Q6_K_XL 214 for 205 ([results/vs-llamacpp.md](results/vs-llamacpp.md), "Keyhole 0.1.25"). A
   pass's commands are made and sent by a thread of their own, experts on their way into VRAM are packed while the CPU has
   nothing else to do, a draft step leaves out checks it does not need (on AMD's cards, as NVIDIA's had it), and two of a
   layer's kernels are one.
@@ -57,6 +59,10 @@
 - **`keyhole-cli update`** puts the newest release in place without the window, checked as the app's own update checks it;
   `--check` only says whether one is out, and `--json` says what it does as JSON lines, for other programs
   ([docs/other-tools.md](docs/other-tools.md), "The progress of an update, as JSON lines").
+- **`KEYHOLE_MMA_FLOATS` and `KEYHOLE_TURN` are among the Further switches**, so that a card nobody has measured can try the
+  way an RX 7600 to 7900 reads a long prompt (#14, #30): set the first to 1, and compare **Measure this PC** with it and
+  without. On an RX 9070 XT it did nothing before, whatever [docs/setup.md](docs/setup.md) said; it stays off there unless
+  set, and whether it reads faster there is not known.
 - **On an integrated GPU that holds every expert of UD-IQ2_XXS** a start asks for 2 GB of RAM for experts, not 8, and the
   Models page no longer says that the PC lacks RAM to load the file (#28: a Radeon 890M that may use 17 GB in a PC of 31).
 

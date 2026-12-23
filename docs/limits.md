@@ -18,7 +18,7 @@ of this page.
   app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 328.3 tok/s where the reference PC wrote 274.42 with 0.1.19
   ([benchmarks.md](benchmarks.md), "Other PCs"). Its unit tests and gates were not run there.
 - **An RX 7900 XTX** (RDNA3, 24 GB) with a Ryzen 9 7950X ran release 0.1.24 from the zip under Windows 11 and measured
-  UD-Q4_K_XL ([issue #29](https://github.com/iTroy0/Keyhole/issues/29)); its numbers are in [benchmarks.md](benchmarks.md). It
+  UD-Q4_K_XL and UD-IQ4_XS ([issue #29](https://github.com/iTroy0/Keyhole/issues/29)); its numbers are in [benchmarks.md](benchmarks.md). It
   ran no gate.
 - **NVIDIA:** an RTX 3090 ran 0.1.19's kernels in test runs, the same text as here, and wrote a code reply of 1,500
   tokens at 245.5 and 249.2 tok/s ([results/rtx3090.md](../results/rtx3090.md));

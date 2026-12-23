@@ -4756,7 +4756,7 @@ middle of a long read a pair's layer takes 46.9 ms for 50.9, and the GPU's kerne
 RDNA4's units make 2.6 times an RX 7900 GRE's int8 products ([rx9070xt.md](rx9070xt.md)) and an integrated GPU reads the
 weights from the machine's RAM, so the choice goes by PCI device number: the RX 7600s, 7700 XT, 7800 XT and 7900s.
 `KEYHOLE_MMA_FLOATS=0` puts every product and the experts back on the units, `=1` takes the f32 kernels on any AMD card
-whose units the load knows.
+whose units the load knows ([below](#asked-for-on-a-card-the-placed-kernels-do-not-fit-2026-12-23), RDNA4's too).
 
 ### The bits
 
@@ -4784,6 +4784,27 @@ all 1,840 picks the lab's, the same most likely token at 46 of 46, KL as at the 
 
 The f32 kernels are held against the kernels they stand for on the GPU by a test (`mma/floats.rs`): a K-quant's rows
 against a step's product, a mixer's kernel in one against its product and `combine`, word for word.
+
+### Asked for on a card the placed kernels do not fit (2026-12-23)
+
+Until then `KEYHOLE_MMA_FLOATS=1` did nothing on an RX 9070 XT, and so neither did `KEYHOLE_TURN=1`: the load took the f32
+kernels only where the placed kernels take the units, and the threads of RDNA4's units hold other components than those
+are written for ([rx9070xt.md](rx9070xt.md), "The card's matrix units"; on Linux the load's line in
+[issue #25](https://github.com/iTroy0/Keyhole/issues/25)). Where the variable asks for them, the load takes them there too
+now. This PC's card stood in for one with `KEYHOLE_MMA_PLACED=0`, which leaves a run's products to the engine's own kernels on
+the units, as an RX 9070 XT has them: the 46 tokens of UD-IQ4_XS in a long piece's kernels, by the command above, all
+1,840 picks the lab's in each.
+
+| | the hash |
+|---|---|
+| `KEYHOLE_MMA_PLACED=0` alone | `4bfc8bdcc1a1ae7e`, every product on the units |
+| with `KEYHOLE_MMA_FLOATS=1 KEYHOLE_TURN=1`, the build before | `4bfc8bdcc1a1ae7e`: nothing changed |
+| with both, this build | `8f8134b1e8640777`, an RX 7900 GRE's own |
+| with both and `KEYHOLE_UNROLL=1`, as RDNA4's driver has the kernels compiled | `8f8134b1e8640777` |
+
+Without the variable every card reads as before (the gates of UD-IQ4_XS and UD-Q5_K_M a token at a time and with `--batch 46`,
+of the 8-bit and the IQ4_NL-experts files with `--batch 46`; `cargo test`: 346 and 14 passed, 0 failed, 1 ignored). Not
+checked: an RX 9070 XT itself, and so whether it reads faster this way.
 
 ### Not done, not checked
 

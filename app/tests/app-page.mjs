@@ -250,13 +250,13 @@ try {
     delete process.env.FAKE_RUN_MS;
     await page.until(`!!${BENCH}.querySelector(".bench-table")`, "the measurement's numbers");
     assert.deepStrictEqual(await page.run(`[...${BENCH}.querySelectorAll(".bench-table tbody tr")].map(r => [...r.cells].map(c => c.textContent))`),
-        [["Writing, tok/s", "250.0", "291.0"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "841.3"], ["A tool's result, tok/s", "857.1", "1,485.0"],
-            ["A long read, tok/s", "11,702.9", "2,088.1"], ["Experts in VRAM", "6,305", "6,386"]]);
+        [["Writing, tok/s", "250.0", "296.5"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "881.1"], ["A tool's result, tok/s", "857.1", "1,527.6"],
+            ["A long read, tok/s", "11,702.9", "2,034.3"], ["Experts in VRAM", "6,305", "6,554"]]);
     // The verdict's main limit depends on this PC's GPU and on what other programs hold of it: its headline does not.
-    assert.match(await page.run(`${BENCH}.querySelector('[data-name="bench-verdict"]')?.textContent ?? ""`), /^Writing 250\.0 tok\/s, 86% of the reference PC\. /);
+    assert.match(await page.run(`${BENCH}.querySelector('[data-name="bench-verdict"]')?.textContent ?? ""`), /^Writing 250\.0 tok\/s, 84% of the reference PC\. /);
     assert.deepStrictEqual(await page.run(`[${BENCH}.querySelector('[data-name="bench-where"]').open, ${BENCH}.querySelectorAll('[data-name="bench-where"] li').length >= 5, !!${BENCH}.querySelector('[data-name="bench-last"]')]`), [false, true, false]);
     const share = new URL(await page.run(`${BENCH}.querySelector('[data-name="bench-share"]').href`));
-    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 291.0 |")],
+    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 296.5 |")],
         ["https://github.com/iTroy0/Keyhole/issues/new", "benchmark.md", true, true]);
     const homes = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
     Object.assign(process.env, { USERPROFILE: box.home, HOME: box.home });
@@ -773,7 +773,7 @@ try {
     await page.key(" ", " ");
     assert.deepStrictEqual(await page.run(`[${REST}, ${MORE}.textContent]`), ["none", "more"]);
     await page.run(`${MORE}.blur()`);
-    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_HEAD_SEEN", "KEYHOLE_KQ_SHAPE", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_PARK", "KEYHOLE_SAMPLING", "KEYHOLE_SSD_LOG"]);
+    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_HEAD_SEEN", "KEYHOLE_KQ_SHAPE", "KEYHOLE_MMA_FLOATS", "KEYHOLE_TURN", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_PARK", "KEYHOLE_SAMPLING", "KEYHOLE_SSD_LOG"]);
     await page.run(`${field("reset-all")}.click()`);
     await page.until(`/^all \\d+ to their defaults\\?$/.test(${field("reset-all")}.textContent)`, "the second click's question");
     await page.run(`${field("reset-all")}.click()`);

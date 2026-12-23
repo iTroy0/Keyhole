@@ -44,18 +44,18 @@ export const ISSUES = "https://github.com/iTroy0/Keyhole/issues/new";
 const refuse = (status, words) => Object.assign(new Error(words), { status });
 const UNDER_WAY = ["waiting", "writing", "reading", "long"];
 
-/** The reference PC's numbers: release 0.1.24's engine on 2026-12-22, each file as the app starts it, the writing and the
- *  long read the faster of two runs (README.md, "Benchmarks"; results/vs-llamacpp.md, "Keyhole 0.1.24"). `writing`, `pass`
+/** The reference PC's numbers: release 0.1.25's engine on 2026-12-23, each file as the app starts it, the writing and the
+ *  long read the faster of two runs (README.md, "Benchmarks"; results/vs-llamacpp.md, "Keyhole 0.1.25"). `writing`, `pass`
  *  (tokens a pass), `prompt` (its 1,354 tokens read), `vram` (experts in VRAM at that load), `tool` (the pieces of 300),
  *  `long` (the long read's 16,384 tokens). */
 export const REFERENCE = {
     pc: "Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5, Windows 11",
-    version: "0.1.24",
+    version: "0.1.25",
     words: {
-        "qwen4-35b-iq4xs": { writing: 290.96, pass: 4.22, prompt: 841.29, vram: 6386, tool: 1485.01, long: 2088.07 },
-        "qwen4-35b-q4kxl": { writing: 268.25, pass: 4.69, prompt: 980.86, vram: 5058, tool: 1271.45, long: 1960.06 },
-        "qwen4-35b-q5km": { writing: 227.95, pass: 5.57, prompt: 743.16, vram: 4602, tool: 1265.41, long: 1884.92 },
-        "qwen4-35b-q6kxl": { writing: 198.36, pass: 5.19, prompt: 867.63, vram: 4031, tool: 1211.31, long: 1913.43 },
+        "qwen4-35b-iq4xs": { writing: 296.45, pass: 4.22, prompt: 881.09, vram: 6554, tool: 1527.63, long: 2034.34 },
+        "qwen4-35b-q4kxl": { writing: 281.78, pass: 4.69, prompt: 1093.71, vram: 5188, tool: 1254.38, long: 2107.97 },
+        "qwen4-35b-q5km": { writing: 249.54, pass: 5.57, prompt: 850.80, vram: 4725, tool: 1322.42, long: 1921.15 },
+        "qwen4-35b-q6kxl": { writing: 215.53, pass: 5.20, prompt: 866.46, vram: 4163, tool: 1202.83, long: 1950.22 },
     },
 };
 

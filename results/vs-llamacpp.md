@@ -1,4 +1,4 @@
-# Keyhole and llama.cpp on the same PC, the same files and the same prompt (2026-12-05 and 2026-12-16; Keyhole also 2026-12-08 to 2026-12-22)
+# Keyhole and llama.cpp on the same PC, the same files and the same prompt (2026-12-05 and 2026-12-16; Keyhole also 2026-12-08 to 2026-12-23)
 
 Both engines on the reference PC (`rig.json`) in one sitting, one run each, on the two models'
 files that the app offers first: Qwen4-35B-A3B's UD-IQ4_XS (unsloth's, 32 GB) and
@@ -11,6 +11,56 @@ of 3,000 tokens (the next sections); llama.cpp's was not, its build being the sa
 its automatic fit, and experts kept on the CPU layer by layer (`-ncmoe`) over a sweep; the table
 gives its best of each. llama.cpp's newest build, b13358, was measured on 2026-12-16 on four of unsloth's files (the next
 section).
+
+## Keyhole 0.1.25, the release's engine, beside 0.1.24's (2026-12-23)
+
+The engine of the 0.1.25 release's zip (`keyhole-engine.exe`, SHA-256 `86b3e02ab2872acb...`) and release 0.1.24's own
+(`434469b2618188d1...`) in one sitting, each Qwen4-35B-A3B file as its release's app starts it, with the commands, the files,
+the inputs and the driver of "Keyhole 0.1.24" below. Other programs held less of the card than on 2026-12-22, so both engines had
+2 to 4% more experts in VRAM than that table's.
+
+| File | writing, the code reply of 3,000 tokens (experts in VRAM; tokens a pass; the 1,354-token prompt read) | pieces of 150; of 300 | 16,384 tokens (experts in VRAM) | the 100,000-token prompt at 131,072 |
+|---|---|---|---|---|
+| UD-IQ4_XS | **296.26, 296.45** tok/s (6,554; 4.22; 851.51, 881.09) | 1,267.94, 1,233.73; 1,527.63, 1,527.41 | 2,034.34, 1,964.23 (6,337) | **2,166.06, 2,195.43** (5,886) |
+| UD-Q4_K_XL | **279.26, 281.78** (5,188; 4.69; 878.55, 1,093.71) | 1,054.86; 1,254.38 | 2,107.97, 2,102.21 (5,030) | **2,000.05** (4,663) |
+| UD-Q5_K_M | **249.54, 249.16** (4,725; 5.57; 850.80, 849.36) | 1,075.39; 1,322.42 | 1,921.15, 1,911.18 (4,579) | **1,895.07** (4,246) |
+| UD-Q6_K_XL | **205.26, 215.53** (4,104, 4,163; 5.21, 5.20; 755.47, 866.46) | 950.84; 1,202.83 | 1,878.00, 1,950.22 (4,033) | **1,831.30** (3,735) |
+| the 4-bit-experts file | | | | **1,882.74** (5,438) |
+
+**Against 0.1.24's engine in the same sitting**, tok/s, UD-IQ4_XS in the order 0.1.24, 0.1.25, 0.1.25, 0.1.24 within a job, the
+pieces in two such jobs; the other files' writing on 0.1.24 after 0.1.25's:
+
+| | 0.1.24 | 0.1.25 | the means |
+|---|---|---|---|
+| the code reply, written: UD-IQ4_XS | 291.69, 291.85 | 296.26, 296.45 | +1.6% |
+| UD-Q4_K_XL | 276.60, 277.10 | 279.26, 281.78 | +1.3% |
+| UD-Q5_K_M | 238.02, 237.08 | 249.54, 249.16 | +5.0% |
+| UD-Q6_K_XL | 204.70, 204.81 | 205.26, 215.53, 217.55, 216.23 | +4.3% |
+| twenty-four drawn replies served, UD-IQ4_XS | 202.17 | 204.08 | +0.9% |
+| 100,000 tokens at 131,072, UD-IQ4_XS | 2,139.72, 2,133.48 | 2,166.06, 2,195.43 | +2.1% |
+| 16,384 tokens, UD-IQ4_XS | 2,099.05, 1,961.35 | 2,034.34, 1,964.23 | -1.5%, less than two runs differ |
+| pieces of 150, UD-IQ4_XS | 1,155.32, 1,189.42, 1,261.26, 1,264.97 | 1,267.94, 1,233.73, 1,142.53, 1,265.78 | +0.8%, less than two runs differ |
+| pieces of 300, UD-IQ4_XS | 1,392.34, 1,405.69, 1,477.62, 1,522.75 | 1,527.63, 1,527.41, 1,455.16, 1,480.62 | +3.3%, less than two runs differ |
+
+Each file's code reply is one text on both engines, in as many passes, so what differs is a pass's time. UD-Q6_K_XL's first
+run on 0.1.25 had 59 experts fewer in VRAM than the others. The files of larger experts gain more: there the CPU computes
+more of them, and this release's writing packs the experts on their way into VRAM while the CPU has nothing else to do
+([qwen4-35b.md](qwen4-35b.md), "A long run's commands, the moves' gaps and a draft step without its checks"). A drawn
+reply's pass took 10.77 ms for 11.00, with 2.22 tokens for 2.24. A long read's gain is in
+[qwen-read.md](qwen-read.md), "The mixers' down products": 1.8% by the GPU's clock on the 16,384 tokens, where the clock on
+the wall moves by up to 7% from run to run.
+
+**Deep in a long chat** (`lab/writeon.py`, 50 seconds in a chat of 113,000 tokens, in the order 0.1.24, 0.1.25, 0.1.25, 0.1.24)
+the two engines wrote other texts, 272.4 and 274.3 tok/s at 4.34 and 4.36 tokens a pass for 305.0 and 307.0 at 5.10 and 5.17, which do
+not compare. The five minutes a side of 2026-12-22 do, 4.90 tokens a pass on both: 289.4 tok/s for 301.4 and 300.1.
+
+**The gates.** This engine printed the hash of record on all nineteen files of Qwen4-35B-A3B's stock weights, a token at a
+time and in a batch of 46 (38 runs of `verify --vram-gb 9 --still`), and Flash-Next's `16771c64595339a2` both ways; in a long
+piece's kernels (`KEYHOLE_MMA_FROM=16 ... --batch 46 --long 1`) UD-IQ4_XS's `8f8134b1e8640777` and the 8-bit file's
+`3b5addfe27f26683`; `tokcheck` 329 of 329 and `servecheck` 27 of 27.
+
+**Not checked:** the other files' reads on 0.1.24 in this sitting; drawn replies on another file than UD-IQ4_XS; Flash-Next's
+speed; llama.cpp again; other PCs. The logs and the scripts that ran them are in `results/cache/release/0.1.25-measure/` (not in git).
 
 ## Keyhole 0.1.24, the release's engine, beside 0.1.23's (2026-12-22)
 
@@ -194,11 +244,11 @@ prompt, with its drafting head, the better of two runs; its pieces follow a warm
 
 The Keyhole 0.1.15 section has no 1,354-token prompt read of these files, so the prompt has no ratio here. The long reads of
 UD-Q4_K_XL, UD-Q5_K_M and UD-Q6_K_XL were not run this time; UD-IQ4_XS's took 508 s, and its placement was the prompt's
-best at 1,354 tokens, not swept at 100,000. The README's table divides Keyhole 0.1.24's numbers of 2026-12-22 ("Keyhole
-0.1.24", above) by these, which ran on the AMD driver before the one 0.1.24's runs had: 290.96 / 54.98 = 5.3x, 268.25 /
-43.94 = 6.1x, 227.95 / 36.76 = 6.2x and 198.36 / 34.34 = 5.8x written, 2.9x (UD-Q4_K_XL's pieces of 300) to 7.3x
-(UD-Q6_K_XL's) on the pieces, and 2,126.42 / 196.76 = 10.8x on the long read. Until that release it divided 0.1.19's: 5.0x,
-5.9x, 6.1x and 5.7x written, 2.2x to 5.9x on the pieces, 7.9x on the long read (9.4x with 0.1.21's).
+best at 1,354 tokens, not swept at 100,000. The README's table divides Keyhole 0.1.25's numbers of 2026-12-23 ("Keyhole
+0.1.25", above) by these, which ran on the AMD driver before the one 0.1.25's runs had: 296.45 / 54.98 = 5.4x, 281.78 /
+43.94 = 6.4x, 249.54 / 36.76 = 6.8x and 215.53 / 34.34 = 6.3x written, 2.8x (UD-Q4_K_XL's pieces of 300) to 7.2x
+(UD-Q6_K_XL's) on the pieces, and 2,195.43 / 196.76 = 11.2x on the long read. With 0.1.24's it was 5.3x, 6.1x, 6.2x and 5.8x
+written, 2.9x to 7.3x on the pieces and 10.8x on the long read, with 0.1.19's 5.0x, 5.9x, 6.1x and 5.7x, 2.2x to 5.9x and 7.9x.
 
 ### Every placement
 
