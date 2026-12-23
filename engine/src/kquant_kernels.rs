@@ -213,8 +213,8 @@ pub fn pack(kq: Kq, src: &[u8], dst: &mut [u8]) {
     }
 }
 
-/// Whether a load lays the matrices that `turns` allows turned (`turn`): on RDNA3's cards (crate::mma::floats::wanted; an RX
-/// 7900 GRE measured), where a long piece's product of theirs is the shader's too and not the matrix units', whose kernels
+/// Whether a load lays the matrices that `turns` allows turned (`turn`): on RDNA3's and RDNA4's cards
+/// (crate::mma::floats::wanted; an RX 7900 GRE measured), where a long piece's product of theirs is the shader's too and not the matrix units', whose kernels
 /// know the file's order alone (`units`: the device has them). KEYHOLE_TURN=0: on none, as before; KEYHOLE_TURN=1: on any
 /// card without units, and on one with them beside KEYHOLE_MMA_FLOATS=1, which turns them by itself.
 pub fn turning(vendor: u32, device: u32, units: bool) -> bool {

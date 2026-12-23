@@ -111,6 +111,8 @@ not compare. Other PCs that have run the engine: [limits.md](limits.md).
 | Radeon 890M, integrated in a Ryzen AI 9 HX PRO 370, one 48 GB module of RAM (16 GB of it set aside for the GPU), Linux | 0.1.22, UD-IQ2_XXS, the card's own tune | **40.8** | 4.87 | **205.2** | **194.7** | **178.7** | 10,240 | [issue #28](https://github.com/iTroy0/Keyhole/issues/28) |
 | RX 7900 XTX 24 GB (driver 32.0.32031.5009), Ryzen 9 7950X, 64 GB of RAM | 0.1.24, UD-Q4_K_XL | **352.1** | 4.74 | **902.4** | **1,582.2** | **2,474.1** | 8,663 | [issue #29](https://github.com/iTroy0/Keyhole/issues/29) |
 | The same PC | 0.1.24, UD-IQ4_XS | **389.7** | 4.38 | **2,799.6** | **1,868.1** | **2,769.8** | 10,240 | [issue #29](https://github.com/iTroy0/Keyhole/issues/29#issuecomment-8003180165) |
+| RX 9070 XT 16 GB (driver 32.0.32031.5009), Core Ultra 7 265K, 47 GB of RAM | 0.1.25, UD-IQ4_XS | **318.6** | 4.14 | **1,263.7** | **1,378.6** | **2,443.7** | 5,547 | [issue #30](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8006807144) |
+| The same PC | 0.1.25, UD-IQ4_XS, `KEYHOLE_MMA_FLOATS=1` and `KEYHOLE_TURN=1` | **317.0** | 4.13 | **1,287.0** | **1,412.9** | **2,530.5** | 5,469 | the same |
 
 The long read is the first 16,384 tokens of the README's long prompt (`engine/fixtures/qwen-long-16k.bin`: `p100k.bin`'s
 first 16,384, [results/rtx4070.md](../results/rtx4070.md) says how that is made), read in the engine's own pieces of up to
@@ -145,6 +147,13 @@ of 300 26% and the 16,384 tokens 33% faster, and the code prompt, half of whose 
 24% and the 16,384 tokens 26% faster. There the code prompt was read 8% slower: that read waits for the drive, which gave this
 load 2.88 GB/s; how much of the difference is the drive's is not measured. Both reports name the GPU itself as the limit; by
 the makers' ratings it moves 960 GB/s to the RX 7900 GRE's 576.
+
+The RX 9070 XT beside a Core Ultra 7 265K is the table's first Intel processor. Against the reference PC on the same release and
+file it wrote 7% faster, read the code prompt 43% and the 16,384 tokens 20% faster and the pieces of 300 10% slower, with 1,007
+fewer experts in VRAM; a tune found the engine's defaults best there ([issue #30](https://github.com/iTroy0/Keyhole/issues/30)).
+Its second row has the two switches that read a long prompt as an RX 7600 to 7900 does by itself, which work on this card
+since 0.1.25 and are its default in the release after it: with 78 fewer experts in VRAM the 16,384 tokens were read 3.6% faster, the pieces of
+300 2.5% and the code prompt 1.8%, and the reply was written as fast (317.0 for 318.6), one run each way.
 
 The Radeon 890M has no memory of its own: it holds all 10,240 experts, but in the PC's RAM, which moves at most 89.6 GB/s by its
 rating to the RX 7900 GRE's 576. So its passes take 5.8 times as long (on 0.1.18, without 0.1.19's kernel shapes for AMD's cards). Before 32 GB were set aside for it in the BIOS and the

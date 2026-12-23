@@ -12,7 +12,7 @@
 //! and those whose int8 products are of 16 x 16 x 32 in subgroups of 32 holding 8, as NVIDIA's list
 //! them (`WIDE`). The arithmetic is the same on both, so each output has the same bits (`product`).
 //!
-//! On RDNA3's cards the shader computes most of a long piece's products faster than the units, in f32
+//! On RDNA3's and RDNA4's cards the shader computes most of a long piece's products faster than the units, in f32
 //! (`floats`): `long_in` gives a load each product's kernel, on them or off them.
 
 use ash::vk;
@@ -1074,10 +1074,10 @@ pub fn as_written(gpu: &crate::gpu::Gpu) -> bool {
     // AMD's placed kernels for a run's products where the probe found each thread's components where they are written for
     // (thread t of 64 holds (4 j + t / 16, t % 16), out[768 + 4 t + j] = 16 r + c), unless KEYHOLE_MMA_PLACED=0 or
     // KEYHOLE_MMA_SHAPE names a shape for the engine's own kernels. The shader's kernels in f32 (`floats`) hold no
-    // components: where the placed ones stand aside, as on RDNA4's cards, KEYHOLE_MMA_FLOATS=1 takes them all the same.
+    // components: a card takes them where the placed ones stand aside too, as on RDNA4's cards.
     if way.units == AMD {
         way.placed = placed::wanted() && (0..64usize).all(|t| (0..4usize).all(|j| got[768 + 4 * t + j] == (16 * (4 * j + t / 16) + t % 16) as f32));
-        way.floats = floats::wanted(gpu.vendor, gpu.device_id) && (way.placed || floats::asked());
+        way.floats = floats::wanted(gpu.vendor, gpu.device_id);
         let floats = if way.floats { "; those the shader computes faster in f32, and K-quant experts, off them (KEYHOLE_MMA_FLOATS=0: on them)" } else { "" };
         if way.placed {
             let wanted = held::wanted(gpu.vendor, gpu.device_id);
@@ -1180,8 +1180,8 @@ pub struct Way {
     /// (`placed`), each product in its own shape (`placed::shape_for`), where `dense` names none.
     pub placed: bool,
     /// Whether the products of a long piece that the shader computes faster than these units take its kernels in f32
-    /// (`floats`), and its K-quant experts by expert kquant_many's: where `placed`, on RDNA3's cards; with
-    /// KEYHOLE_MMA_FLOATS=1 on any card with AMD's units.
+    /// (`floats`), and its K-quant experts by expert kquant_many's: on RDNA3's and RDNA4's cards, with
+    /// KEYHOLE_MMA_FLOATS=1 on any card with AMD's units (`floats::wanted`).
     pub floats: bool,
     /// Whether a long piece's Q8_0 products of few rows take the kernels whose subgroups each work by themselves (`held`)
     /// where no tune says: where `placed`, on RDNA3's cards whose threads hold what they are written for (held::holds).

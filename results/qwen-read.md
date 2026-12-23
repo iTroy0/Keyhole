@@ -41,7 +41,7 @@ holds (`KEYHOLE_VRAM_CPU=0`); the indexer's scores in a kernel of their own (`KE
 experts a thread a row (`KEYHOLE_KQ_ROWS=0`; [2026-12-08](#a-long-read-deep-in-a-context-the-scratch-from-ram-the-indexers-scores-the-k-quant-experts-2026-12-08)).
 On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert (but UD-IQ4_XS's) go on the
 matrix units (`KEYHOLE_MMA=0` off, `KEYHOLE_MMA_FROM=N`, 512), +13.2 to +24.2% on 50,000 tokens at a full context's load
-([2026-12-09](#a-long-pieces-products-on-the-cards-matrix-units-2026-12-09)); on RDNA3's cards all but Q8_0's longest rows,
+([2026-12-09](#a-long-pieces-products-on-the-cards-matrix-units-2026-12-09)); on RDNA3's and RDNA4's cards all but Q8_0's longest rows,
 and the K-quants' experts, are faster in f32 off them (`KEYHOLE_MMA_FLOATS=0`: on them; [2026-12-22](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22));
 Flash-Next is started with `KEYHOLE_MMA=0`.
 A long piece's delta rule goes by chunks of 32 positions, every chunk's own part at once, and a pair's balance prices the
@@ -132,7 +132,7 @@ Flash-Next by expert; the threshold below halves of 32; on 0.1.8, those files' s
 | 2026-12-19 | [A long read's hand-offs, its convolution and where its time goes kernel by kernel](#a-long-reads-hand-offs-its-convolution-and-where-its-time-goes-kernel-by-kernel-2026-12-19) | the CPU's sums into VRAM, the convolution a thread a channel and position, h′ read where the GPU copied it, the guesses left out where they ask for nothing, a piece's rows and the head's over the pool: the long read 1,597.65 and 1,585.77 tok/s for 1,529.94 and 1,525.99, the app's 1,603.53 for 1,546.89; `KEYHOLE_TIMES=3` | holds: the defaults; the copy engine's h′ not kept |
 | 2026-12-19 | [A long piece's delta rule with every workgroup at once](#a-long-pieces-delta-rule-with-every-workgroup-at-once-and-where-the-attentions-time-goes-2026-12-19) | the walk 0.79 ms a layer-piece of 2,048 for 1.04, the prep 0.46 for 0.63, the same words; the attention's time measured on a real read, not changed | holds: the default |
 | 2026-12-19 | [The four sections together](#the-four-sections-of-2026-12-19-together) | 100,000 tokens 1,857.82 and 1,856.99 tok/s for 1,531.67 and 1,547.84 (+20.0 to +21.3%), the app's configuration +19.4%, pieces of 150 and 300 +4.9 and +4.5%, UD-Q5_K_M's long read +7.7%, writing as before; every gate as before | holds: the default |
-| 2026-12-22 | [Short pieces in the experts' form, and long pieces in f32](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22) | on UD-IQ4_XS, UD-Q5_K_M, UD-Q4_K_M and GSQ-RCO Q3_K pieces of 150 19 to 26% faster with the same bits, 16,384 tokens 10 to 25% with other last bits; a chat's reads of 96 and 330 tokens 28 and 21% shorter | holds: the default on AMD's cards, the long pieces' on RDNA3's |
+| 2026-12-22 | [Short pieces in the experts' form, and long pieces in f32](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22) | on UD-IQ4_XS, UD-Q5_K_M, UD-Q4_K_M and GSQ-RCO Q3_K pieces of 150 19 to 26% faster with the same bits, 16,384 tokens 10 to 25% with other last bits; a chat's reads of 96 and 330 tokens 28 and 21% shorter | holds: the default on AMD's cards, the long pieces' on RDNA3's and, since 2026-12-23, RDNA4's |
 | 2026-12-22 | [A prompt's n-gram rows: held, asked for first, and before the experts that leave](#a-prompts-n-gram-rows-held-asked-for-first-and-before-the-experts-that-leave-2026-12-22) | a chat's reads of 330 and 700 tokens 7 and 6% shorter, waiting 12 and 33 ms for their rows for 29 and 61; 16,384 tokens 0.5%; where a served long read is slower than `run`'s | holds: the default |
 | 2026-12-23 | [The mixers' down products, and a mixer's first two kernels in turns](#the-mixers-down-products-each-subgroup-by-itself-and-a-mixers-first-two-kernels-in-turns-2026-12-23) | the down products 30.4 us a position for 40.1 with every bit as before; 16,384 tokens 2,080 tok/s for 2,029 (the mean of nine runs each), 100,000 tokens 0.9% faster | holds: the default on RDNA3's cards |
 
@@ -4803,8 +4803,13 @@ the units, as an RX 9070 XT has them: the 46 tokens of UD-IQ4_XS in a long piece
 | with both and `KEYHOLE_UNROLL=1`, as RDNA4's driver has the kernels compiled | `8f8134b1e8640777` |
 
 Without the variable every card reads as before (the gates of UD-IQ4_XS and UD-Q5_K_M a token at a time and with `--batch 46`,
-of the 8-bit and the IQ4_NL-experts files with `--batch 46`; `cargo test`: 346 and 14 passed, 0 failed, 1 ignored). Not
-checked: an RX 9070 XT itself, and so whether it reads faster this way.
+of the 8-bit and the IQ4_NL-experts files with `--batch 46`; `cargo test`: 346 and 14 passed, 0 failed, 1 ignored). An RX
+9070 XT ran it on Windows with release 0.1.25 the same day, one run each way
+([issue #30](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8006807144)): 16,384 tokens at 2,530.5 tok/s with both variables for
+2,443.7 without, pieces of 300 at 1,412.9 for 1,378.6, the code prompt at 1,287.0 for 1,263.7, writing at 317.0 for 318.6, with
+5,469 experts in VRAM for 5,547. It was faster in all three reads with fewer experts in VRAM, and so both are the default on
+RDNA4's cards since (`floats::wanted`; PCI devices 0x7550, 0x7551 and 0x7590). Not checked: the gates on that card, a second run
+there, an RX 9070 XT on Linux, and RDNA4's other cards (RX 9070, 9070 GRE, 9060 XT and 9060, Radeon AI PRO R9700 and R9600D).
 
 ### Not done, not checked
 

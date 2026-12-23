@@ -10,10 +10,10 @@
 //! about the units' on rows of 2,048 weights (1.0e-8 to 1.1e-8 of the sum of the sizes for 0.9e-8 to 1.5e-8), and larger
 //! on rows of 256 and 512 (1.6e-8 to 2.3e-8 for 1.0e-8 to 1.4e-8).
 //!
-//! Only on RDNA3's cards (`CARDS`), where the placed kernels take the units (`super::Way::floats`); measured on an RX 7900
-//! GRE alone. An RX 9070 XT's units make 2.6 times the int8 products of that card's a second (results/rx9070xt.md), and an
-//! integrated GPU reads the weights, here again for every 16 positions, from the machine's RAM: both keep their units,
-//! unless KEYHOLE_MMA_FLOATS=1 asks for these (`asked`), to find out there.
+//! On RDNA3's cards (`CARDS`), measured on an RX 7900 GRE, and on RDNA4's (`RDNA4`), measured on an RX 9070 XT: its units
+//! make 2.6 times the int8 products of the other's a second (results/rx9070xt.md), and yet it read 16,384 tokens 3.6% faster
+//! so (results/qwen-read.md, "Asked for on a card the placed kernels do not fit"). An integrated GPU reads the weights, here
+//! again for every 16 positions, from the machine's RAM and keeps its units, unless KEYHOLE_MMA_FLOATS=1 asks for these.
 
 use super::Codes;
 use crate::kquant_many::{self as km, Many, Way};
@@ -26,26 +26,29 @@ pub type Kernel = ((String, Vec<(&'static str, f64)>), [u32; 3]);
 /// 32 (RX 7700 XT and 7800 XT), Navi 33 (RX 7600 and 7700S, Pro W7600).
 const CARDS: [u32; 3] = [0x744C, 0x747E, 0x7480];
 
+/// RDNA4's cards by PCI device number, as Linux's driver names them (libdrm's amdgpu.ids): Navi 48 (Radeon RX 9070 XT, 9070
+/// and 9070 GRE; Radeon AI PRO R9700 and R9600D), Navi 44 (Radeon RX 9060 XT and 9060).
+const RDNA4: [u32; 3] = [0x7550, 0x7551, 0x7590];
+
 /// Whether a card of `vendor` and PCI `device` is one of `CARDS`.
 pub fn of_rdna3(vendor: u32, device: u32) -> bool {
     vendor == 0x1002 && CARDS.contains(&device)
 }
 
-/// Whether a card of `vendor` and PCI `device` takes them: one of `CARDS`, unless KEYHOLE_MMA_FLOATS=0 (every product on the
-/// units, as before: to compare) or KEYHOLE_MMA_PLACED names the units' shape for every product; with KEYHOLE_MMA_FLOATS=1
-/// any card (`asked`).
+/// Whether a card of `vendor` and PCI `device` takes them by itself.
+fn takes(vendor: u32, device: u32) -> bool {
+    of_rdna3(vendor, device) || (vendor == 0x1002 && RDNA4.contains(&device))
+}
+
+/// Whether a card of `vendor` and PCI `device` takes them: one that does by itself (`takes`), unless KEYHOLE_MMA_FLOATS=0
+/// (every product on the units, as before: to compare), or KEYHOLE_MMA_PLACED or KEYHOLE_MMA_SHAPE names the units' shape for
+/// every product; with KEYHOLE_MMA_FLOATS=1 any card with AMD's units.
 pub fn wanted(vendor: u32, device: u32) -> bool {
     match std::env::var("KEYHOLE_MMA_FLOATS").ok().as_deref() {
         Some("0") => false,
         Some(_) => true,
-        None => of_rdna3(vendor, device) && std::env::var_os("KEYHOLE_MMA_PLACED").is_none(),
+        None => takes(vendor, device) && ["KEYHOLE_MMA_PLACED", "KEYHOLE_MMA_SHAPE"].iter().all(|name| std::env::var_os(name).is_none()),
     }
-}
-
-/// Whether KEYHOLE_MMA_FLOATS asks for them: then on any card with AMD's units, whether these take the placed kernels or
-/// not (RDNA4's threads hold other components than those are written for).
-pub fn asked() -> bool {
-    std::env::var_os("KEYHOLE_MMA_FLOATS").is_some_and(|v| v != "0")
 }
 
 /// The form of a long piece's product of rows of `cols` weights in `codes`, as measured on an RX 7900 GRE (`kbench mma
@@ -99,6 +102,13 @@ mod tests {
     use wgpu::{Buffer, ComputePipeline};
 
     const CODES: [Codes; 5] = [Codes::Q8, Codes::Iq4xs, Codes::Q4k, Codes::Q5k, Codes::Q6k];
+
+    /// Which cards take the f32 kernels by themselves: an RX 7900 GRE, an RX 7600, an RX 9070 XT and an RX 9060 XT, not a
+    /// Radeon 890M or another maker's card.
+    #[test]
+    fn the_cards_that_take_them() {
+        assert_eq!([(0x1002, 0x744C), (0x1002, 0x7480), (0x1002, 0x7550), (0x1002, 0x150E), (0x1002, 0x7590), (0x10DE, 0x7550)].map(|(v, d)| takes(v, d)), [true, true, true, false, true, false]);
+    }
 
     /// Which products the units keep: Q8_0's of 4,096 weights a row and more, and IQ4_NL's.
     #[test]
