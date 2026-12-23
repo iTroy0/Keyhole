@@ -81,6 +81,7 @@ async function again(changed = () => ({})) {
  *  and Cancel. Enter sends and Shift+Enter starts a new line, as in the message box; Esc cancels. */
 function begin() {
     slot.answer?.(slot.safe);
+    if (editing) end();
     const st = page.state, n = st.last, item = st.chat.items[n], pictures = item.pictures ?? [], kept = new Set(pictures.keys());
     const field = el("textarea", { class: "edit-text", rows: 1, value: item.text, "aria-label": "Your message", oninput: () => { tall(); drawAgain(); } });
     const shots = pictures.map((p, i) => el("span", { class: "shot" }, viewable(`data:${p.media_type};base64,${p.data}`, `Picture ${i + 1} of your message`),
@@ -100,8 +101,11 @@ function begin() {
 }
 async function submit() {
     if (!editing || editing.send.disabled) return;
-    const { field, kept } = editing;
-    if (!await again(() => ({ text: field.value, pictures: [...kept] }))) field.focus();
+    const box = editing, { field, kept } = box;
+    if (!await again(() => ({ text: field.value, pictures: [...kept] }))) return field.focus();
+    // Sent, it goes at once: the message in its place has the same number, so a page that drew nothing meanwhile (its window
+    // out of sight) could not tell it from the one that was edited.
+    if (editing === box) { end(); drawAgain(); }
 }
 /** The box away and the message as it was. */
 function end() {

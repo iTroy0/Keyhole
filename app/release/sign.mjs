@@ -35,7 +35,9 @@ function outside(file) {
 function alone(file) {
     const system = name => path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
     const who = /"(S-1-[\d-]+)"/.exec(spawnSync(system("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).stdout)?.[1];
-    const set = who && spawnSync(system("icacls.exe"), [file, "/inheritance:r", "/grant:r", `*${who}:F`], { encoding: "utf8", windowsHide: true });
+    const rights = (...how) => spawnSync(system("icacls.exe"), [file, ...how], { encoding: "utf8", windowsHide: true });
+    // Reset first: where its folder hands no rights down, a new file has some of its own, the administrators' among them.
+    const reset = who && rights("/reset"), set = reset?.status === 0 ? rights("/inheritance:r", "/grant:r", `*${who}:F`) : reset;
     if (set?.status !== 0) throw new Error(`the rights to ${file} could not be left to this user alone, so no key was written: ${(set?.stderr || set?.stdout || "whoami gave no user").trim()}`);
 }
 

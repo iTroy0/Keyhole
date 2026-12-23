@@ -35,9 +35,11 @@ export async function open(address, home, { width = 1440, height = 900, scheme =
     const program = native || appBrowser();
     if (!program) throw new Error("this needs Edge or Chrome installed");
     const profile = path.join(home, "browser");
+    // The headless browser has a mouse whatever the machine has: with none, as on GitHub's Linux runner, a page shows at once
+    // what it else shows under the pointer (chat.css, `hover`), and the checks of that failed there.
     const child = native
         ? spawn(native, address ? ["--url", address] : args, { stdio: "ignore", env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0" } })
-        : spawn(program, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", ...PAGE_FLAGS,
+        : spawn(program, ["--headless=new", "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", ...PAGE_FLAGS,
             `--window-size=${width},${height}`, "about:blank"], { stdio: "ignore" });
     // The browser writes its port and route into this file: read it until it says both, not the moment it exists.
     let number = "", route = "";

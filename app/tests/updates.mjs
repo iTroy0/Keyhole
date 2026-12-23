@@ -306,6 +306,14 @@ try {
     if (WINDOWS) {
         const rights = spawnSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), [mine.file], { encoding: "utf8", windowsHide: true }).stdout.split(/\r?\n/).filter(line => line.includes(":("));
         assert.deepStrictEqual([rights.length, rights[0].toLowerCase().includes(`\\${os.userInfo().username.toLowerCase()}:(f)`)], [1, true], rights.join("\n"));
+        // Also in a folder that hands no rights down, where a new file has the administrators' of its own.
+        const icacls = (...args) => spawnSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), args, { encoding: "utf8", windowsHide: true }).stdout, bare = path.join(home, "bare");
+        fs.mkdirSync(bare);
+        icacls(bare, "/inheritance:r", "/grant:r", `${os.userInfo().username}:F`);
+        fs.writeFileSync(path.join(bare, "plain.txt"), "");
+        assert.strictEqual(signer(["--new-key", path.join(bare, "other.key")], { say: () => {}, env: {} }), 0);
+        const held = f => icacls(path.join(bare, f)).split(/\r?\n/).filter(line => line.includes(":(")).length;
+        assert.ok(held("plain.txt") > 1 && held("other.key") === 1, `${icacls(path.join(bare, "plain.txt"))}${icacls(path.join(bare, "other.key"))}`);
     } else assert.strictEqual(fs.statSync(mine.file).mode & 0o777, 0o600);
     assert.throws(() => quietly(["--new-key", mine.file]), /is there already: a key is never written over/);
     assert.strictEqual(read(mine.file), secret);

@@ -613,9 +613,14 @@ try {
         assert.deepStrictEqual(await page.run(`[...${ASKED}, document.querySelector(".edit-acts").getClientRects().length]`), ["The last reply changed 1 file. They cannot be undone in one go: ground.css has changed since.", ["Keep the changes", "Cancel"], "Cancel", 0]);
         await write("The second, last");
         fake.script.push({ blocks: [{ text: "Kept." }] });
+        // Sent, the box goes, also where the page draws nothing until the reply is there (a window out of sight): the message in
+        // its place has the same number, and before, the box stayed open on it.
+        await page.run(`(raf => { window.frames9 = raf; window.requestAnimationFrame = f => setTimeout(() => raf(f), 1500); })(window.requestAnimationFrame)`);
         await page.click("Keep the changes");
         await page.until(`${TEXTS9}.at(-1) === "Kept."`, "the reply after the changes were kept");
         await ended("its end");
+        assert.strictEqual(await page.run(`document.querySelectorAll(".edit-message, .editing").length`), 0, "the box of a message that was sent");
+        await page.run(`window.requestAnimationFrame = window.frames9`);
         assert.deepStrictEqual([await page.run(TEXTS9), fs.readFileSync("ground.css", "utf8")], [["The first", "One.", "The second, last", "Kept."], "c\n"]);
         // Narrow, the box and the question stay inside the window; the message box goes on as ever: what is sent there while the
         // last message is being edited ends the edit.
