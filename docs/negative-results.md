@@ -270,6 +270,7 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | That form's decode written for eight weights at a time, its shifts in scalar registers | measured | no gain | 10.2 T for 10.4 to 10.5 | 2026-12-24 |
 | A pass before a product that lays its codes out as the sums walk them, 96 bytes a step | measured | not built | 0.06 ms for 25 million weights; Q5_K 12.4 T for 12.2 on the turned matrix, Q8_0's rows of 2,048 12.5 for 12.1, of 4,096 11.8 for 10.5 | 2026-12-24 |
 | IQ4_XS's levels by a polynomial in the experts' kernels, where their table fits | measured | lost | gate and up 8.6 T for 9.7 in pieces of 1,024 | 2026-12-24 |
+| A pass's attention with its queries in scalar registers and its values asked for in a stream | measured | too small | the kernels 4 to 28% shorter, the same four texts +0.8, -0.2, -0.9 and 0.0% | 2026-12-24 |
 
 ### A step's commands and a prompt's trades
 
@@ -2092,6 +2093,17 @@ kept"):
 - **IQ4_XS's levels by arithmetic in the experts' kernels** (measured, 2026-12-24, `kbench xmany`, a build not kept): a polynomial of
   the fourth degree and a rounding for a read of the table in workgroup memory, every word the same: gate and up 3.25, 5.33, 7.80 and 8.60 T
   in pieces of 48, 150, 512 and 1,024 for 4.10, 6.41, 8.95 and 9.73.
+
+- **A pass's attention with its queries in scalar registers and its values asked for in a stream** (measured, 2026-12-24, `kbench writes MODEL 9
+  only=scores,class all`, `KBENCH_KV16=1` for 16-bit keys; every word the same). As the long read's attention gained by (`results/reading.md`, "A
+  long read's attention with keys in 16 bits"). The scores with all eight query heads a thread, the queries at addresses the same in a subgroup's threads, the
+  two key heads' workgroups in turn: 9.1, 9.2, 10.7, 12.3 and 13.6 us a layer at 1, 2, 4, 6 and 8 positions with 16-bit keys for 9.4, 10.9, 15.6, 22.2 and
+  27.9 (`scores:16x2=4`); with 32-bit keys 19.1 to 30.4 for 19.0 to 29.4 up to 4 positions, 31.1 and 36.5 for 45.3 and 51.7 at 6 and 8. The sums with
+  two batches of eight values on their way at any time: 18.3 to 20.0 for 20.2 to 21.8 up to 6 positions (`class:16x2=1a16e`), 22.8 for 22.5 at 8; with 32-bit keys 16.1
+  to 20.7 for 21.0 to 23.1, 38.0 for 35.5 at 8. More on their way: 1.5 to 2.4 us less at 1 to 4 positions, 2 to 17 more at 8, and past some
+  32 values two to seven times the time. A pass has ten such layers, 0.02 to 0.17 ms of its 12 to 22; written again by both engines four times in
+  turn at a context of 262,144 (UD-IQ4_XS on the RX 7900 GRE), the code reply took 235.12 tok/s before and 236.92 after, a file again 569.33 and 568.44, an
+  edit 238.20 and 235.96, a chat 218.28 and 218.31: nothing over the runs' spread, so AMD's cards keep the shapes they have.
 
 ## A step's commands and a prompt's trades
 

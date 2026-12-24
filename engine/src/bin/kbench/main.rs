@@ -173,6 +173,7 @@ use keyhole_engine::gpu::Gpu;
 
 #[cfg(windows)]
 mod attn;
+#[cfg(windows)]
 mod attnparts;
 #[cfg(windows)]
 mod walk;
