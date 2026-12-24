@@ -25,13 +25,17 @@ const count = n => n.toLocaleString("en-US");
 
 /** The verdict on a measurement: `got` its headline numbers ({ writing }), `ref` the reference PC's (null where the file has
  *  none), `write` the first run's lines read (app/bench/lines.mjs `detail`), `card` the GPU's bytes (app/pc.mjs), `others`
- *  the bytes of VRAM other programs held before the runs (null where not read), `limits` the start's memory settings
+ *  the bytes of VRAM other programs held before the runs (null where not read; both null on an integrated GPU, whose
+ *  memory is the PC's RAM), `headless` where the reply was written without a drafting head ({ change }: how this start gets
+ *  one, or null where a setting leaves it out; null where the head drafted), `limits` the start's memory settings
  *  ({ ram: GB locked, ramDefault: this PC's default, ramSet: set by hand, vram: "VRAM for experts, at most" in GB or null }).
  *  Returns { limit, line, change }: `limit` "memory", "cpu", "drive", "gpu" or null; `line` the whole of it in words;
  *  `change` the suggestion alone, or null. */
-export function verdict({ got = {}, ref = null, write = null, card = null, others = null, limits = {} }) {
+export function verdict({ got = {}, ref = null, write = null, card = null, others = null, headless = null, limits = {} }) {
     const head = got.writing != null ? `Writing ${one(got.writing)} tok/s${ref?.writing ? `, ${pct(got.writing / ref.writing)}% of the reference PC` : ""}.` : "";
     const say = (limit, words, change = null) => ({ limit, line: [head, words, change].filter(Boolean).join(" "), change });
+    // Without a head every pass is paid for one token, where the head's drafts share it among some four.
+    if (headless) return say("head", "The main limit: no drafting head, so each pass of the GPU writes one token.", headless.change);
     const load = write?.load ?? null;
     // The experts a GB holds: RAM's room for experts against the RAM locked for them, both as the load says them.
     const perGb = load?.ram && load?.lockedGb ? load.ram / load.lockedGb : null;

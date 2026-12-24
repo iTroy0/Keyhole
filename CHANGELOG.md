@@ -140,6 +140,11 @@
   again whole; the app now says which path was meant and remembers the content. A call that came without its content no longer empties the
   file it names, and `~/notes.txt` no longer makes a folder named `~` in your project. In a question of the model's, an option that came as an
   object shows its label on the button, where `[object Object]` stood.
+- **Measure this PC names a missing drafting head, and is right about integrated GPUs.** Without a head every pass of the GPU writes one
+  token, and the report showed a dash where the tokens a pass stand: it now says that this is the main limit and where to get a head. On a
+  GPU that uses the PC's RAM (a Radeon 740M) it said that the GPU's memory was overfull and to lower **VRAM for experts, at most**, which
+  would have made it slower: it took the driver's budget for a card's own memory
+  ([#36](https://github.com/iTroy0/Keyhole/issues/36), [#37](https://github.com/iTroy0/Keyhole/issues/37)).
 
 ## 0.1.26 (2026-12-24)
 

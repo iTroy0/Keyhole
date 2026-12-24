@@ -114,6 +114,8 @@ not compare. Other PCs that have run the engine: [limits.md](limits.md).
 | The same PC | 0.1.24, UD-IQ4_XS | **389.7** | 4.38 | **2,799.6** | **1,868.1** | **2,769.8** | 10,240 | [issue #29](https://github.com/iTroy0/Keyhole/issues/29#issuecomment-8003180165) |
 | RX 9070 XT 16 GB (driver 32.0.32031.5009), Core Ultra 7 265K, 47 GB of RAM | 0.1.25, UD-IQ4_XS | **322.4** | 4.14 | **1,678.1** | **1,609.9** | **2,536.8** | 5,948 | [issue #30](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8009440901) |
 | The same PC | 0.1.25, UD-IQ4_XS, `KEYHOLE_MMA_FLOATS=1` and `KEYHOLE_TURN=1` | **324.6** | 4.18 | **1,726.2** | **1,645.4** | **2,654.9** | 5,887 | the same |
+| The same PC | 0.1.26, UD-IQ4_XS | **335.6** | 4.16 | **1,231.7** | **1,177.7** | **2,571.1** | 5,744 | [issue #30](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8043755729) |
+| Radeon 740M, integrated in a Ryzen 5 220, 31 GB of RAM (the GPU up to 10 GB of it; driver 32.0.21032.4002) | 0.1.26, UD-Q2_K_XL, the card's own tune | **18.5** | 8.72 | **78.3** | **45.3** | **65.1** | 4,939 | [issue #37](https://github.com/iTroy0/Keyhole/issues/37) |
 
 The long read is the first 16,384 tokens of the README's long prompt (`engine/fixtures/qwen-long-16k.bin`: `p100k.bin`'s
 first 16,384, [results/archive/cards-history.md](../results/archive/cards-history.md#the-engine-on-an-nvidia-card-an-rtx-4070-with-a-ryzen-7-9800x3d) says how that is made), read in the engine's own pieces of up to
@@ -155,12 +157,20 @@ Its second row has the two switches that read a long prompt as an RX 7600 to 790
 since 0.1.25 and are its default in the release after it. Two runs each way, in the order without, with, with, without (the
 rows are the second of each; [the first](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8006807144) had some 400 fewer experts in VRAM):
 the 16,384 tokens were read 3.6 and 4.7% faster, the pieces of 300 2.5 and 2.2%, the code prompt 1.8 and 2.9%, and the reply was
-written as fast (317.0 for 318.6 and 324.6 for 322.4), with 61 to 78 fewer experts in VRAM.
+written as fast (317.0 for 318.6 and 324.6 for 322.4), with 61 to 78 fewer experts in VRAM. Its third row is release 0.1.26,
+where that way is this card's default, with no switch set: one run, the reply written 3 to 6% faster than in the four runs of 0.1.25, the
+16,384 tokens read as fast as in them (2,444 to 2,655), and the pieces of 300 slower than in any (1,378.6 to 1,645.4). Why is not known.
+On the reference PC the two releases read those pieces within 1.1% of each other (1,510.9 for 1,527.6).
 
 The Radeon 890M has no memory of its own: it holds all 10,240 experts, but in the PC's RAM, which moves at most 89.6 GB/s by its
 rating to the RX 7900 GRE's 576. So its passes take 5.8 times as long (on 0.1.18, without 0.1.19's kernel shapes for AMD's cards). Before 32 GB were set aside for it in the BIOS and the
 processor's cores were set to Linux's `performance` governor, the same PC wrote 34.2 tokens a second and read 174.4 and 101.6
 ([issue #17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7818575888)).
+
+The Radeon 740M is the smallest GPU in the table: by AMD's specifications 4 compute units, where the 890M has 16 and the RX 7900 GRE 80.
+It wrote a pass in some 470 ms, and the GPU's work took 90% of a written token's time. Its tokens a pass do not compare with the other rows': 8.72 is more than the 8 that a pass of the
+drafting head's own drafts writes at most, so part of that reply was copied out of its own context. The same PC without a drafting head
+wrote 5.5 tokens a second with a file of its owner's ([issue #36](https://github.com/iTroy0/Keyhole/issues/36)).
 
 On Linux, an RX 9070 XT beside a Ryzen 9 5900X (Zen 3, DDR4-3200, PCIe 3.0) wrote as fast as the reference PC on 0.1.19
 (274.1 tokens a second for 274.42), read the code prompt 3% slower and the pieces of 300 19% faster, with 181 more experts in VRAM. On

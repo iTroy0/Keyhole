@@ -164,6 +164,15 @@ const limitsOf = (args, v) => {
     return { ram: at("--ram-gb"), ramDefault: v.ramDefault ?? null, ramSet: !!v.ramSet, vram: at("--vram-gb") };
 };
 
+/** Where a run wrote without a drafting head (it said no tokens a pass, `pass`), how its start gets one, for the verdict
+ *  ({ change }): from the Models page where its plan found none there (`made.without`), on its own card for a file of one's
+ *  own (`own`); no change to name where a setting or a switch (`env`) leaves the head out. Null where the head drafted. */
+function headlessOf(pass, made, own, env) {
+    if (pass != null) return null;
+    if (own) return { change: own.mtp !== "off" && env.KEYHOLE_HEAD !== "0" ? "Under \"Use own model\", set Drafting head to Custom file and choose a head's file (mtp-*.gguf)." : null };
+    return { change: made.without.some(id => id.startsWith("mtp-")) ? "Download the drafting head on the Models page." : null };
+}
+
 /** Measuring: `root` Keyhole's folder (the rig, the prompts), `engine` the engine's command ([the exe], or a stand-in's
  *  [node, script]), `folder()` the models' folder, `owns()` the files of one's own (the settings' `own`), `vars(word)` the
  *  start's variables and flags as the app would start it at a context of 32,768 ({ env, flags, extra, ramDefault,
@@ -235,7 +244,10 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, ow
             if (!c.prompt) throw new Error("the engine's run did not say how fast it read the long prompt");
             const got = { writing: a.written.rate, pass: a.pass, prompt: a.prompt.rate, vram: a.vram, tool: b.prompt.rate, long: c.prompt.rate };
             const limits = limitsOf(made.args, v), parts = pc(), card = parts?.gpu?.bytes ?? null, write = detail(first), read = detail(second);
-            const told = verdict({ got, ref: REFERENCE.words[word] ?? null, write, card, others: otherVram, limits });
+            // An integrated GPU's bytes are the driver's budget of the PC's RAM (app/pc.mjs), other programs' part out of it
+            // already: the rules on a card's own memory are not for it.
+            const shared = parts?.gpu?.integrated === true;
+            const told = verdict({ got, ref: REFERENCE.words[word] ?? null, write, card: shared ? null : card, others: shared ? null : otherVram, headless: headlessOf(a.pass, made, own, v.env), limits });
             const why = where({ write, read, others: otherVram, card, env: { ...v.env, ...made.env }, verdict: told.line });
             const entry = { at: new Date().toISOString(), version: VERSION, word, file: job.file, gpu: parts?.gpu?.name ?? null, driver: parts?.gpu?.driver || null, ctx: CTX, got, limit: told.limit };
             const before = results.last(word);

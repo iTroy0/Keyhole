@@ -129,6 +129,10 @@ try {
     drive.written.ms = { gpu: 6.5, ssd: 0.5, cpu: 3 };
     assert.equal(verdict({ got: { writing: 60 }, write: drive }).line, "Writing 60.0 tok/s. No one part stands out: the GPU's work takes 65% of a written token's time, the CPU's experts 30% and the drive's reads 5%.");
     assert.deepEqual(verdict({ got: { writing: 60 }, ref: THEN, write: detail("nothing of it") }), { limit: null, line: "Writing 60.0 tok/s, 20% of the reference PC.", change: null });
+    // Written without a drafting head: that first, whatever the split, with how this start gets one where there is a way.
+    const alone = "The main limit: no drafting head, so each pass of the GPU writes one token.", get = "Download the drafting head on the Models page.";
+    assert.deepEqual(judge("rtx-3070-laptop-write.txt", { card: 8 * GIB, others: 2e9, headless: { change: get } }), { limit: "head", line: `Writing 48.5 tok/s, 16% of the reference PC. ${alone} ${get}`, change: get });
+    assert.deepEqual(verdict({ got: { writing: 60 }, write: drive, headless: { change: null } }), { limit: "head", line: `Writing 60.0 tok/s. ${alone}`, change: null });
     assert.equal(EXPERTS, 10240);
 
     // Where the time goes (app/bench/where.mjs), the laptop's two runs: a line each, no path.
@@ -228,6 +232,18 @@ try {
     assert.deepEqual([again.before.got, again.changed.writing, again.changed.driver], [job.got, 0, { from: "32.0.32029.2010", to: "32.0.40000.1" }]);
     assert.match(again.lastTime, /^Last time, \d+ \w+: writing 250\.0 tok\/s \(Keyhole [\d.]+, driver 32\.0\.32029\.2010\)\. About the same now\. Since: the GPU's driver 32\.0\.32029\.2010 then, 32\.0\.40000\.1 now\.$/);
     assert.equal(history(keptFile).all().length, 2);
+    // On an integrated GPU, whose bytes are the driver's budget of the PC's RAM: the engine fills it as it should, which is
+    // no overfull memory, and other programs' part is out of the budget already.
+    parts = { ...pc, gpu: { ...pc.gpu, integrated: true, bytes: 14.9e9 } };
+    await b.start("qwen4-35b-iq4xs");
+    assert.deepEqual(b.view().job.verdict, { limit: "gpu", line: beside, change: null });
+    parts = pc;
+    // Without the drafting head's file here the start writes a token a pass, and the verdict says where to get it.
+    const headFile = path.join(models, "Qwen4-35B-A3B-GGUF", "mtp-Qwen4-35B-A3B-Q4_0.gguf");
+    fs.renameSync(headFile, `${headFile}.away`);
+    await b.start("qwen4-35b-iq4xs");
+    assert.deepEqual([b.view().job.got.pass, b.view().job.verdict.limit, b.view().job.verdict.change], [null, "head", get]);
+    fs.renameSync(`${headFile}.away`, headFile);
     // A run that fails says the engine's last line; one stopped says so and keeps nothing. Its engine was asked to stop
     // through its stop file, as the app's engine is, so that it leaves the GPU nothing to wait on: not ended hard.
     process.env.FAKE_RUN_FAIL = "1";
@@ -275,6 +291,7 @@ try {
     assert.equal(ownJob.report.title.replace(/Keyhole [\d.]+$/, "Keyhole V"), "Benchmark: AMD Radeon RX 7900 GRE, Swift-Qwen4-35B-A3B-IQ4_XS (own file), Keyhole V");
     assert.ok(ownJob.report.text.includes("\n- A file of one's own, not one of the app's catalog: its numbers do not compare with the reference PC's"), ownJob.report.text);
     assert.ok(ownJob.report.text.includes("| A long read, 16,384 tokens, tok/s | **11,702.9** | – |"), ownJob.report.text);
+    assert.deepEqual([ownJob.verdict.limit, ownJob.verdict.change], ["head", "Under \"Use own model\", set Drafting head to Custom file and choose a head's file (mtp-*.gguf)."]);
     for (const part of [mine, "my models"]) assert.ok(!ownJob.report.text.includes(part) && !ownJob.report.url.includes(encodeURIComponent(part)), part);
 
     // The app's host gone in the middle of a measurement (ended hard, as by the Task Manager): the engine does not run on,

@@ -296,16 +296,22 @@ the prompt's read 1.6% (eight runs each way) and the pieces' read 2.4% (four eac
 The verdict's rules (`app/bench/verdict.mjs`), on the written reply's split of a token's time on the CPU's clock, in
 order:
 
-1. Where the engine's VRAM at the load and the other programs' together pass the card less the 0.5 GB Windows keeps,
+1. Where the reply was written without a drafting head, that is the limit: each pass of the GPU writes one token (an
+   RX 9070 XT wrote 141.6 tok/s without one and 327.4 with it, [issue #33](https://github.com/iTroy0/Keyhole/issues/33)).
+   The change is where to get one: the Models page, or the **Drafting head** of a file of one's own under **Use own
+   model**; none is named where a setting or a switch leaves the head out.
+2. Where the engine's VRAM at the load and the other programs' together pass the card less the 0.5 GB Windows keeps,
    the GPU's memory is overfull (Windows keeps part of it in RAM): close them, or a lower **VRAM for experts, at most**.
-2. Where the CPU's experts and the drive's reads take 30% of a token or less, the GPU itself is the limit; no change.
-3. Where they take 40% or more, the larger of the two is the limit (the CPU, with the share of picks it computes; or the
+   Not on an integrated GPU: its memory is the PC's RAM, and its size here is the driver's budget of it, which leaves
+   out what other programs hold. There the VRAM they hold is no reason in rule 4 either.
+3. Where the CPU's experts and the drive's reads take 30% of a token or less, the GPU itself is the limit; no change.
+4. Where they take 40% or more, the larger of the two is the limit (the CPU, with the share of picks it computes; or the
    drive, with its picks a token). The one change named is the first that holds: other programs hold 1 GB or more and
    VRAM does not hold every expert (closing them lets about N more experts in, N from the experts a GB of RAM holds at
    that load); **VRAM for experts, at most** leaves 1 GB or more of the budget unused (without it, about N more); the
    drive is the limit and **RAM for experts** was set below this PC's default (at the default, about N more stay in RAM).
    None holds: no change is named.
-4. Between 30% and 40%, no part stands out, and the line says the split alone.
+5. Between 30% and 40%, no part stands out, and the line says the split alone.
 
 The CPU's clock counts the CPU's experts whole, where part of them run while the GPU computes VRAM's; the thresholds
 leave room for that: on the reference PC they were 23% of a token on the CPU's clock and the GPU waited for the CPU 10%
