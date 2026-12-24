@@ -12,6 +12,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - UD-IQ4_XS on an RX 7900 GRE as the app starts the engine reads 100,000 tokens at 2,258.77 and 2,287.24 tok/s, and a chat's reads of 43 to 3,000 tokens in 68 to 1,351 ms ([the last gain](#a-long-reads-attention-with-keys-in-16-bits-2026-12-24)).
 - Past a context of 131,072 a long piece's attention has a kernel of its own on the RX 7700 XT to the RX 7900 XTX on Windows, the same bits in 54% of the time ([the kernel](#a-long-reads-attention-with-keys-in-16-bits-2026-12-24); `KEYHOLE_ATTEND16=0`).
 - Past 81,920 positions, where old positions' keys are in RAM, four parts of a piece's attention go as one where the blocks they read fit the cache together: a layer of a pair 2.2% shorter ([how](#past-the-cache-of-old-positions-four-parts-of-a-pieces-attention-as-one-2026-12-24); `KEYHOLE_KVRAM_BIG=1`).
+- The drafting head goes over every piece after the model: its largest products there, in Q4_0, have a kernel of their own on the RX 7700 XT to the RX 7900 XTX, and a piece makes its last position's logits only where somebody reads them ([both](#the-drafting-heads-part-of-a-read-an-output-nobody-reads-and-the-experts-additions-2026-12-24); `KEYHOLE_HEAD_LONG=0`, `KEYHOLE_OUTPUT_ALWAYS=1`). `KEYHOLE_TIMES=3` counts neither.
 - A long piece's h′ goes to the CPU by a kernel beside others, not by a copy that idles the shader cores ([how](#a-pieces-h-to-the-cpu-beside-other-kernels-2026-12-24); `KEYHOLE_SEND=0`).
 - The card is at its power limit while it reads: an operation less is worth its cycle and some clock ([measured](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
 - A long read's last bits are not a step's: in a long piece the CPU takes some of VRAM's experts that RAM holds ([the balance](#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)). Its picks are the reference's.
@@ -3168,6 +3169,87 @@ the same with parts of 39, of 78, of 156 and of 312 positions at most (`266c5d3b
 90,000 tokens at the app's settings are as before (`93fe42b7b601510f`).
 
 **Not checked:** another card; Linux; a chat whose turns choose blocks far apart, where the four may not fit and the kernels that return cost some 0.5 ms a pair's layer.
+
+### The drafting head's part of a read, an output nobody reads, and the experts' additions (2026-12-24)
+
+**Status:** On by default, the same bits. A pair of pieces of a long read takes 2.0% less time on an RX 7900 GRE: 16.3 ms (±0.4) of 828.
+
+A capture of a long read by AMD's Radeon GPU Profiler (2.7.1) had two kernels at its top that no table of this page names. They are the drafting head's: after each
+piece the head runs its first mixer and its attention's input product over the piece's positions, so that its keys and values are there when it drafts. `KEYHOLE_TIMES=3`
+counts the model's layers alone, and "ms a layer" leaves half of it out. In a piece of 1,024 the head's run took 9.7 ms in the capture (which slows a kernel), 7.8 of them its three largest products; by `kbench` those take 6.5, twice in a pair's 830.
+
+UD-IQ4_XS with the 4-bit head as the app starts the engine, a context of 262,144 and pieces of 1,024, `ENV` as in "A weight decoded once for 64 positions". "Before" is commit 985813e5.
+
+```
+$K headlong 1024 7 16w8 16w8c32 14w8sc32 15w8sc32 16w8sc32 15w8ac32 15w8s 12w8sc32                              # the head's products, every word held against the kernel before
+KBENCH_TRACE=$C4/warm-wiki-1200.bin:20 $K xmany $MUX 7 16x1x512/w8                                               # the experts by expert; and with $MU5
+env $ENV $E run $MUX $C4/warm-wiki-1200.bin p40k.bin --tokens 2 --ctx 262144 --batch 1024 --ram-gb 14 --head $HEAD4Q --draft 8   # KEYHOLE_HEAD_LONG=0 KEYHOLE_OUTPUT_ALWAYS=1: without the first two
+```
+
+**How it was judged.** Two whole reads differ by 1% on a PC that does other work. So a build made for the measurement turned a change off in every other pair of one read of
+100,000 tokens, and each pair was held against the mean of its two neighbours, from its first layer's picks to the next pair's: 45 pairs, the mean of their middle three fifths.
+
+| turned off in every other pair | ms a pair longer |
+|---|---:|
+| the head's kernels | 5.9 ±0.6 |
+| no output where nobody reads it | 1.6 ±0.4 |
+| the experts' additions and codes | 6.8 ±0.6 |
+| all three | 16.3 ±0.4 |
+
+(The first two with `KEYHOLE_TIMES=1`, which waits for the card once a pair; the others without it, as the app runs.)
+
+Whole reads of 40,000 tokens, before, after, after, before: 2,254.84, 2,344.22, 2,304.25 and 2,284.82 tok/s (+2.4%), while other programs used the processor.
+
+- **The head's products** (`k::long_q4`, `qwen4_kernels/long_q4.rs`). The head is in Q4_0, and its long pieces still went through the batch's kernel of every card. There a thread takes every 64th
+  word of a row, so each thread needs another part of the input, in registers of its own, and a multiply-add takes 1.7 cycles for the 0.95 of an input the subgroup shares (`kbench fma`).
+  Now a thread takes a row. For the same bits the 64 sums of a row stay as they were, words 64 apart, and 64 rows whose sums begin at the same word go together, so that their input is the same.
+  That alone gained little on rows of 2,048 weights: a workgroup of 8 positions took as long as one of 16, so the kernel waited for its weights. A tile's codes are 64 KB for a first-level cache of 32 KB, and the sums' order comes
+  back to every line four times. So the codes go through workgroup memory a quarter at a time, each read once, and 32 tiles of rows take one column of positions before the next.
+  A code becomes a number in two operations instead of three: its top bit turned, it is a signed number of four bits.
+- **Registers decide again.** 15 positions take 94 registers a thread and 16 take 99; past 96 a compute unit holds one workgroup for two, and the kernel takes a third longer.
+- **No output where nobody reads it.** Every pair ended with the logits of its last position: 1.2 ms of the card, and the CPU waited for them before it gave the head's run on the second piece. Only the last pair's
+  are read. `Qwen4::batch` leaves the others out, and so does a served prompt, whose calls are a pair each (`Qwen4::batch_on`). Not where a run records its layers' inputs or with `KEYHOLE_TRACE`.
+- **The experts' additions.** In `kquant_many`'s kernels each addition of two of a row's sums was an addition and an OR that kept the compiler from moving it, and each sum took one more OR.
+  Each is one multiply-add by a one the compiler cannot know now, as in `kquant_shared`. In Q4_K and Q6_K the driver took every code out of its word by itself before it made a float of it. It does so because
+  it can prove that the byte holds only four bits or six; with an OR it cannot see through, a word's four codes become floats straight from its bytes.
+
+The experts by expert, main's bench and this one's in the order before, after, after, before, in pieces of 1,024 (every output the same):
+
+| file | gate or up, ms | down, ms | a pair of gate, up, the activation and down, us |
+|---|---|---|---|
+| UD-IQ4_XS (IQ4_XS, Q4_K) | 0.800, 0.812 for 0.827, 0.826 | 0.851, 0.851 for 0.900, 0.899 | 0.299, 0.302 for 0.312, 0.311 |
+| UD-Q5_K_M (Q5_K, Q6_K) | 0.925, 0.927 for 0.963, 0.949 | 0.920, 0.914 for 0.987, 0.990 | 0.338, 0.338 for 0.356, 0.353 |
+
+In pieces of 150, with the copy for columns of few pairs, 0.389 and 0.393 us for 0.391 and 0.393 on UD-IQ4_XS and 0.472 and 0.474 for 0.486 and 0.482 on UD-Q5_K_M. A written run of 8 on
+UD-IQ4_XS takes as long as before (`kbench kqruns`, 116.7 us a layer for 116.8 and 117.1).
+
+The head's products, ms for a piece of 1,024 positions, the best of 7 rounds (T multiply-adds a second), by shape: positions, `w` parts of the sums, `s` staged (`a`: the next quarter asked for ahead), `c` tiles
+of rows a column takes before the next:
+
+| shape | the input matrix for the four streams, 2,048 x 2,048 | for the embedding | the attention's q, k and v, 9,216 x 2,048 | a mixer's up product, 8,192 x 256 | registers |
+|---|---|---|---|---|---|
+| before | 2.659 (6.5) | 0.684 (6.3) | 3.145 (6.1) | 0.583 (3.7) | |
+| `16w8` | 3.839 | 0.864 | 3.310 | 0.233 | 99 |
+| `16w8c32` | 2.456 | 0.599 | 2.630 | 0.229 | 99 |
+| `15w8s` | 2.329 | 0.532 | 2.141 | | 94 |
+| `12w8sc32` | 1.835 | 0.444 | 2.058 | | 79 |
+| `14w8sc32` | 1.807 | 0.436 | 1.976 | | 88 |
+| **`15w8sc32`** | **1.801** (9.5) | **0.426** (10.1) | **1.958** (9.9) | | 94 |
+| `15w8ac32` | 1.767 | 0.440 | 1.939 | | 95 |
+| `16w8sc32` | 2.413 | 0.573 | 2.534 | | 99 |
+
+The up product takes `16w8c128` in the engine, 0.219 ms (9.8 T): a tile of its rows is 8 KB of codes, which the first cache holds.
+
+**The bits.** `cargo test long_q4` holds every word of the head's kernels to the batch's kernel's, for runs and numbers of rows that end inside a tile, and the tests of `kquant_many` hold the experts' as before.
+The numbers saved from 90,000 tokens read and 16 written at the app's settings are as before (`93fe42b7b601510f`), and so are those of 8,830 tokens in pieces of 1,024 and 2,048
+(`8513aef91ee7e1dc`, `8decd1a4b93a7657`). With the head, 12,000 tokens read and 300 drawn (`--vram-gb 8 --temperature 1 --top-p 0.95 --top-k 20 --seed 1`): the same tokens, passes and drafts
+before, after, and with `KEYHOLE_HEAD_LONG=0`.
+
+**Switches:** `KEYHOLE_HEAD_LONG=0` (the head's products by the batch's kernel), `=1` (by these on any card); `KEYHOLE_OUTPUT_ALWAYS=1` (every pair's output). The experts' change has none.
+
+**Which cards:** the head's kernels on the RX 7700 XT to the RX 7900 XTX, whose compute units hold two such workgroups; the experts' on every AMD card that takes `kquant_many`; no output on all.
+
+**Not checked:** any card but the RX 7900 GRE; Linux; the 8-bit head, whose long pieces keep the batch's kernel; the other files' whole reads. What lost on the way is in `docs/negative-results.md`, "Prompts".
 
 ## Qwen4-35B-A3B on the engine: the gate and the first speeds
 

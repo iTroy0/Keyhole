@@ -665,6 +665,24 @@ impl Qwen4 {
     /// one ([position][vocab]): the server's call for a prompt. `routed` is then
     /// [position][layer][used], and with `record`, `inputs` and `mixed` [position][layer][d].
     pub fn batch(&mut self, tokens: &[u32], all: bool) -> io::Result<Vec<f32>> {
+        self.batch_of(tokens, all, true)
+    }
+
+    /// `batch` for tokens that others follow at once, so that nobody reads their logits: it makes none (`output_unasked`).
+    pub fn batch_on(&mut self, tokens: &[u32]) -> io::Result<()> {
+        self.batch_of(tokens, false, false).map(|_| ())
+    }
+
+    /// Whether a piece or a pair whose logits nobody reads goes without them: its output is 1.2 ms of the card, and the CPU waited
+    /// for it before it gave the head's run on the piece. Not with `record`, whose numbers come back with the logits, nor with
+    /// KEYHOLE_TRACE, whose lines hash them. KEYHOLE_OUTPUT_ALWAYS=1: every piece's, as before.
+    fn output_unasked(&self) -> bool {
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        !self.record && self.trace.is_none() && !*OFF.get_or_init(|| std::env::var("KEYHOLE_OUTPUT_ALWAYS").is_ok_and(|v| v == "1"))
+    }
+
+    /// `batch`, its last logits `wanted` or not (`batch_on`).
+    fn batch_of(&mut self, tokens: &[u32], all: bool, wanted: bool) -> io::Result<Vec<f32>> {
         if tokens.is_empty() {
             return Ok(vec![]);
         }
@@ -751,8 +769,9 @@ impl Qwen4 {
                 None => Next { tokens: &hinted.0, cut: hinted.1 },
             };
             let piece_at = Instant::now();
+            let read = all || (wanted && next == runs.len()) || !self.output_unasked(); // whether its logits are
             let out = match (first, run.len() <= self.short) {
-                (Some(a), _) => self.pair(a, run, all, following, joint),
+                (Some(a), _) => self.pair(a, run, all, following, joint, read),
                 (None, true) => {
                     // A prompt is routed exactly, never waiting too.
                     let never = std::mem::replace(&mut self.no_wait, false);
@@ -761,7 +780,7 @@ impl Qwen4 {
                     (self.no_wait, self.times) = (never, times);
                     done.map(|_| self.logits.clone())
                 }
-                (None, false) => self.piece(run, all, following),
+                (None, false) => self.piece(run, all, following, read),
             };
             self.store.hold_behind(false); // also where the run failed before its rows came (`send_back_behind`)
             let out = out?;
@@ -784,7 +803,7 @@ impl Qwen4 {
             mixed.extend_from_slice(&self.mixed);
         }
         if !all {
-            logits.drain(..logits.len() - self.vocab);
+            logits.drain(..logits.len().saturating_sub(self.vocab));
         }
         (self.routed, self.inputs, self.mixed) = (routed, inputs, mixed);
         self.pieces_end(); // the pieces' moves on the copy engine copied (moves.rs `Pieces`)
@@ -959,8 +978,8 @@ impl Qwen4 {
 
     /// One piece of a batch, at most `batch_max` tokens: every layer for all of them, then the
     /// output for the last (or with `all` for each). `following`: the tokens the next piece or
-    /// pair starts with, whose n-gram rows are read once this piece's are taken (`rows_ahead`).
-    fn piece(&mut self, tokens: &[u32], all: bool, following: Next) -> io::Result<Vec<f32>> {
+    /// pair starts with, whose n-gram rows are read once this piece's are taken (`rows_ahead`). Not `read`: no output.
+    fn piece(&mut self, tokens: &[u32], all: bool, following: Next, read: bool) -> io::Result<Vec<f32>> {
         let mut parts = self.pieces_begin(&[tokens])?;
         let p = &mut parts[0];
         self.rows_at(&mut [&mut *p], 0, following)?;
@@ -983,7 +1002,7 @@ impl Qwen4 {
         self.pieces_touch(p.count);
         self.piece_times(p, &format!("a piece of {}", p.count));
         let count = p.count;
-        let logits = self.outputs(count, all, self.record.then_some(count))?;
+        let logits = if read { self.outputs(count, all, self.record.then_some(count))? } else { vec![] };
         self.stats.tokens += count;
         self.pos += count;
         self.ring = k::ring(self.ring, count, count, self.copies);

@@ -8,8 +8,8 @@
 //! order). Here a row's sums are made by `parts` subgroups: part k makes the sums j of j % parts = k, in the order of
 //! the halving among them (j's bits reversed), and adds each one as it is made to the sum that waits at its level
 //! (kquant_reads' `walk`); the halvings between parts (k and k + parts / 2 first) go through workgroup memory at the
-//! end. Each addition goes through an OR with that zero (`kept`), so that the compiler makes the additions in the
-//! order written.
+//! end. Each addition is a fused multiply-add by a one the compiler cannot know (`add`): the same number, and the compiler
+//! makes the additions in the order written.
 //!
 //! **Why a thread a row.** All threads of a subgroup then take the same pair and unit at once, so a pair's input is
 //! the same for every thread: the compiler reads it once for the subgroup, into scalar registers (`s_buffer_load`),
@@ -479,14 +479,12 @@ override UP: u32 = 0u;         // with `fused`, up's vec4 in its expert (gate's 
 @group(0) @binding(4) var<storage, read> xrow: array<u32>;           // [pair]: its row of x
 "#;
 
-/// A sum the compiler makes before it goes on, and the sum of two such.
-const KEPT: &str = r#"
-fn kept(a: f32, zero: u32) -> f32 {
-    return bitcast<f32>(bitcast<u32>(a) | zero);
-}
-
+/// The sum of two sums, in the order written: one operation, where an addition and an OR with the zero, which kept it in its
+/// place before, were two, and each sum took an OR more once it was whole. On an RX 7900 GRE UD-Q5_K_M's gate in a piece of
+/// 1,024 took 0.926 ms for 0.956 (`kbench xmany`).
+const ADD: &str = r#"
 fn add(a: f32, b: f32, zero: u32) -> f32 {
-    return kept(a + b, zero);
+    return fma(b, bitcast<f32>(zero | 0x3f800000u), a);
 }
 "#;
 
@@ -732,7 +730,25 @@ fn written(packed: Packed, cols: usize, s: Many, of: Of, place: &str) -> String 
     };
     // Workgroup memory is written before it is read (the levels by the first thread, the parts' sums by their own),
     // so it is not to be zeroed first (kquant_reads::uncleared).
-    ["// workgroup memory as it was\n", &packed.decoded(&[head, KEPT, &b].concat())].concat()
+    ["// workgroup memory as it was\n", &by_bytes(packed, packed.decoded(&[head, ADD, &b].concat()))].concat()
+}
+
+/// A kernel over Q4_K or Q6_K with a word's four codes made floats as the bytes they lie in, an operation a code, and Q6_K's
+/// weight in one fused multiply-add. The driver knows that such a byte holds four bits or six, and so took each code out by itself
+/// first, an operation more; an OR with the zero it cannot know (`hidden`) hides it. The same numbers: Q6_K's scale times (code
+/// less 32) is exact, in one step as in two. On an RX 7900 GRE an expert's down in a piece of 1,024 took 0.851 ms for 0.900
+/// with this and `add` in Q4_K (UD-IQ4_XS), 0.917 for 0.988 in Q6_K (UD-Q5_K_M). Q5_K gained nothing from it.
+fn by_bytes(packed: Packed, text: String) -> String {
+    let of = match packed {
+        Packed::Kq(Kq::Q4k) => [("unpack4xU8((n.q[i % 4u] >> (4u * high)) & 0x0f0f0f0fu)", "unpack4xU8(((n.q[i % 4u] >> (4u * high)) & 0x0f0f0f0fu) | hidden)")],
+        Packed::Kq(Kq::Q6k) => [("n.s[high] * (vec4<f32>(unpack4xU8(low4 | top2)) - 32.0)", "fma(vec4<f32>(n.s[high]), vec4<f32>(unpack4xU8(low4 | top2 | hidden)), vec4<f32>(-32.0 * n.s[high]))")],
+        _ => return text,
+    };
+    let known = [("struct Unit {\n", "var<private> hidden: u32; // 0\n\nstruct Unit {\n"), ("    let none = bitcast<f32>(zero);\n", "    let none = bitcast<f32>(zero);\n    hidden = zero;\n")];
+    known.into_iter().chain(of).fold(text, |text, (from, to)| {
+        assert_eq!(text.matches(from).count(), 1, "the kernel's source no longer has {from:?} once");
+        text.replace(from, to)
+    })
 }
 
 /// The kernel's work for columns of `p` pairs, in a block of its own.
@@ -829,7 +845,6 @@ fn body(packed: Packed, cols: usize, s: Many, p: usize, of: Of) -> String {
         }
         b += "        }\n";
     }
-    b += &each(&|r, t| format!("        p{r}_{t} = kept(p{r}_{t}, zero);\n"));
     b += &halvings(&all, 0, levels);
     b += "    }\n    }\n    }\n";
     if s.ahead > 0 {
@@ -952,7 +967,6 @@ fn written_out(packed: Packed, cols: usize, s: Many, p: usize, all: &[(usize, us
             }
             b += "            }\n";
             if n % reps == reps - 1 {
-                all.iter().for_each(|(r, t)| b += &format!("            p{r}_{t} = kept(p{r}_{t}, zero);\n"));
                 // The sum waits at its level, or is added to the one that waits there and goes a level up (`halvings`).
                 let mut level = 0;
                 while level < levels && i >> level & 1 == 1 {

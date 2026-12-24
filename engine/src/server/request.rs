@@ -590,10 +590,13 @@ pub(super) fn feed(m: &mut Model, tokens: &[u32], stays: [(usize, Stay); 4], mom
         let mut on = true;
         while done < to {
             let piece = calls[next];
-            if let Some(after) = calls.get(next + 1) {
-                m.batch_next(after);
+            match calls.get(next + 1) {
+                Some(after) => {
+                    m.batch_next(after);
+                    m.batch_on(piece)?; // the last call's logits are the prompt's
+                }
+                None => logits = m.batch(piece, false)?,
             }
-            logits = m.batch(piece, false)?;
             (done, next) = (done + piece.len(), next + 1);
             on = moment(done); // with the tokens run so far
             if !on {

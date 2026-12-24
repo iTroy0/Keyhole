@@ -955,8 +955,13 @@ impl Qwen4 {
                     product_in(&mut make, q8_, k::q8, rows, cols, k::period(cols / 4), shapes)
                 }),
                 false => both(two, |i| {
-                    let shapes = product_shapes(&mut make, sets[i], "Q4_0 products", "q4", rows, cols, rows, 0);
-                    product_in(&mut make, "Q4_0 products", k::q4, rows, cols, k::period(cols / 8), shapes)
+                    let (shapes, period) = (product_shapes(&mut make, sets[i], "Q4_0 products", "q4", rows, cols, rows, 0), k::period(cols / 8));
+                    let product = product_in(&mut make, "Q4_0 products", k::q4, rows, cols, period, shapes);
+                    // The catch-up's products of a long piece (`draft::catch_up`: `eh`, `up` and `attn_in`) a thread a row, the same bits.
+                    let caught_up = [(d, d), (dd, low), (qkv_row, d)].contains(&(rows, cols)) && rows % period == 0;
+                    let long = k::LongQ4::of(cols).filter(|_| caught_up && k::long_q4_wanted(gpu.vendor, gpu.device_id));
+                    let constants = || vec![("ROWS", f(rows)), ("BLOCKS", f(cols / 32)), ("PERIOD", f(period))];
+                    Product { mma: long.map(|s| (make("Q4_0 products", (k::long_q4(cols, s), constants())), s.grid(rows, period))), ..product }
                 }),
             });
             let input = make(small, (k::head_in(), vec![("D", f(d)), ("EPS", eps)]));

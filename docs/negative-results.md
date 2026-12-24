@@ -197,6 +197,9 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | Reads and rests of 56 and 64 tokens as written runs of 16 | measured | lost | 82 and 89 ms for 71 and 75 in pieces | 2026-12-24 |
 | The experts by expert in columns of 64 pairs, each weight decoded once for them | measured, written and taken out | lost | gate and up 8.1 T multiply-adds a second for 9.9 in pieces of 1,024, down 8.9 for 9.1; UD-Q5_K_M 0.478 us a pair for 0.376 | 2026-12-24 |
 | A short piece's experts in sixteen parts, or in columns of 4 and 8 pairs | measured | no gain | 0.64 to 0.71 us a pair for 0.50 at 165 positions; 0.88 for 0.98 at 24 alone | 2026-12-24 |
+| The head's long products with two columns of positions over one staged copy of the codes, in sixteen parts, or with the next quarter asked for ahead | measured | lost | 0.855 ms for 0.446; 0.749 for 0.621; 0.470 for 0.449 | 2026-12-24 |
+| IQ4_XS's levels two at a time from a table of 256 pairs | measured | no gain | gate 0.848 ms for 0.831 in a piece of 1,024; with the additions in one operation 1.072 | 2026-12-24 |
+| Q5_K's codes made floats as the bytes they lie in | measured | no gain | gate 0.986 ms for 0.971 in a piece of 1,024, 0.942 for 0.953 with the additions in one operation | 2026-12-24 |
 
 ### Small things on the GPU
 
@@ -1402,6 +1405,16 @@ One line an area; every entry is below, in the order listed. Overturned ones are
   second in pieces of 300, 512, 1,024 and 1,600 for 7.6, 8.9, 9.9 and 10.2, and down at 6.5 to 9.5 for 6.7 to 9.8; with
   columns from 48, 33, 17 pairs or one, slower still. On UD-Q5_K_M 0.686 to 0.453 us a pair for 0.548 to 0.356. An expert's matrix is
   8 tiles of rows, so few workgroups share a column's inputs, where a fixed matrix has 192.
+- **The head's long products in other forms** (measured, 2026-12-24, `kbench headlong`; `results/reading.md`, "The drafting head's part of a
+  read"). 2,048 rows of 2,048 for 1,024 positions, every word the same: 0.45 ms as built. A workgroup of 1,024 threads whose two columns of
+  positions share one staged copy of the codes 0.855: the driver then asked for one position's input at a time and waited for each. The sums in
+  sixteen parts 0.749 where eight took 0.621, neither staged. The next quarter of the codes asked for before the last one is used 0.470 for 0.449.
+  A column of positions over all of its tiles of rows, not staged, 0.780.
+- **IQ4_XS's levels two at a time** (measured, 2026-12-24, `kbench xmany` in a build not kept). A table of 256 pairs in workgroup memory, by a
+  whole byte of codes, takes half the shifts and masks and half the loads of the table of 16. UD-IQ4_XS's gate took 0.848 ms for
+  0.831 in a piece of 1,024, and with the additions in one operation, past 96 registers a thread, 1.072.
+- **Q5_K's codes as bytes** (measured, 2026-12-24, the same bench, UD-Q5_K_M). What helps Q4_K's and Q6_K's experts, an OR that hides from the driver
+  how many bits a code has, gave Q5_K's gate 0.986 ms for 0.971, and 0.942 for 0.953 beside the additions in one operation.
 - **A short piece's experts in other shapes** (measured, 2026-12-24, `KBENCH_COUNTS=24,48,96,165 kbench xmany`). AMD's shape 0.984,
   0.742, 0.568 and 0.503 us a pair; `4x1x1024/w16/alt2` 0.880, 0.738, 0.643 and 0.641, `8x1x1024/w16` and `16x1x1024/w16` with copies for
   2 to 4 pairs 1.035 to 1.162 at 24 positions and 0.670 to 0.709 at 165.

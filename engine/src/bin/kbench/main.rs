@@ -92,6 +92,7 @@
 //!   kbench uplong MODEL [ROUNDS] [SHAPE ...]   a long piece's up product of a mixer and its output in one kernel against the two it stands for (uplong.rs)
 //!   kbench deltat [ROUNDS] [FORM ...]   the delta rule of a layer in each of its forms, runs of 1 to 511 positions, on the GPU's clock (deltat.rs)
 //!   kbench bfrows MODEL [ROUNDS] [SHAPE ...]   a batch's products of bf16 rows (the router, the indexer) in the read's shapes against the kernel as built (bfrows.rs)
+//!   kbench headlong [COUNT] [ROUNDS] [SHAPE ...]   the drafting head's products for a long piece, a thread a row, against the batch's kernel (headlong.rs)
 //!   kbench walk [COUNT] [ROUNDS] [FORMS...]   a long piece's delta rule by chunks, the prep and the walk by form, every word against main's (walk.rs)
 //!   kbench isa KERNEL [CONSTANT=VALUE ...]   a kernel's machine code as the driver compiles it, through VK_AMD_shader_info (isa.rs);
 //!                                        with KBENCH_SPV=FILE its SPIR-V into a file instead, for another card's compiler, with no GPU
@@ -247,6 +248,8 @@ mod step;
 mod warm;
 #[cfg(windows)]
 mod bfrows;
+#[cfg(windows)]
+mod headlong;
 
 mod deltat;
 #[cfg(windows)]
@@ -373,6 +376,7 @@ fn main() {
         Some("uplong") => uplong::uplong(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("deltat") => deltat::run(num(1, 7), args.get(2..).unwrap_or(&[])),
         Some("bfrows") => bfrows::bfrows(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("headlong") => headlong::headlong(num(1, 1024), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("isa") => isa::isa(&args[1..]),
         Some("registers") => isa::registers(),
         Some("stats") => isa::stats(),

@@ -57,6 +57,10 @@ fn source(name: &str) -> String {
         let [kq, low, shape] = parts[..] else { panic!("{name}: up_KQ@LOW@SHAPE") };
         return keyhole_engine::kquant_wide::mixer_up_for(keyhole_engine::kquant_reads::kind_named(kq).expect("a packing"), low.parse().expect("a row's weights"), shape.parse().unwrap_or_else(|e| panic!("{e}")));
     }
+    // longq4_COLS@SHAPE: a long piece's product over Q4_0 (k::long_q4), constants ROWS, BLOCKS and PERIOD.
+    if let Some((cols, shape)) = name.strip_prefix("longq4_").and_then(|n| n.split_once('@')) {
+        return k::long_q4(cols.parse().expect("a row's weights"), shape.parse().unwrap_or_else(|e| panic!("{e}")));
+    }
     if let Some((kind, shape)) = name.strip_prefix("tile_").and_then(|n| n.split_once('@')) {
         let tile: k::Tile = shape.parse().unwrap_or_else(|e| panic!("{e}"));
         return if kind == "q8" { k::q8_as(tile) } else { k::bf16_as(tile) };

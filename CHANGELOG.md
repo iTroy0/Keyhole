@@ -13,6 +13,10 @@
 - **Long reads are a little faster past 81,920 tokens** in a context of 262,144 (a layer 2.2% shorter on an RX 7900 GRE, the same bits): the attention over old positions
   goes in bigger parts where what they read fits the card's memory at once
   ([results/reading.md](results/reading.md#past-the-cache-of-old-positions-four-parts-of-a-pieces-attention-as-one-2026-12-24), "Past the cache of old positions").
+- **Long prompts are read 2% faster with the drafting head's 4-bit file** (UD-IQ4_XS on an RX 7900 GRE as the app starts the engine, the same bits). After each piece of
+  a prompt the head goes over it too, and its largest matrices now take two thirds of the time there, on the RX 7700 XT to the RX 7900 XTX. On every card a prompt's pieces no longer
+  compute the next word's scores where more of the prompt follows; and on AMD's cards the experts add up their sums in fewer operations
+  ([results/reading.md](results/reading.md#the-drafting-heads-part-of-a-read-an-output-nobody-reads-and-the-experts-additions-2026-12-24), "The drafting head's part of a read").
 - **The RX 7600 and the Radeon 740M to 890M on Windows take the linear attention's delta rule in a form that fits their registers**, with the same bits. AMD's compiler
   kept part of it in memory there, at every token. How much faster it writes is not known, since nobody has measured it on such a card: `KEYHOLE_DELTA_FEW=0` is the form as it
   was, to compare ([results/cards.md](results/cards.md#the-delta-rule-for-chips-with-fewer-registers-2026-12-24), "The delta rule for chips with fewer registers").

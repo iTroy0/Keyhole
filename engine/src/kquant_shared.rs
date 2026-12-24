@@ -36,13 +36,19 @@ const SHARE: usize = STEP / GROUPS;
 /// 32 (RX 7700 XT and 7800 XT).
 const CARDS: [u32; 2] = [0x744C, 0x747E];
 
+/// Whether a card of `vendor` and PCI `device` holds two workgroups of eight subgroups a compute unit at up to 96 registers a
+/// thread (`CARDS`).
+pub fn roomy(vendor: u32, device: u32) -> bool {
+    vendor == 0x1002 && CARDS.contains(&device)
+}
+
 /// Whether a card of `vendor` and PCI `device` whose long pieces go in f32 (mma::floats) takes this form where `faster` says
 /// so: KEYHOLE_SHARED=0 never, =1 on any such card, `all` for Q8_0's rows of 4,096 too; else one of `CARDS`.
 pub fn wanted(vendor: u32, device: u32) -> bool {
     match std::env::var("KEYHOLE_SHARED").ok().as_deref() {
         Some("0") => false,
         Some(_) => true,
-        None => vendor == 0x1002 && CARDS.contains(&device),
+        None => roomy(vendor, device),
     }
 }
 

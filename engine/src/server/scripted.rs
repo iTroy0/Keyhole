@@ -85,6 +85,11 @@ impl Model {
         Ok(logits)
     }
 
+    /// A piece of a prompt that more of it follows: nobody reads its logits.
+    pub fn batch_on(&mut self, tokens: &[u32]) -> io::Result<()> {
+        self.batch(tokens, false).map(|_| ())
+    }
+
     pub fn write(&mut self, token: u32, pick: &mut dyn FnMut(Row, Option<u32>) -> (u32, bool)) -> io::Result<()> {
         std::thread::sleep(Duration::from_millis(self.script.pace.load(Relaxed)));
         self.passes += 1;

@@ -156,8 +156,8 @@ impl Qwen4 {
     /// `b`, or with `all` after each of both. The head's run on `a` is made here, between A's
     /// last layer and B's last experts; the caller makes B's, as a piece's. `following`: as
     /// `piece`'s. With `joint`, the two are a piece's halves that make its choices together
-    /// (`Joint`).
-    pub(super) fn pair(&mut self, a: &[u32], b: &[u32], all: bool, following: Next, joint: bool) -> io::Result<Vec<f32>> {
+    /// (`Joint`). Not `read`: no output (batch.rs `output_unasked`).
+    pub(super) fn pair(&mut self, a: &[u32], b: &[u32], all: bool, following: Next, joint: bool, read: bool) -> io::Result<Vec<f32>> {
         let (t0, start, layers) = (Instant::now(), self.ring, self.layers);
         let mut parts = self.pieces_begin(&[a, b])?;
         let (mut second, mut first) = (parts.pop().expect("B"), parts.pop().expect("A"));
@@ -244,7 +244,9 @@ impl Qwen4 {
             self.piece_times(&second, &format!("its second piece of {}", second.count));
             println!("  the pair: {:.1} ms a layer, {:.2} s: before the first layer {:.2}, the layers {:.2}, after them {:.2}", 1e3 * t0.elapsed().as_secs_f64() / layers as f64, t0.elapsed().as_secs_f64(), begun, looped - begun, t0.elapsed().as_secs_f64() - looped);
         }
-        logits.extend(self.outputs(second.count, all, self.record.then_some(count))?);
+        if read {
+            logits.extend(self.outputs(second.count, all, self.record.then_some(count))?);
+        }
         self.stats.tokens += count;
         self.pos += count;
         self.ring = k::ring(ring, second.count, second.count, self.copies);
