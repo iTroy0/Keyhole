@@ -528,15 +528,16 @@ fn bytemuck_u32(words: &[u32]) -> &[u8] {
 
 /// What lies between two submissions, and what giving one costs the CPU (`kbench edges`): 40 in a row of a fill of 32 MiB, each
 /// given while the one before runs, through wgpu (which has each wait for a semaphore of the one before, and signals two) and
-/// straight to the queue with none, with a fence, with a timeline semaphore signalled, and with wgpu's three. Then one given to
-/// a queue that has had nothing to do for 200 us: until the CPU sees that the GPU has begun.
+/// straight to the queue with none, with a fence, with a timeline semaphore signalled, with wgpu's three, and with none behind a
+/// submission of wgpu's that brings a write of 16 bytes, as every pass has some. Then one given to a queue that has had nothing
+/// to do for 200 us: until the CPU sees that the GPU has begun.
 pub fn edges() {
     let gpu = Gpu::new().expect("a GPU");
     const N: usize = 40;
     let raw = gpu.raw();
     let (family, queue) = unsafe { gpu.device.as_hal::<wgpu::hal::api::Vulkan, _, _>(|d| d.map(|d| (d.queue_family_index(), d.raw_queue()))) }.expect("a Vulkan device");
     let (_keep, buffer, _memory) = gpu.vram_raw(32 << 20).expect("32 MiB of VRAM");
-    let (stamps, begun) = (gpu.stamps(2 * N as u32), gpu.event());
+    let (stamps, begun, written) = (gpu.stamps(2 * N as u32), gpu.event(), gpu.storage(16));
     let work = |commands: vk::CommandBuffer, i: usize| unsafe {
         raw.cmd_reset_query_pool(commands, stamps, 2 * i as u32, 2);
         raw.cmd_set_event(commands, begun, vk::PipelineStageFlags::TOP_OF_PIPE);
@@ -553,7 +554,7 @@ pub fn edges() {
         let line = raw.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut kind), None).unwrap();
         let fences: Vec<vk::Fence> = (0..N).map(|_| raw.create_fence(&vk::FenceCreateInfo::default(), None).unwrap()).collect();
         let (mut value, mut signalled) = (0u64, false);
-        for way in ["wgpu", "no semaphore", "a fence", "a timeline signalled", "a semaphore from one to the next, a timeline signalled"] {
+        for way in ["wgpu", "no semaphore", "a fence", "a timeline signalled", "a semaphore from one to the next, a timeline signalled", "no semaphore, behind a write of wgpu's"] {
             let (mut gaps, mut calls, mut idle) = (vec![], vec![], vec![]);
             for round in 0..6 {
                 let mut given = vec![];
@@ -573,6 +574,11 @@ pub fn edges() {
                     let info = vk::SubmitInfo::default().command_buffers(&one);
                     match way {
                         "wgpu" => _ = gpu.queue.submit(made),
+                        "no semaphore, behind a write of wgpu's" => {
+                            gpu.queue.write_buffer(&written, 0, &[i as u8; 16]);
+                            gpu.queue.submit([]);
+                            raw.queue_submit(queue, &[info], vk::Fence::null()).unwrap()
+                        }
                         "no semaphore" => raw.queue_submit(queue, &[info], vk::Fence::null()).unwrap(),
                         "a fence" => raw.queue_submit(queue, &[info], fences[i]).unwrap(),
                         _ => {

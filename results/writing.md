@@ -1517,15 +1517,50 @@ so its 290.3 tok/s is no speed to compare.
   | the same without wgpu: a semaphore from one to the next, a timeline signalled | 42 to 50 | 6.4 |
   | a timeline signalled | 18 | 3.7 |
   | a fence, or nothing | 18 | 3.2, 2.3 |
+  | nothing, behind a submission of wgpu's that brings a write of 16 bytes (2026-12-25; wgpu's own the same day: 46 and 13.3) | 43 | 12.0 |
 
   One such rest is left, before the run, and the engine's call takes the CPU 60 to 80 µs there: most runs are given only after the chain is done, some 45 µs after its last
-  tokens are read. A run given to the queue without wgpu could save perhaps 50 µs a pass. It needs every number written for a pass to go another
-  way than through wgpu's queue.
-- **The kept positions walked again** take 214 µs of the GPU in 36% of the passes, some 77 µs a pass, nearly all of it the state read and written once more. The next run reads
-  and writes the same state: walked there, in its delta rule's kernel, they would cost little.
+  tokens are read. A run given to the queue without wgpu could save perhaps 50 µs a pass, 0.4%, but not by itself. Every pass writes numbers through wgpu's queue (the run's `Pos`, the slots
+  of the experts that came, the rows of the head's list) and has commands of wgpu's (what it takes back), and with one submission of wgpu's in front the card rests as long as before: the
+  last row. All of them would have to go another way, with the queue's lock, the reuse of command buffers and the order of both kinds of submission kept by the engine.
+- **The kept positions walked again** take 214 µs of the GPU in a third of the passes, some 77 µs a pass, nearly all of it the state read and written once more. The next run reads
+  and writes the same state, but walking them there gave 0.1 to 0.2% and was [not kept](#the-positions-kept-after-a-refused-draft-walked-by-the-next-run-measured-not-kept-2026-12-25).
 - **Cancelled draft steps** and **a short kernel's first reads**: [docs/negative-results.md](../docs/negative-results.md) ("A pass's commands and the CPU's pool").
 
 **Not checked:** another card; Linux; Flash-Next, whose passes take the same way; the 8-bit files' speeds.
+
+### The positions kept after a refused draft, walked by the next run: measured, not kept (2026-12-25)
+
+**Status:** Measured, not kept. 0.16% (±0.06%) more written on an RX 7900 GRE, of which the change explains 0.10%. The build that measured it is not in this tree.
+
+After a refused draft the kept positions are walked again from the state the refused run started from, by a kernel of their own in 30 layers (`qwen4/replay.rs`), which reads
+and writes the recurrent layers' whole state for them: 214 µs of the GPU before the next run ([above](#a-pass-in-one-submission-2026-12-24)). The next run reads and writes that state too, so a second form of
+the delta rule's kernel walked them in front of the run's own positions, from what the refused run had saved of them and without their norms and outputs. A run refused drafts itself
+saved its positions behind those it had walked. Up to three positions were left to the next run and more were walked at once as now; a run with nothing to walk kept today's kernel, since the
+new one cost it 25 µs (four positions, 30 layers: 522 µs for 497).
+
+**What it was worth.** Both ways in turn, every 16 passes inside the same replies (six drawn replies of 1,500 tokens in a chat of 17,623 to 19,173 tokens, the experts and variables of
+the section above): 1,203 pairs of passes, 23 µs (±8) less a pass of 14.59 ms.
+
+| passes | pairs | µs a pass |
+|---|---:|---:|
+| with one position to walk | 54 | -141 (±31) |
+| with two | 75 | -83 (±23) |
+| with three | 72 | -43 (±23) |
+| all that walked | 201 | -84 (±15) |
+| with nothing to walk | 999 | -10 (±8) |
+
+One pass in six walked, so the walk explains 14 of the 23 µs. In the code prompt's reply it was 31 µs (±24) of 12.62 ms, 276 pairs.
+
+**Why not the 77 µs a pass that the kernel of its own seems to cost.** Two in five of the refused passes leave more than three positions with those before them. A position takes 38 µs in the delta rule of 30
+layers alone, some 50 inside a pass, and 120 more where it pushes the run past eight positions, which the kernel takes at a time: the 55 passes past it gained nothing (+9 µs, ±25). And the kernel of their own has its 30 layers
+side by side, where a run goes through them one after another.
+
+**The bits** were the same: none of 34,750,464 words of the output, the state and the convolution's window differed between the two ways, for runs of 1 to 16 positions with 1 to 8 to walk; 700 drawn
+tokens of the code prompt came in the same 268 passes with every logit the same; the 29 gates printed their hashes.
+
+**Why it is not kept.** It takes a second form of the delta rule's kernel beside the first, a second list of commands for every length of run (some 10 MB of VRAM over a reply), and a state that lacks
+positions until the next run: everything that reads it, a checkpoint, a parked or saved context, a prompt's read, has to know. Every later change of the delta rule would carry that, for some 0.4 tok/s.
 
 ## The GPU's part of a written token, kernel by kernel
 
