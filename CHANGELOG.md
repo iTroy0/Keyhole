@@ -89,6 +89,9 @@
   came in: a result was read as that of the call in its place.
 - **A document that a program sends as text is read** (Anthropic's `document` and `search_result` blocks), under its title. The
   model was told that something was there which the engine cannot read, as it still is of a PDF.
+- **A summary of a long chat goes on from what the engine holds of it** where a program asks for text alone (`tool_choice` none, as
+  VS Code does for its summaries). The tools were taken out of the prompt, so that the whole chat was read again from its
+  start, and a reply in which the model began a call ended there, or was empty.
 - **No tool call where a program declared no tools**, and none half begun in the chat that goes on.
 
 ## 0.1.26 (2026-12-24)

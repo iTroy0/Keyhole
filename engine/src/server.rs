@@ -133,8 +133,9 @@
 //! that cannot be read (`UNREAD`): a request is never refused for a picture, but for holding more than 256 of them
 //! with the vision part (`MOST_PICTURES`), each of which would be decoded; the refusal says so.
 //!
-//! Choices of this server: tool_choice "none" declares no tools to the model (llama.cpp declares them and
-//! drops the calls the model then makes), and a call the model writes all the same ends the reply; with
+//! Choices of this server: with tool_choice "none" the tools stay in the prompt, so that a conversation goes on from
+//! what the context holds of it, and where the model would begin a call its next most likely token is written
+//! (`Calls::never`; llama.cpp drops the calls the model then makes); a reply without tools ends where it would begin one; with
 //! "required" or a named function the server writes the call's opening in the model's place, once its thinking is over
 //! (`request::opening`). The texts of `stop` end the answer (stops.rs). Temperature, top_p and top_k not given are the
 //! model file's (`general.sampling.*`: Qwen3.8-Flash-Next's 1, 0.95 and 20), and with KEYHOLE_SAMPLING=model they are

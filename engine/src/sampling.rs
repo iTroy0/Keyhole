@@ -54,6 +54,16 @@ impl Row<'_> {
     pub fn most_likely(&self) -> u32 {
         self.few.map_or_else(|| most_likely(self.logits).0, most_likely_of)
     }
+
+    /// Its most likely token that is none of `not`, or None where the few hold no other.
+    pub fn most_likely_but(&self, not: &[u32]) -> Option<u32> {
+        let all: Vec<(u32, f32)> = match self.few {
+            Some(few) => few.to_vec(),
+            None => (0..).zip(self.logits.iter().copied()).collect(),
+        };
+        let others: Vec<(u32, f32)> = all.into_iter().filter(|c| !not.contains(&c.0)).collect();
+        (!others.is_empty()).then(|| most_likely_of(&others))
+    }
 }
 
 /// The places of the logits that are at least `floor`, in order: what a filter by
@@ -450,6 +460,11 @@ mod tests {
                 assert_eq!(few.pick_row(Row { logits: &[], few: Some(&pairs) }), whole.pick_and_best(&logits), "round {round}, temperature {t}, top_p {p}, top_k {k}");
             }
             assert_eq!(Row { logits: &[], few: Some(&pairs) }.most_likely(), most_likely(&logits).0);
+            // The most likely but that one: of the few as of the vocabulary, and none where they hold no other.
+            let (best, mut rest) = (most_likely(&logits).0, logits.clone());
+            rest[best as usize] = f32::NEG_INFINITY;
+            assert_eq!(Row { logits: &logits, few: None }.most_likely_but(&[best]), Some(most_likely(&rest).0));
+            assert_eq!(Row { logits: &[], few: Some(&pairs) }.most_likely_but(&[best]), (pairs.len() > 1).then(|| most_likely(&rest).0));
         }
     }
 

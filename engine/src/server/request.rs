@@ -199,7 +199,6 @@ fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), String> {
     ask_for_json(body, &mut messages)?;
     let mut tools = vec![];
     match body.get("tools") {
-        _ if body.get("tool_choice").and_then(Json::str) == Some("none") => {}
         None | Some(Json::Null) => {}
         Some(Json::Array(list)) => {
             for t in list {
@@ -274,7 +273,8 @@ pub(super) struct Request {
 /// The calls a reply is to make: `tool_choice`, and `parallel_tool_calls` (`disable_parallel_tool_use` in Anthropic's API).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Calls {
-    pub(super) none: bool, // none: the reply ends where one would begin
+    pub(super) none: bool, // none, the request declaring no tools: the reply ends where one would begin
+    pub(super) never: bool, // none of the tools it declares (tool_choice none): none begins, and the reply is text to its end
     pub(super) one: bool,  // one at most: the reply ends with it
     pub(super) must: Option<Option<String>>, // the answer is a call: of any tool, or of this one (`opening`)
 }
@@ -302,7 +302,7 @@ impl Calls {
         }
         let apart = body.get("parallel_tool_calls") == Some(&Json::Bool(false));
         let alone = choice.and_then(|c| c.get("disable_parallel_tool_use")) == Some(&Json::Bool(true));
-        Ok(Calls { none: tools.is_empty(), one: apart || alone || matches!(must, Some(Some(_))), must })
+        Ok(Calls { none: tools.is_empty(), never: kind.as_deref() == Some("none") && !tools.is_empty(), one: apart || alone || matches!(must, Some(Some(_))), must })
     }
 }
 

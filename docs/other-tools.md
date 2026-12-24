@@ -42,7 +42,8 @@ field that is not here is passed over.
 | `tool_choice` `"required"` | `{"type": "any"}` | taken | The answer is a call. The model thinks first all the same, where its thinking is on; its answer then begins with a call, with no words before it |
 | `tool_choice` with a function's name | `{"type": "tool", "name": ...}` | taken | The same, a call of that tool and no other behind it. A tool that the request does not declare is refused |
 | `tool_choice` `allowed_tools` | | taken | The model is told of those tools alone |
-| `tool_choice` `"none"`, or no tools | `{"type": "none"}` | taken | No call: the model is not told of the tools, and a reply ends where it would begin one all the same |
+| `tool_choice` `"none"` | `{"type": "none"}` | taken | The answer is text. The tools stay in the prompt, so that a chat goes on from what the engine holds of it; where the model would begin a call, its next most likely token is written instead |
+| no `tools` | no `tools` | taken | No call: a reply ends where the model would begin one |
 | `parallel_tool_calls` `false` | `disable_parallel_tool_use` in `tool_choice` | taken | One call at most: the reply ends behind its first |
 | `stream_options.include_usage` | | taken | The usage comes in a chunk of its own behind the last, with no choice. Without it, it is in the last chunk |
 | `reasoning_effort` | `output_config.effort`, `thinking` `{"type": "disabled"}` | taken | The model's own efforts, or no thinking (`none`, `disabled`) |

@@ -229,7 +229,7 @@ fn blocks_errors_and_choices() {
     let (messages, tools) = conversation(&body).unwrap();
     let seen: Vec<(Role, &str)> = messages.iter().map(|m| (m.role, m.content.as_str())).collect();
     assert_eq!(seen, [(Role::System, "Be brief."), (Role::User, "a\nb"), (Role::Assistant, "Reading."), (Role::Tool, "Error: no such file"), (Role::User, "Try again.")]);
-    assert!(tools.is_empty(), "tool_choice none declares no tools");
+    assert_eq!(tools.len(), 1, "tool_choice none: the tools stay in the prompt");
     assert_eq!(effort(&body), Ok(Some("low")));
     let refused = |text: &str| conversation(&Json::parse(text).unwrap()).err().expect("refused");
     assert!(refused(r#"{"messages": [{"role": "tool", "content": "x"}]}"#).contains("role"));

@@ -12,6 +12,7 @@ use crate::gguf;
 use crate::json::{object, Json};
 use crate::qwen;
 use crate::qwen4::Stay;
+use crate::sampling::Row;
 use std::io;
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
@@ -106,6 +107,9 @@ impl Server {
     /// with a line that says so (`HELD_LINE`).
     pub(super) fn generate(&mut self, s: &TcpStream, r: Request, id: &str, say: &mut dyn FnMut(Option<&Event>, usize) -> bool) -> io::Result<Reply> {
         let Request { prompt, mut pictures, marks, tools, mut sampler, limit, mut calls, stops: texts, restart, at, made, edge: shed_edge, asked, chat, .. } = r;
+        // With tool_choice none (`Calls::never`) the reply is read as one without tools, so that nothing in it is taken for a
+        // call of theirs, also not one written without its `<tool_call>` (`qwen::Reader`).
+        let (never, tools) = (calls.never, if calls.never { vec![] } else { tools });
         // The request is served from here: the server remembers how far its conversation is shed. Not before: a request
         // refused for its pictures, or whose client went before its stream began, would else leave a shed remembered
         // that no reply reported (`keyhole_shed`), and the same request sent again would be rendered short without it.
@@ -218,7 +222,14 @@ impl Server {
         // How often the token written is the most likely one, by kind: what a head that drafts the most likely
         // tokens could have accepted at this sampling. Said in the log after the request's line of record.
         let most_likely = |logits: &[f32]| crate::sampling::most_likely(logits).0;
-        let mut next = sampler.pick(&logits);
+        // And where a token picked would begin a call, the most likely other one of its row is written. That one does not end a
+        // reply that has given no answer yet: a program asks so for a text, such as a chat's summary, and got none.
+        let (call, stops) = (self.tok.special("<tool_call>"), self.format.stops(&self.tok));
+        let uncalled = |next: u32, row: Row, answer: &Answer| match never && next == call {
+            true => row.most_likely_but(&[&[call][..], if answer.content.is_empty() { &stops[..] } else { &[] }].concat()).unwrap_or(stops[0]),
+            false => next,
+        };
+        let mut next = uncalled(sampler.pick(&logits), Row { logits: &logits, few: None }, &answer);
         // Tokens the server writes in the model's place, the next first.
         let mut forced: Vec<u32> = vec![];
         let mut reader = qwen::Reader::new(&self.tok, &tools, &prompt);
@@ -237,7 +248,6 @@ impl Server {
 
         // The reply, token by token, until the model ends its turn (<|im_end|>), the limit, the end of the
         // context, or the client's leaving.
-        let stops = self.format.stops(&self.tok);
         let mut room = limit.min(ctx - self.held.len());
         // The guard against a reply that only repeats itself (the module's documentation), unless turned off.
         let looping = || (!std::env::var("KEYHOLE_LOOP_GUARD").is_ok_and(|v| v == "0")).then(Repeats::new);
@@ -363,8 +373,9 @@ impl Server {
                 let (began, before, at, mut these) = (kind, written, Instant::now(), [0usize; 3]);
                 self.m.sampled = (!greedy).then_some(began == 2); // how sure the head must be follows what is drawn
                 // The draws ahead, where every token of the pass is drawn (none is forced): the
-                // pass's guess of the next one is then the draw itself (`Qwen4::draws`).
-                self.m.draws = if forced.is_empty() { sampler.draws() } else { None };
+                // pass's guess of the next one is then the draw itself (`Qwen4::draws`). Not where a call's
+                // beginning gives way to another token (`uncalled`), which may be none of the few a draw weighs.
+                self.m.draws = if forced.is_empty() && !never { sampler.draws() } else { None };
                 let mut followed = false; // a forced token written in this pass
                 self.m.write(next, &mut |row, decided| {
                     self.held.push(next);
@@ -384,7 +395,7 @@ impl Server {
                     // the pass's positions from its start, would then be those of the next pass's first positions,
                     // which would use them again. Its drafts there are checked by the draw, as without the switch.
                     followed |= !drawn;
-                    next = decided.filter(|_| !followed).unwrap_or(next);
+                    next = uncalled(decided.filter(|_| !followed).unwrap_or(next), row, &answer);
                     first = best == next;
                     finish = said(say, next, written, &mut answer, &mut kind, &mut alive, &mut forced);
                     (next, finish.is_none())

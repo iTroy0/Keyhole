@@ -6,7 +6,9 @@
 //! spelled out (`«Hm.\n</think>\n\nHello.»`), and then the end of the turn. So any client can say what it is to be
 //! answered (`serves_the_clients_of_this_pc`, tests.rs). Tokens the server writes in the model's place (`forced`,
 //! generate.rs) stand where they stand, and the model goes on with its own text after them; one that is the text's next
-//! token it takes for its own.
+//! token it takes for its own. Where its text begins a call it gives a second and a third token too, far below what a draw takes:
+//! what stands behind the call, or the end of its turn, and a full stop. If the server writes the second, the call is passed
+//! over.
 
 use crate::gguf::{self, Gguf};
 use crate::qwen4::{Parked, Picture, Piece, Plan, Saved, Stay};
@@ -60,9 +62,28 @@ impl Model {
         told.unwrap_or_default()
     }
 
-    /// The token it writes next: the text's, or the end of its turn.
-    fn next(&self) -> u32 {
-        self.says.front().copied().unwrap_or_else(|| self.tok.special("<|im_end|>"))
+    /// What it weighs for its next token, the most likely first: the text's, or the end of its turn (and the module's head).
+    fn weighs(&self) -> Vec<(u32, f32)> {
+        let [call, closed, end] = ["<tool_call>", "</tool_call>", "<|im_end|>"].map(|t| self.tok.special(t));
+        let next = self.says.front().copied().unwrap_or(end);
+        let behind = || self.says.iter().skip_while(|&&t| t != closed).nth(1).copied().unwrap_or(end);
+        match next == call {
+            true => vec![(next, 0.0), (behind(), -100.0), (self.tok.encode(".")[0], -200.0)],
+            false => vec![(next, 0.0)],
+        }
+    }
+
+    /// `token` is run: its text goes on behind it.
+    fn wrote(&mut self, token: u32) {
+        let weighed = self.weighs();
+        if weighed[0].0 != token && weighed.get(1).is_some_and(|c| c.0 == token) {
+            let closed = self.tok.special("</tool_call>");
+            let call = self.says.iter().position(|&t| t == closed).map_or(self.says.len(), |at| at + 1);
+            self.says.drain(..call);
+        }
+        if self.says.front() == Some(&token) {
+            self.says.pop_front();
+        }
     }
 
     fn run(&mut self, token: u32) {
@@ -81,7 +102,7 @@ impl Model {
         self.says = self.told().into();
         self.heard();
         let mut logits = vec![f32::NEG_INFINITY; self.vocab];
-        logits[self.next() as usize] = 0.0;
+        self.weighs().into_iter().rev().for_each(|(t, l)| logits[t as usize] = l);
         Ok(logits)
     }
 
@@ -102,13 +123,11 @@ impl Model {
         for _ in 0..3 {
             self.run(token);
             self.script.written.fetch_add(1, Relaxed);
-            if self.says.front() == Some(&token) {
-                self.says.pop_front();
-            }
-            let drafted = self.next();
-            let (next, on) = pick(Row { logits: &[], few: Some(&[(drafted, 0.0)]) }, None);
+            self.wrote(token);
+            let weighed = self.weighs();
+            let (next, on) = pick(Row { logits: &[], few: Some(&weighed) }, None);
             token = next;
-            if !on || next != drafted {
+            if !on || next != weighed[0].0 {
                 break;
             }
         }

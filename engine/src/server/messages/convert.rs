@@ -109,7 +109,6 @@ pub(super) fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), Str
     request::ask_for_json(body, &mut messages)?;
     let mut tools = vec![];
     match body.get("tools") {
-        _ if body.get("tool_choice").and_then(|c| c.get("type")).and_then(Json::str) == Some("none") => {}
         None | Some(Json::Null) => {}
         Some(Json::Array(list)) => {
             for t in list {

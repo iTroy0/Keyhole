@@ -213,18 +213,58 @@ fn one_call_a_reply_where_a_request_asks_for_one() {
     assert!(names(&one, r#""name":"Read""#) == 1 && one.get("choices.0.finish_reason") == r#""tool_calls""#, "{one:?}");
 }
 
-/// Without tools, or with `tool_choice` none, a reply makes no call, whatever the model writes; and what it had begun of one
-/// is not in the conversation that goes on: it stood there, unclosed, between the reply's text and the next message.
+/// Without tools a reply makes no call, whatever the model writes; and what it had begun of one is not in the conversation
+/// that goes on: it stood there, unclosed, between the reply's text and the next message.
 #[test]
-fn no_call_where_a_request_wants_none() {
+fn no_call_where_a_request_declares_no_tools() {
     let s = served(Format::Qwen, 8192, |_| ());
     let calls = format!("Hm.\n</think>\n\nLet me see.\n\n{}", call("a.md"));
-    for more in ["".to_string(), chat_tools() + r#", "tool_choice": "none""#] {
-        let said = s.chat(&calls, &more);
+    for more in ["", r#", "tool_choice": "none""#] {
+        let said = s.chat(&calls, more);
         assert_eq!((said.get("choices.0.message.content").as_str(), said.get("choices.0.finish_reason").as_str(), said.get("choices.0.message.tool_calls").as_str()), (r#""Let me see.""#, r#""stop""#, ""), "{more}");
         s.post("/v1/chat/completions", &format!(r#"{{"messages": [{{"role": "user", "content": {}}}, {{"role": "assistant", "content": "Let me see."}}, {{"role": "user", "content": "«Hm.\n</think>\n\nBye.»"}}]{more}}}"#, Json::from(format!("«{calls}»"))));
         let held = s.script.held.lock().unwrap().clone();
         assert!(held.contains("Let me see.<|im_end|>\n<|im_start|>user\n«Hm."), "{held}");
+    }
+}
+
+/// With `tool_choice` none, as a program asks for a chat's summary, the tools stay in the prompt, and the chat goes on from what
+/// the context holds of it: it was read again from its start. The reply is text to its end where the model would make a call,
+/// before the text, behind it or in place of it, and whether the call is written as the template has it or without its wrapper.
+#[test]
+fn a_request_for_text_alone_goes_on_from_the_context() {
+    let s = served(Format::Qwen, 8192, |_| ());
+    let (first, bare) = (format!("Hm.\n</think>\n\nReading.\n\n{}", call("a.md")), call("b.md").replace("<tool_call>\n", "").replace("\n</tool_call>", ""));
+    let told = [
+        (format!("Hm.\n</think>\n\n{}In short: a lamp.", call("b.md")), "In short: a lamp."),
+        (format!("Hm.\n</think>\n\nIn short: a lamp.{}", call("b.md")), "In short: a lamp."),
+        (format!("{}Hm.\n</think>\n\nIn short: a lamp.", call("b.md")), "In short: a lamp."),
+        (format!("Hm.\n</think>\n\n{}", call("b.md")), "."),
+        (format!("Hm.\n</think>\n\n{bare}"), &bare),
+    ];
+    for (reply, text) in &told {
+        let (user, asks) = (Json::from(format!("«{first}»")), Json::from(format!("Sum it up. «{reply}»")));
+        for stream in ["", r#", "stream": true"#] {
+            let one = s.chat(&first, &chat_tools());
+            let on = s.post("/v1/chat/completions", &format!(r#"{{"messages": [{{"role": "user", "content": {user}}}, {}, {{"role": "tool", "tool_call_id": "c", "content": "A lamp."}}, {{"role": "user", "content": {asks}}}]{}, "tool_choice": "none"{stream}}}"#, one.get("choices.0.message"), chat_tools()));
+            assert!(on.status == 200 && on.whole && !on.body.contains("tool_calls") && on.body.contains(r#""finish_reason":"stop""#), "{on:?}");
+            let last = if stream.is_empty() { on.json() } else { Json::parse(&on.events().iter().rev().nth(1).unwrap().1).unwrap() };
+            let (said, kept) = (if stream.is_empty() { Json::parse(&on.get("choices.0.message.content")).unwrap().text() } else { streamed(&on) }, at(&last, "usage.prompt_tokens_details.cached_tokens"));
+            assert_eq!(said, *text, "{on:?}");
+            assert!(kept.parse::<usize>().unwrap() > one.get("usage.prompt_tokens").parse::<usize>().unwrap(), "{kept} kept: {on:?}");
+            let one = s.message(&first, &message_tools());
+            let on = s.post("/v1/messages", &format!(r#"{{"max_tokens": 999, "messages": [{{"role": "user", "content": {user}}}, {{"role": "assistant", "content": {}}}, {{"role": "user", "content": [{{"type": "tool_result", "tool_use_id": {}, "content": "A lamp."}}, {{"type": "text", "text": {asks}}}]}}]{}, "tool_choice": {{"type": "none"}}{stream}}}"#, one.get("content"), one.get("content.2.id"), message_tools()));
+            assert!(on.status == 200 && on.whole && !on.body.contains("tool_use") && on.body.contains(r#""stop_reason":"end_turn""#), "{on:?}");
+            let (said, usage) = match stream.is_empty() {
+                true => (Json::parse(&on.get("content.1.text")).unwrap().text(), on.json()),
+                false => {
+                    let all: Vec<Json> = on.events().iter().map(|e| Json::parse(&e.1).unwrap()).collect();
+                    (all.iter().filter_map(|e| Some(e.get("delta")?.get("text")?.text())).collect(), all[all.len() - 2].clone())
+                }
+            };
+            assert_eq!(said, *text, "{on:?}");
+            assert!(at(&usage, "usage.cache_read_input_tokens").parse::<usize>().unwrap() > one.get("usage.input_tokens").parse::<usize>().unwrap() + one.get("usage.cache_read_input_tokens").parse::<usize>().unwrap(), "{on:?}");
+        }
     }
 }
 
