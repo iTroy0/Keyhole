@@ -647,6 +647,7 @@ impl Qwen4 {
         let accounted = Instant::now();
         if let Some(times) = self.times.as_mut().filter(|times| times.tokens > 0) {
             times.report(self.layers);
+            self.warm_up.iter().for_each(|w| println!("    {}", w.said(&self.gpu)));
             times.forget_runs();
             times.left = None; // a prompt is not the caller's time between two written tokens
         }

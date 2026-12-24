@@ -5,8 +5,9 @@
 //!
 //! A position's state, FEW_STATE words of `state` from FEW_STATE * t: its largest logit (k::order's
 //! integer, atomicMax), T (f32 bits), the count of its rows listed, then FEW_BINS counts of logits
-//! BIN apart below the largest. `ask` is (k, the margin's f32 bits, 0, 0). In RAM (`few`): SHORT
-//! counts (a count of FEW_DENSE: the whole row), then SHORT * FEW_MOST pairs, then SHORT whole rows.
+//! BIN apart below the largest. `ask` is (k, the margin's f32 bits, 0, 0). In RAM (`few`): sixteen
+//! words for the positions' counts (a count of FEW_DENSE: the whole row), then room for FEW_MOST pairs for each of `room`
+//! positions (`few_out`), then as many whole rows.
 
 use super::*;
 
@@ -37,7 +38,7 @@ fn unorder(k: u32) -> f32 {
 }
 "#;
 
-/// Each position's state emptied (dispatch (SHORT, 1, 1)).
+/// Each position's state emptied (dispatch (positions at most, 1, 1)).
 const PREP: &str = r#"
 @group(0) @binding(0) var<uniform> pp: Pos;
 @group(0) @binding(1) var<storage, read_write> state: array<atomic<u32>>;
@@ -129,7 +130,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 
 /// Each position's T: k = 1, its largest logit; k > 1, two bins below the bin where the count
 /// from the top reaches k (one for a logit's bin's rounding); k = 0, or no such bin: none
-/// (dispatch (SHORT, 1, 1)).
+/// (dispatch (positions at most, 1, 1)).
 const THRESHOLD: &str = r#"
 @group(0) @binding(0) var<uniform> pp: Pos;
 @group(0) @binding(1) var<storage, read_write> state: array<atomic<u32>>;
@@ -209,7 +210,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 "#;
 
 /// Into RAM: each position's count and its listed rows' (row, logit) pairs, or where it has more
-/// than MOST, DENSE and its whole row (dispatch (FEW_GROUPS, SHORT, 1)).
+/// than MOST, DENSE and its whole row (dispatch (FEW_GROUPS, positions at most, 1)).
 const OUT: &str = r#"
 override ROWS: u32;
 const G = FEW_GROUPSu;
@@ -227,7 +228,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     }
     let n = atomicLoad(&state[t * S + 2u]);
     let pairs = 16u + t * MOST * 2u;
-    let dense = 16u + 8u * MOST * 2u + t * ROWS;
+    let dense = 16u + ROOMu * MOST * 2u + t * ROWS;
     if (n <= MOST) {
         for (var i = group.x * 64u + lane; i < n; i += G * 64u) {
             let r = list[t * MOST + i];
@@ -265,6 +266,7 @@ pub fn few_pick() -> String {
     [POS, FEW_COMMON, PICK].concat()
 }
 
-pub fn few_out() -> String {
-    [POS, FEW_COMMON, &OUT.replace("FEW_GROUPSu", &format!("{FEW_GROUPS}u"))].concat()
+/// `room`: the positions a run has at most, 16 of them at most.
+pub fn few_out(room: usize) -> String {
+    [POS, FEW_COMMON, &OUT.replace("FEW_GROUPSu", &format!("{FEW_GROUPS}u")).replace("ROOMu", &format!("{room}u"))].concat()
 }

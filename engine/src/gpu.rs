@@ -128,9 +128,8 @@ pub struct Gpu {
     /// What every program together holds of the card, where the driver's budget leaves the others out (`vram`).
     held: Option<Held>,
     first: bool, // VRAM is asked for at the highest priority (KEYHOLE_PRIORITY=1, `take`)
-    /// The device notes what it is given, so that commands can be recorded once and played again (crate::reel).
+    /// The device notes what it is given, so that a run's commands can go past wgpu's recording (crate::reel).
     pub reels: bool,
-    pub(crate) reel_pool: crate::reel::Pool,
 }
 
 /// What every program together holds of a card's VRAM now, as Windows counts it; on Linux, what amdgpu says the card
@@ -724,7 +723,7 @@ impl Gpu {
         };
         let held = held.then(|| Held::new(&instance, physical)).flatten();
         let driver = crate::tune::driver_of(&adapter.get_info());
-        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first, reels, reel_pool: Default::default() };
+        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first, reels };
         // The matrix units' kernels are written for two kinds of subgroups (crate::mma::Units: AMD's
         // 64 threads each holding 4 components of a 16 x 16 matrix, NVIDIA's 32 holding 8) and write NaN
         // on others: where the probe finds other subgroups (another vendor's GPU or driver), the engine

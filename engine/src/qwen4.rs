@@ -497,7 +497,8 @@ mod open; // the load: weights, buffers, pipelines
 mod layout; // VRAM's layout: dimensions, rows, slots
 mod step; // a token's step
 mod encode; // a run's GPU commands
-mod reels; // a run's GPU commands recorded once and played again
+mod reels; // a written run's GPU commands past wgpu's recording
+mod run_experts; // a written run's VRAM experts, each read once for the positions that picked it
 mod warm; // the card's cache warmed in a wait
 mod busy; // the card kept busy in a piece's wait
 mod cpu_part; // a layer's experts on the CPU, the read rule
@@ -528,7 +529,7 @@ mod twin; // two sets of kernel shapes in one load, run in turn (engine tune's v
 
 use layout::{spare, reach, head_reach, fewest, below, slot_sizes, deal_by_size, spare_slots, vacate, staying, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
 use encode::{chosen, enc, Ahead, Enc, Made, dispatch};
-use warm::{WarmUp, WARM_MIB};
+use warm::WarmUp;
 use cpu_part::{cpu_view, CpuPart, CpuSplit, ReadRule};
 pub use draft::{head_choice, head_flags};
 use draft::{behind, Head, Split, SplitRun, ALL};
@@ -564,9 +565,13 @@ const LEND_FROM: usize = 1024;
 /// Most positions a batch records h for (`record`).
 const RECORDED: usize = 256;
 /// Most positions that go through the model together as a step does, layer by layer with its
-/// hand-off (`step_inner`): what the hand-off's memory holds, and a workgroup of a batch's
-/// product (k::TB). A longer run is a batch's piece (`piece`).
-const SHORT: usize = 8;
+/// hand-off (`step_inner`): what the hand-off's memory holds. A longer run is a batch's piece (`piece`). Runs of more than 8
+/// take the kernels chosen for 8 (step_shapes.rs LENGTHS), as many tiles of positions as they fill; of written ones only those
+/// that copy out of the context are so long (lookup.rs), since the head drafts draft::MOST tokens a pass at most.
+const SHORT: usize = crate::step_shapes::LAST;
+/// Most positions of a written run where each leaves a copy of a layer's recurrent state of its own, 2 MB a layer (qwen4/open.rs
+/// `one_copy` has a run leave one).
+const COPIED: usize = 8;
 /// From how many positions on a run computes the delta rule by chunks (qwen4_kernels/delta_chunk.rs),
 /// or None for never: 512, a prompt's long pieces, where steps, checking runs and shorter pieces keep
 /// the kernels they had, so that every gate prints its hash as before. KEYHOLE_DELTA_CHUNK=0: never;
@@ -701,17 +706,8 @@ const DRAFT: usize = 3;
 const DEEP: f64 = 0.7;
 const DEEP_FROM: usize = 3;
 /// With KEYHOLE_HALVES=share, a pass's checking run goes in halves while the CPU computes at least
-/// this share of the picks of the runs before (`Qwen4::cpu_share`), and in one piece below it; with
-/// KEYHOLE_WARM=share, a run has the cache warm-up (`WarmUp`) likewise (`warm_share_from`).
+/// this share of the picks of the runs before (`Qwen4::cpu_share`), and in one piece below it.
 const SHARE: f64 = 0.2;
-
-/// The CPU's share of the picks from which a run has the cache warm-up with KEYHOLE_WARM=share:
-/// SHARE unless KEYHOLE_WARM_SHARE gives another (0: every run, with the next runs' commands still
-/// made on their thread, which KEYHOLE_WARM=64 does not do).
-fn warm_share_from() -> f64 {
-    static FROM: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *FROM.get_or_init(|| std::env::var("KEYHOLE_WARM_SHARE").ok().and_then(|v| v.parse().ok()).unwrap_or(SHARE))
-}
 /// Checkpoints of a sequence (`Qwen4::keep`, `rewind`): at most this many, each 118 MB of RAM
 /// (43 experts' worth) and none of VRAM; and behind a written token one is kept once this many
 /// positions have passed since the last. Eight, by the counts of a session of Claude Code that
@@ -840,19 +836,19 @@ struct Product {
     /// A long piece's kernel (mma::long_in) for runs of mma::from() positions or more, with its grid: Q8_0 products,
     /// where the device has matrix units, on them or in f32 off them.
     mma: Option<(usize, [u32; 3])>,
-    /// Its kernels for runs of up to 1, 2, 4, 6 and SHORT positions in the shapes chosen for the card, each with the
+    /// Its kernels for runs of up to 1, 2, 4, 6, 8 and SHORT positions in the shapes chosen for the card, each with the
     /// positions a workgroup takes and the grid of its rows (step_shapes.rs); None: as built. Of the kernels as built
     /// one that no run takes is not made, and its place holds NONE.
-    shapes: [Option<(usize, [u32; 3])>; 5],
+    shapes: [Option<(usize, [u32; 3])>; 6],
 }
 
 impl Product {
-    /// Its kernels for a step and the short runs, as open.rs `prod_one` gives them to a job: for runs of up to 1, 2, 4, 6
-    /// and SHORT positions, each with its grid (x: the positions a workgroup takes).
-    fn short_runs(&self) -> [(usize, usize, [u32; 3]); 5] {
+    /// Its kernels for a step and the short runs, as open.rs `prod_one` gives them to a job: for runs of up to 1, 2, 4, 6,
+    /// 8 and SHORT positions, each with its grid (x: the positions a workgroup takes).
+    fn short_runs(&self) -> [(usize, usize, [u32; 3]); 6] {
         let z = self.lines.div_ceil(256) as u32;
         let (six, eight) = if self.rows < 100_000 { ((self.pair, 2), (self.quad, 4)) } else { ((self.short, k::TB), (self.short, k::TB)) };
-        let built = [(1, self.step, 1), (2, self.pair, 2), (4, self.quad, 4), (6, six.0, six.1), (SHORT, eight.0, eight.1)];
+        let built = [(1, self.step, 1), (2, self.pair, 2), (4, self.quad, 4), (6, six.0, six.1), (8, eight.0, eight.1), (SHORT, eight.0, eight.1)];
         std::array::from_fn(|i| {
             let (most, kernel, t) = built[i];
             let (kernel, grid) = self.shapes[i].unwrap_or((kernel, [t as u32, 256, z]));
@@ -872,7 +868,7 @@ fn second_name(name: &'static str) -> &'static str {
 }
 
 /// The kernels of a projection's two parts for a step and the short runs (`Product::short_runs`, quants.rs
-/// `KProduct::short_runs`: `a`, then `b`), as one kernel a length of run (k::joined): for runs of up to 1, 2, 4, 5, 6
+/// `KProduct::short_runs`: `a`, then `b`), as one kernel a length of run (k::joined): for runs of up to 1, 2, 4, 5, 6, 8
 /// and SHORT positions, each with its grid; a length whose two kernels do not join has a grid without workgroups, and
 /// the parts keep their own kernels for it (`Job::but`). Runs of 5 and of 6 have one or none, both: a part's job may
 /// serve the two with one kernel. None where no length has one. `texts`: every kernel's source and constants, by its
@@ -881,7 +877,7 @@ fn second_name(name: &'static str) -> &'static str {
 fn joined_runs(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, texts: &std::cell::RefCell<Vec<(String, Vec<(&'static str, f64)>)>>, a: &[(usize, usize, [u32; 3])], b: &[(usize, usize, [u32; 3])]) -> Option<Vec<(usize, usize, [u32; 3])>> {
     let of = |runs: &[(usize, usize, [u32; 3])], count: usize| runs.iter().find(|r| count <= r.0).map(|r| (r.1, r.2));
     let mut made: Vec<(usize, Option<(usize, [u32; 3])>)> = vec![];
-    for most in [1, 2, 4, 5, 6, SHORT] {
+    for most in [1, 2, 4, 5, 6, 8, SHORT] {
         let ((first, grid_a), (second, grid_b)) = (of(a, most)?, of(b, most)?);
         let sources = {
             let texts = texts.borrow();
@@ -917,7 +913,7 @@ fn joined_runs(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f
 /// writing its rows from element `at` on of a position's row of `row` elements (`row` equal to `rows`: the whole row).
 /// A part of a row takes the shapes chosen for it, or where the set has none those of the whole row's product: of the
 /// projection it is a part of, as the set had it before the projection had parts (`engine tune` searches each part).
-fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, format: &str, rows: usize, cols: usize, row: usize, at: usize) -> [Option<(usize, [u32; 3])>; 5] {
+fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, format: &str, rows: usize, cols: usize, row: usize, at: usize) -> [Option<(usize, [u32; 3])>; 6] {
     let (source, period): (fn(k::Tile) -> String, usize) = match format {
         "q8" => (k::q8_as, k::period(cols / 4)),
         "q4" => (k::q4_as, k::period(cols / 8)),
@@ -941,7 +937,7 @@ fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str
 
 /// Makes the kernels of a product of `rows` rows by `cols` in the format of `source`, whose
 /// rows' walks start at the same word every `period` rows, with the `shapes` chosen for it.
-fn product_in(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize, shapes: [Option<(usize, [u32; 3])>; 5]) -> Product {
+fn product_in(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize, shapes: [Option<(usize, [u32; 3])>; 6]) -> Product {
     let constants = vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64)];
     let apart = [constants.clone(), vec![("PERIOD", period as f64)]].concat();
     let r = run_rows();
@@ -956,15 +952,15 @@ fn product_in(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f6
         true => k::ahead(&quad, 4).unwrap_or(quad),
         false => quad,
     };
-    let quad = some(left[2] || few && left[4], quad);
-    let short = some(!few && (left[3] || left[4]), source(r, k::TB));
+    let quad = some(left[2] || few && (left[4] || left[5]), quad);
+    let short = some(!few && (left[3] || left[4] || left[5]), source(r, k::TB));
     let batch = make(kind, (k::batch(source(k::RB, k::TB), rows, cols), apart));
     Product { step, pair, quad, short, batch, rows, lines: if r == 1 { rows } else { period * rows.div_ceil(period).div_ceil(r) }, tiles: k::tiles(rows, period), wide: k::TB, mma: None, shapes }
 }
 
 /// `product_in` with every kernel as built.
 fn product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize) -> Product {
-    product_in(make, kind, source, rows, cols, period, [None; 5])
+    product_in(make, kind, source, rows, cols, period, [None; 6])
 }
 
 /// The shared expert's activation and down product of `rows` rows by `cols` in one kernel (k::glu_as), for the runs
@@ -1460,7 +1456,7 @@ pub struct Qwen4 {
     output: Vec<Job>,
     output_all: Vec<Job>,  // the output of every position of a short run, on the run's own rows
     logits_all: Buffer,    // [position][vocab], of a short run
-    short: usize,          // most positions of a short run: SHORT, or what the buffers hold if that is less
+    short: usize,          // most positions of a run that goes as a step does: SHORT or COPIED, or what the buffers hold if that is less
     params: Buffer, // the run's `Pos`
     h: Buffer,      // [position][d]: the token mixer's input
     hm: Buffer,     // [position][d]: h′, the MoE's input
@@ -1491,16 +1487,15 @@ pub struct Qwen4 {
     cpu_bar: Option<*mut u8>, // cpu_in where it is in VRAM the CPU writes: a run in one piece's CPU part writes its sums there (encode.rs `join_bar`)
     long_x: Option<batch::LongX>, // a long piece's h′ to the CPU by the copy engine (batch.rs `LongX`)
     events: Vec<[vk::Event; 2]>, // [layer]: h′ and the picks are in x_host; the CPU's sum is in cpu_host
-    warm_up: Option<WarmUp>,     // a step's read of the next layer's weights while the GPU waits for the CPU
+    warm_up: Option<WarmUp>,     // the next layer's weights read into the card's cache while the GPU would wait for the CPU
+    run_experts: Option<run_experts::RunExperts>, // a written run's VRAM experts by expert
     busy: Option<busy::Busy>,    // a piece's card kept busy while it waits for the CPU's experts
-    warm_share: bool,            // the warm-up only while the CPU computes SHARE of the picks or more (KEYHOLE_WARM=share)
-    warm_now: bool,              // the run under way has the warm-up (`Qwen4::warming`)
     split: Option<Box<Split>>,   // with the head, a pass's checking run in two half-runs
     cpu_share: f64,              // of the runs' picks, the share the CPU computed: a running mean, a run's weighing 1/32 (`step_inner`)
     /// The next runs' commands, made while a run's CPU waits for its picks (`step_inner`,
     /// `ahead_for`), each as far as it is made.
     ahead: Vec<Made>,
-    reels: reels::Reels, // written runs' commands recorded once (KEYHOLE_RAW_RUNS)
+    reels: reels::Reels, // written runs' commands past wgpu's recording (KEYHOLE_RAW_RUNS)
     logits_staging: Buffer,
     /// Where a run in one piece leaves its logits in RAM, where it is mapped, and the event the GPU
     /// sets behind them (`Enc::encode_end`, `step_inner`). Through `logits_staging` and wgpu's

@@ -23,7 +23,6 @@ pub(super) struct Ahead {
     pub(super) no_wait: bool,
     pub(super) clock: Option<(vk::QueryPool, u32)>,
     pub(super) record: bool,
-    pub(super) warm: bool, // with the cache warm-up (`Qwen4::warming`)
     pub(super) past: bool, // with KEYHOLE_KVRAM's cache in use, whose layers' jobs are others (kvram.rs `rest`)
 }
 
@@ -125,12 +124,11 @@ pub(super) struct Made {
 /// made after, and in a short session (a read of 3,404 tokens and a reply of 1,500) the engine's VRAM
 /// grew by 327 MB over the reply, 100 MB with three layers a command buffer (results/placement.md,
 /// "The VRAM a session takes after the load"). wgpu makes two of Vulkan's command buffers a compute
-/// pass and one for what follows it: a layer of a step or a short run makes 8 of them, 11 with the
-/// cache warm-up (`warm`), so that 3 layers, or 2 with the warm-up, and the one wgpu adds at the
-/// submission fit a block.
-pub(super) fn piece_layers(warm: bool) -> usize {
+/// pass and one for what follows it: a layer of a step or a short run makes 8 of them, so that 3 layers
+/// and the one wgpu adds at the submission fit a block.
+pub(super) fn piece_layers() -> usize {
     static MOST: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-    MOST.get_or_init(|| std::env::var("KEYHOLE_PIECES").ok().and_then(|v| v.parse().ok())).unwrap_or(if warm { 2 } else { 3 })
+    MOST.get_or_init(|| std::env::var("KEYHOLE_PIECES").ok().and_then(|v| v.parse().ok())).unwrap_or(3)
 }
 
 /// Whether a run made ahead has its tail apart (`Made`); KEYHOLE_TAIL=0: in its layers' command buffer.
@@ -203,6 +201,7 @@ pub(super) struct Enc<'a> {
     pub(super) output_all: &'a [Job],
     pub(super) events: &'a [[vk::Event; 2]],
     pub(super) warm_up: Option<&'a WarmUp>,
+    pub(super) run_experts: Option<&'a super::run_experts::RunExperts>,
     pub(super) start_host: &'a Buffer,
     pub(super) cpu_in: &'a Buffer,
     pub(super) ple_in: &'a Buffer,
@@ -251,7 +250,8 @@ macro_rules! enc {
             output: &$m.output,
             output_all: &$m.output_all,
             events: &$m.events,
-            warm_up: $m.warm_up.as_ref().filter(|_| $m.warm_now),
+            warm_up: $m.warm_up.as_ref(),
+            run_experts: $m.run_experts.as_ref(),
             start_host: &$m.start_host,
             cpu_in: &$m.cpu_in,
             ple_in: &$m.ple_in,
@@ -346,7 +346,7 @@ impl Enc<'_> {
         self.encode_join(enc, l, (a.count * self.d * 4) as u64, clock);
         if m.done == self.layers {
             self.encode_end(enc, a.count, if a.checked { a.count } else { 1 }, a.checked, clock);
-        } else if piece_layers(a.warm) > 0 && m.done % piece_layers(a.warm) == 0 {
+        } else if piece_layers() > 0 && m.done % piece_layers() == 0 {
             let full = std::mem::replace(&mut m.enc, self.gpu.device.create_command_encoder(&Default::default()));
             m.pieces.push(full.finish());
         }
@@ -372,16 +372,13 @@ impl Enc<'_> {
         if self.no_wait {
             enc.copy_buffer_to_buffer(&self.mask_host, 0, &self.mask, 0, MASK);
         }
-        if let Some(w) = self.warm_up {
-            w.encode_start(enc);
-        }
         self.stamp(enc, clock, 0);
     }
 
     /// Layer `l`'s commands for a run of `count` positions, up to the join: its mixer, the rest up
     /// to the picks, the hand-off (every position's h′, then every position's picks, to RAM, and
-    /// the CPU's event), then the shared expert and the picked experts VRAM holds, and the cache
-    /// warm-up's read of the next layer's weights (`WarmUp`) while the CPU's sum is not there.
+    /// the CPU's event), then the shared expert and the picked experts VRAM holds, and beside the last of
+    /// them the next layer's weights read into the card's cache where the layer will wait (`WarmUp`).
     /// Where the layer has them (`Layer::hand`), the picks write h′ and themselves into RAM: the
     /// two copies, and the barriers around them, are not made.
     pub(super) fn encode_layer(&self, enc: &mut wgpu::CommandEncoder, l: usize, count: usize, checked: bool, clock: Option<(vk::QueryPool, u32)>) {
@@ -389,9 +386,6 @@ impl Enc<'_> {
         let (rest, hand) = (&self.layer[l].rest, self.layer[l].hand.as_ref().filter(|_| !self.whole));
         if let Some(pool) = self.by_job(l) {
             self.encode_by_job(enc, l, count, checked, clock, pool);
-            if let Some(w) = self.warm_up {
-                w.encode(enc, l);
-            }
             return;
         }
         match hand {
@@ -427,11 +421,14 @@ impl Enc<'_> {
             Some(_) => self.gpu.signal_cpu_written(enc, self.events[l][0]),
             None => self.gpu.signal_cpu(enc, self.events[l][0]),
         }
-        dispatch(&mut enc.begin_compute_pass(&Default::default()), &self.pipes, &self.layer[l].vram, count);
-        self.stamp(enc, clock, 3 * l + 2);
-        if let Some(w) = self.warm_up {
-            w.encode(enc, l);
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            dispatch(&mut pass, &self.pipes, &self.layer[l].vram, count);
+            if let Some(w) = self.warm_up {
+                w.beside(&mut pass, l);
+            }
         }
+        self.stamp(enc, clock, 3 * l + 2);
     }
 
     /// Layer `l`'s mixer for a run of `count` positions into `pass`. A checking run leaves the
@@ -513,9 +510,6 @@ impl Enc<'_> {
         }
         if self.record {
             enc.copy_buffer_to_buffer(self.record_buffer, 0, self.record_staging, 0, self.record_buffer.size());
-        }
-        if let (Some(WarmUp { state, staging: Some(staging), .. }), Some(_)) = (self.warm_up, clock) {
-            enc.copy_buffer_to_buffer(state, 0, staging, 0, state.size()); // what the warm-up read (`WarmUp::tally`)
         }
     }
 

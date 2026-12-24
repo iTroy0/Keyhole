@@ -132,7 +132,7 @@ fn made_ahead<'a>(gpu: &Gpu, pipes: &[ComputePipeline], jobs: impl Iterator<Item
 /// load that made 80 and by 43 MB after one that made 110 (results/placement.md).
 const POOLS: usize = 110;
 
-/// The same where written runs go as commands recorded once (crate::reel), which take none of wgpu's encoders: a prompt's
+/// The same where written runs go past wgpu's recording (crate::reel), a run in one of its encoders: a prompt's
 /// pieces, the head's steps and the moves are left.
 const REEL_POOLS: usize = 30;
 
@@ -482,8 +482,8 @@ impl Qwen4 {
         });
         let linear_in = q8(&mut make, row, d);
         // The recurrent layers' state in as many copies as a pass has positions to take back to (k::RING).
-        let draft = head.map_or(0, |(_, draft, _)| draft.min(SHORT - 1));
-        let copied = head.map_or(0, |(_, _, copied)| copied.min(SHORT - 1));
+        let draft = head.map_or(0, |(_, draft, _)| draft.min(draft::MOST));
+        let copied = head.map_or(0, |(_, _, copied)| copied.min(COPIED - 1));
         let copies = draft.max(copied) + 1;
         // A step's and a run of up to 4 positions' delta rule with each head's rows among four
         // threads a column (k::delta_relay; KEYHOLE_RELAY=0: a step's DELTA and a run's
@@ -508,7 +508,11 @@ impl Qwen4 {
         // A short run's convolution in its delta rule's kernel (k::delta_relay_conv), and the window in a copy more, so that
         // no run writes the one it reads. KEYHOLE_CONV_IN=0: a kernel each, as before.
         let conv_in = one_copy && std::env::var_os("KEYHOLE_CONV_IN").is_none_or(|v| v != "0");
-        let copies = if conv_in { SHORT + 1 } else { copies };
+        // The longest run that goes as a step does (SHORT), of COPIED positions where each leaves a copy of the state.
+        // KEYHOLE_RUN=8: of 8, as before.
+        let longest_run = std::env::var("KEYHOLE_RUN").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(SHORT).clamp(COPIED, SHORT);
+        let longest_run = if conv_in { longest_run } else { COPIED };
+        let copies = if conv_in { longest_run + 1 } else { copies };
         let conv = make("convolution", (k::conv(), vec![("CHANNELS", f(channels)), ("ROW", f(row)), ("COPIES", f(copies))]));
         // Runs of conv_long_from() positions or more (512, a prompt's long pieces) convolve a thread a channel and position
         // (k::conv_long), then write the state's copies (k::conv_ring): every word of k::conv's. KEYHOLE_CONV_LONG=0: never.
@@ -526,7 +530,7 @@ impl Qwen4 {
                     (false, true) => (k::delta_relay_once(groups), delta_constants.clone()),
                     (false, false) => (k::delta_relay(groups), delta_constants.clone()),
                 };
-                (groups.map(|groups| make("delta rule", form(groups))), if relay_short { SHORT } else { 4 })
+                (groups.map(|groups| make("delta rule", form(groups))), if relay_short { longest_run } else { 4 })
             }
             false => ([make("delta rule", (k::delta(), delta_constants.clone())); 2], 1),
         };
@@ -773,7 +777,7 @@ impl Qwen4 {
             println!("  a projection in two packings as one kernel for a step and a short run (KEYHOLE_JOINED=0: a kernel each): {}", said.join("; "));
         }
         if gpu.reels {
-            println!("  a written run's commands recorded once for each length of run and played again (KEYHOLE_RAW_RUNS=1; without it: made anew for every run)");
+            println!("  a written run's commands go to the driver past wgpu's recording (KEYHOLE_RAW_RUNS=0: through it)");
         }
         let linear_out_by = ByPacking {
             q8: Some(linear_out),
@@ -811,6 +815,7 @@ impl Qwen4 {
         let kq_experts = (!store.kinds.is_empty()).then(|| super::quants::kexperts(&mut make, &store, &ones, sets[0]));
         let kq_alt = (two && kq_experts.is_some()).then(|| super::quants::kexperts(&mut make, &store, &ones, sets[1]));
         let kq_run_alt = kq_alt.as_ref().map(|kx| kx.run.clone());
+        let run_kernels = super::run_experts::Kernels::new(&gpu, &mut make, &store, &ones, sets[0]); // a written run's experts by expert
         let q8_experts = format == Format::Q8;
         let words = |cols: usize| cols / 32 * format.body() / 4; // of a row of `cols` weights
         // The VRAM experts' kernels over IQ4_NL (and the head's over Q4_0) take their levels from a
@@ -851,7 +856,7 @@ impl Qwen4 {
         // The logits a pick needs, into RAM as few (few.rs): what finds them and sends them.
         let few_kernels = few::asked().then(|| {
             let rows = || vec![("ROWS", f(vocab))];
-            [make(small, (k::few_prep(), vec![])), make(small, (k::few_max(), rows())), make(small, (k::few_hist(), rows())), make(small, (k::few_threshold(), vec![])), make(small, (k::few_pick(), rows())), make(small, (k::few_out(), rows()))]
+            [make(small, (k::few_prep(), vec![])), make(small, (k::few_max(), rows())), make(small, (k::few_hist(), rows())), make(small, (k::few_threshold(), vec![])), make(small, (k::few_pick(), rows())), make(small, (k::few_out(SHORT), rows()))]
         });
         let many = |part: usize, rows: usize, cols: usize| (if q8_experts { k::experts_many_q8() } else { k::experts_many() }, vec![("ROWS", f(rows)), ("BLOCKS", f(cols / 32)), ("PERIOD", f(k::period(words(cols)))), ("PART", f(part)), ("MATRIX", f(store.matrix_bytes() / 4))]);
         let by_expert = "experts by expert";
@@ -1067,7 +1072,7 @@ impl Qwen4 {
                 let (six, eight) = if p.rows < 100_000 { ((p.pair, 2), (p.quad, 4)) } else { ((p.short, k::TB), (p.short, k::TB)) };
                 // Runs of mma::from() positions or more in the long piece's kernel, where the product has one.
                 let batch = (if p.mma.is_some() { crate::mma::from() - 1 } else { usize::MAX }, p.batch, p.tiles, p.wide);
-                let runs = [(2, p.pair, p.lines, 2), (4, p.quad, p.lines, 4), (6, six.0, p.lines, six.1), (SHORT, eight.0, p.lines, eight.1), batch].into_iter().enumerate().map(|(i, (most, kernel, lines, t))| {
+                let runs = [(2, p.pair, p.lines, 2), (4, p.quad, p.lines, 4), (6, six.0, p.lines, six.1), (8, eight.0, p.lines, eight.1), (SHORT, eight.0, p.lines, eight.1), batch].into_iter().enumerate().map(|(i, (most, kernel, lines, t))| {
                     let (kernel, grid) = p.shapes.get(i + 1).copied().flatten().unwrap_or((kernel, [t as u32, 256, lines.div_ceil(256) as u32]));
                     (most, kernel, grid)
                 });
@@ -1457,16 +1462,16 @@ impl Qwen4 {
                 let (window, s) = (floats(copies * 3 * channels), floats(held * values * dk * dk));
                 rest.extend(in_jobs);
                 match conv_long {
-                    None if conv_in => rest.push(job(conv, &[&params, &p, &w_conv, &window, &u], threads(channels), Per::Past(SHORT))),
+                    None if conv_in => rest.push(job(conv, &[&params, &p, &w_conv, &window, &u], threads(channels), Per::Past(longest_run))),
                     None => rest.push(job(conv, &[&params, &p, &w_conv, &window, &u], threads(channels), Per::None)),
                     Some((from, long, ring)) => {
-                        rest.push(job(conv, &[&params, &p, &w_conv, &window, &u], threads(channels), if conv_in { Per::Between(SHORT, from - 1) } else { Per::Upto(from - 1) }));
+                        rest.push(job(conv, &[&params, &p, &w_conv, &window, &u], threads(channels), if conv_in { Per::Between(longest_run, from - 1) } else { Per::Upto(from - 1) }));
                         rest.push(job(long, &[&params, &p, &w_conv, &window, &u], [channels.div_ceil(64) as u32, 1, 1], Per::PastBy(from - 1, 4, 0)));
                         rest.push(job(ring, &[&params, &p, &window], threads(channels), Per::Past(from - 1)));
                     }
                 }
                 // With one copy a run, each position's k̂, v, β and decay for the replay.
-                let saved = one_copy.then(|| floats(SHORT * values * (2 * dk + 2)));
+                let saved = one_copy.then(|| floats(longest_run * values * (2 * dk + 2)));
                 let mut delta_in = vec![&params, if conv_in { &w_conv } else { &u }, &p, &a_neg, &dt, &norm, &s, &o];
                 delta_in.extend(saved.as_ref());
                 delta_in.extend(conv_in.then_some(&window));
@@ -1484,7 +1489,7 @@ impl Qwen4 {
                     rest.push(job(runs, &piece_in, heads, Per::Between(few, if delta_chunks.is_some() { SHORT } else { longest })));
                 }
                 if let Some(chunks) = delta_chunks {
-                    rest.push(job(chunks, &piece_in, heads, Per::Between(SHORT, longest)));
+                    rest.push(job(chunks, &piece_in, heads, Per::Between(few, longest)));
                 }
                 if let Some((from, [prep, walk, norms])) = chunked {
                     rest.push(job(prep, &[&params, &u, &p, &a_neg, &dt], [values as u32, 1, 1], Per::PastBy(from - 1, k::DELTA_CHUNK, held - 1)));
@@ -1564,13 +1569,12 @@ impl Qwen4 {
             reads.push(read);
             routers.push((route, router));
         }
-        // With the head none unless asked for: its passes' checking runs gained 0.8 ms of the GPU
-        // a pass from it and lost as much to encoding it twice a layer (`WarmUp`).
-        // KEYHOLE_WARM=share: WARM_MIB, in the runs where the CPU computes a large share of the picks (`Qwen4::warming`).
-        let warm_asked = std::env::var("KEYHOLE_WARM").ok();
-        let warm_share = warm_asked.as_deref() == Some("share");
-        let warm_mib = warm_asked.and_then(|v| v.parse().ok()).unwrap_or(if draft > 0 && !warm_share { 0 } else { WARM_MIB });
-        let warm_up = WarmUp::new(&gpu, &reads, warm_mib << 20);
+        // KEYHOLE_WARM=MIB: so much of a layer's weights at most, 0 none; `card` or any other word, as much as the card's
+        // cache is worth (`WarmUp`); unset, none with the head, whose checking runs then go in halves (`Split`).
+        let warm_up = match std::env::var("KEYHOLE_WARM").ok() {
+            None if draft > 0 => None,
+            asked => WarmUp::new(&gpu, &reads, asked.and_then(|v| v.parse().ok()), &routed, &params, used),
+        };
         drop(reads);
         if let Some((dir, _)) = &lean {
             if lighter == 0 {
@@ -1596,7 +1600,7 @@ impl Qwen4 {
         let [x1, fsh1, route1, moe1, cpu1, w1] = [0, 1, 2, 3, 4, 5].map(|i| &last[i].1);
         // The logits a pick needs (few.rs): after the output's product, each position's threshold
         // and the rows at it or above, into RAM (`Few::at`), for one position (`one`) or a run's.
-        assert!(SHORT == 8, "k::few_out lays out eight positions");
+        const { assert!(SHORT <= 16, "k::few_out has sixteen words for the positions' counts") };
         let few_buffers = few_kernels.map(|kernels| {
             let [ask, one] = [0; 2].map(|_| gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST));
             gpu.load(&ask, 0, &[0; 16]); // every row whole until a caller asks for fewer (few.rs `few_for`)
@@ -1627,7 +1631,7 @@ impl Qwen4 {
         output.extend(few_jobs(true, &logits_buffer));
         // The same for every position of a short run (`step_inner`), on the run's own rows: the
         // write-back then leaves in x each position's residual after the last layer.
-        let short = SHORT.min(max);
+        let short = longest_run.min(max);
         let logits_all = floats(short * vocab);
         let mut output_all = vec![
             job2(after_moe, &[&x, &fsh, &route_out, &moe_gpu, &cpu_in, &w_ffn, &out_norm, &n], [streams_; 2], Per::Y),
@@ -2372,6 +2376,10 @@ impl Qwen4 {
             short_in,
             alt,
         };
+        let run_experts = run_kernels.map(|kernels| {
+            let on = super::run_experts::On { params: &params, routed: &routed, hm: &hm, act_experts: &act_experts, g_up: &g_up, downs: &n, mix: &moe_gpu, hot: &hot_buffers };
+            super::run_experts::RunExperts::new(&gpu, &pipes, &kernels, on, d, used)
+        });
         // KEYHOLE_PAIRS: a pair's second piece's runs, each bound to its own rows where it has
         // them, its picks through the layer's part of the mask as above (`Pair`, pairs.rs). Its x
         // and h′ live in rows no other run uses while they wait: up to the n-gram layer in the
@@ -2643,9 +2651,8 @@ impl Qwen4 {
             stages: Default::default(),
             events: (0..layers).map(|_| [gpu.event(), gpu.event()]).collect(),
             warm_up,
+            run_experts,
             busy: busy::Busy::new(&gpu),
-            warm_share,
-            warm_now: false,
             split,
             cpu_share: 0.0,
             logits_staging: gpu.staging((short * vocab) as u64 * 4),

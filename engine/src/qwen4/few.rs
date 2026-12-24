@@ -110,7 +110,7 @@ impl Qwen4 {
         few.set.clear();
         let (most, dense) = (k::FEW_MOST, 16 + SHORT * k::FEW_MOST * 2);
         for t in 0..wanted {
-            // Safety: the RAM the GPU wrote before the logits' event: SHORT counts, SHORT * FEW_MOST
+            // Safety: the RAM the GPU wrote before the logits' event: the counts, then SHORT times FEW_MOST
             // pairs, then SHORT whole rows, as k::few_out writes them.
             let n = unsafe { std::ptr::read_volatile(few.at.add(t)) };
             if n == k::FEW_DENSE {

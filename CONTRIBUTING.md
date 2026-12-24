@@ -40,7 +40,7 @@ most), and WHO is any name of yours, which keeps your place in the queue.
 ## The gates
 
 `node check.mjs gates` runs those of `engine/fixtures/gates.json`: each file of the models that is there, a token at a time, in
-runs of 8 and as a batch, in one load (`verify ... --ways 1,8,46`), about 6 minutes for all of them on the reference PC. A
+runs of 8 and of 16 and as a batch, in one load (`verify ... --ways 1,8,16,46`), about 6 minutes for all of them on the reference PC. A
 change to the engine runs the quick ones with `node check.mjs`. By hand:
 
 `results/README.md` says how to read the records: the variables their commands use (`E`,

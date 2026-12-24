@@ -243,6 +243,78 @@ impl std::fmt::Display for Asked {
 mod tests {
     use super::*;
 
+    /// A written run's columns as the GPU makes them: every pick's pair, by expert in the order first picked and then by
+    /// position, in columns of up to four, and the workgroups they take; for runs of any length, of positions with fewer
+    /// experts in VRAM than they picked and with none.
+    #[test]
+    fn a_written_runs_pairs_go_by_expert() {
+        use crate::gpu::{bytes, Gpu};
+        use crate::mma::check::Rng;
+        let Some(gpu) = Gpu::of_a_test() else { return };
+        const MOST: usize = 16;
+        const USED: usize = 8;
+        let kernel = gpu.kernel(&run_table(MOST, USED, WRITTEN.pairs), &[("EXPERT", 1000.0), ("INPUTS", 8.0), ("DOWNS", 32.0), ("ACTS", 8.0)]);
+        let mut r = Rng::new(5);
+        for count in [1usize, 2, 5, 8, 16] {
+            // Picks among few experts, so that positions share them; the third position has none in VRAM.
+            let picks: Vec<Vec<u32>> = (0..count)
+                .map(|t| {
+                    let n = if t == 2 { 0 } else { USED - r.next() as usize % 4 };
+                    let mut mine: Vec<u32> = vec![];
+                    while mine.len() < n {
+                        let e = r.next() as u32 % 14;
+                        if !mine.contains(&e) {
+                            mine.push(e);
+                        }
+                    }
+                    mine
+                })
+                .collect();
+            let mut experts: Vec<(u32, Vec<(usize, usize)>)> = vec![];
+            for (t, mine) in picks.iter().enumerate() {
+                for (j, &e) in mine.iter().enumerate() {
+                    match experts.iter_mut().find(|x| x.0 == e) {
+                        Some(x) => x.1.push((t, j)),
+                        None => experts.push((e, vec![(t, j)])),
+                    }
+                }
+            }
+            let pairs: Vec<(usize, usize)> = experts.iter().flat_map(|x| x.1.clone()).collect();
+            let (mut columns, mut first) = (vec![], 0u32);
+            for (e, of) in &experts {
+                for c in of.chunks(WRITTEN.pairs) {
+                    columns.push([e * 1000, first, c.len() as u32, 0]);
+                    first += c.len() as u32;
+                }
+            }
+            let routeds: Vec<u8> = picks.iter().flat_map(|p| crate::kernels::routed(p, &vec![0.5; p.len()])).collect();
+            let routeds = gpu.weights(&routeds);
+            let uniform = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+            gpu.queue.write_buffer(&uniform, 0, &crate::qwen4_kernels::pos(0, count));
+            let most = MOST * USED;
+            let made: Vec<wgpu::Buffer> = [most * 4, most, MOST * 12, 9].iter().map(|&n| gpu.weights(bytes(&vec![0f32; n]))).collect();
+            let bind = gpu.bind(&kernel, &[&uniform, &routeds, &made[0], &made[1], &made[2], &made[3]]);
+            let read = |of: usize, n: usize, run: bool| -> Vec<u32> {
+                let mut enc = gpu.device.create_command_encoder(&Default::default());
+                if run {
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&kernel);
+                    pass.set_bind_group(0, &bind, &[]);
+                    pass.dispatch_workgroups(1, 1, 1);
+                }
+                let mut out = vec![0f32; n];
+                gpu.finish(enc, &made[of], &gpu.staging(n as u64 * 4), &mut out);
+                out.iter().map(|v| v.to_bits()).collect()
+            };
+            assert_eq!(read(0, columns.len() * 4, true), columns.concat(), "the columns of a run of {count}");
+            assert_eq!(read(1, pairs.len(), false), pairs.iter().map(|p| p.0 as u32).collect::<Vec<u32>>(), "the pairs' positions of a run of {count}");
+            let pair_of = read(2, count * 12, false);
+            pairs.iter().enumerate().for_each(|(i, &(t, j))| assert_eq!(pair_of[t * 12 + j], i as u32, "the pair of position {t}'s pick {j}"));
+            let (c, p) = (columns.len() as u32, pairs.len() as u32);
+            assert_eq!(read(3, 9, false), [c, 8, 1, c, 32, 1, 8, p, 1], "the workgroups of a run of {count}");
+        }
+    }
+
     /// The shapes of a set read as they are written; a card's maker names AMD's on AMD's cards for any store of K-quants, a
     /// long piece's without its copy for columns of few pairs, on the same grid; KEYHOLE_KQ_MANY's words as before.
     #[test]
@@ -268,6 +340,12 @@ mod tests {
 /// 1,024), 0.335 on UD-Q5_K_M and 0.340 on UD-Q6_K_XL.
 pub const AMD: Many = Many { pairs: 16, per: 1, group: 512, parts: 8, alt: 3, fused: false, cut: 0, ahead: 0, turned: false };
 
+/// A written run's shape (qwen4/run_experts.rs), whose experts have few pairs each and lie in VRAM, out of the card's cache:
+/// 4 pairs a column, with a copy for columns of up to two, the sums in 16 parts. On an RX 7900 GRE (`kbench kqruns`,
+/// KBENCH_MANY) a run of 16 on UD-IQ4_XS took 172.1 us a layer in it, 181.0 in 8 parts of 512 threads and 188.0 in AMD's
+/// shape for pieces.
+pub const WRITTEN: Many = Many { pairs: 4, per: 1, group: 1024, parts: 16, alt: 2, fused: false, cut: 0, ahead: 0, turned: false };
+
 /// The pieces that take a shape without its copy for columns of few pairs (`Many::whole`): of this many positions and
 /// more. On an RX 7900 GRE the copy saved 14% of a pair's time in pieces of 75 positions, 10% of 150 and 300 and none of
 /// 512, and cost 2% of 1,024 and 2,048 (`kbench xmany`, KBENCH_COUNTS).
@@ -286,6 +364,106 @@ pub fn source_of(spec: &str) -> Option<String> {
     let cols: usize = it.next()?.parse().ok()?;
     let shape: Many = it.next()?.parse().ok()?;
     Some(kernel(kq, cols, shape))
+}
+
+/// A written run's columns, made on the GPU from its picks (qwen4/run_experts.rs), for `kernel`: the run's VRAM experts in the
+/// order first picked, each in as many columns of up to PAIRS pairs as its pairs take, each pair's position, each pick's
+/// pair, and the grids of three indirect dispatches (gate's and up's, down's, the activation's). One workgroup, a thread
+/// a (position, pick). Every thread reads what all the others found, 32 at a time asked for together: one at a time in a loop,
+/// each waited for before the next, the kernel took some 9 us a layer.
+const RUN_TABLE: &str = r#"
+override EXPERT: u32;   // vec4 of an expert in the layer's buffer
+override INPUTS: u32;   // workgroups of rows a column, of gate and of up
+override DOWNS: u32;    // and of down
+override ACTS: u32;     // workgroups of a pair's activations
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> routeds: array<Routed>;           // [position]
+@group(0) @binding(2) var<storage, read_write> columns: array<vec4<u32>>;  // [column]: HEAD's
+@group(0) @binding(3) var<storage, read_write> xrow: array<u32>;           // [pair]
+@group(0) @binding(4) var<storage, read_write> pair_of: array<u32>;        // [position][12]
+@group(0) @binding(5) var<storage, read_write> grids: array<u32>;          // [3][x, y, z]
+
+const NONE = 0xffffu;
+var<workgroup> found: array<u32, LANESu>;  // [position][pick]: the expert's slot, NONE past the position's; then its first pick, and bit 16 where the pair opens a column
+
+@compute @workgroup_size(LANES)
+fn main(@builtin(local_invocation_index) lane: u32) {
+    let t = lane / USEDu;
+    let j = lane % USEDu;
+    var s = NONE;
+    if (t < pp.count) {
+        if (j < routeds[t].n) {
+            s = routeds[t].slot[j / 4u][j % 4u];
+        }
+    }
+    found[lane] = s;
+    workgroupBarrier();
+    // The expert's first pick, this one's place among the expert's, and how many it has.
+    var lead = NONE;
+    var rank = 0u;
+    var many = 0u;
+    for (var i = 0u; i < LANESu; i += 32u) {
+READ        var same = 0u;
+SAME        lead = min(lead, select(NONE, i + countTrailingZeros(same), same != 0u));
+        rank += countOneBits(same & select(select(0u, (1u << (lane - i)) - 1u, lane > i), 0xffffffffu, lane >= i + 32u));
+        many += countOneBits(same);
+    }
+    workgroupBarrier(); // all have read the slots
+    let mine = s != NONE;
+    found[lane] = select(NONE, lead | select(0u, 0x10000u, rank % PAIRSu == 0u), mine);
+    workgroupBarrier();
+    // The pairs and the columns of the experts first picked before this one's, and of all.
+    var start = 0u;
+    var column = 0u;
+    var all_pairs = 0u;
+    var all_columns = 0u;
+    for (var i = 0u; i < LANESu; i += 32u) {
+READ        var pairs = 0u;
+        var opens = 0u;
+        var before = 0u;
+COUNT        start += countOneBits(before);
+        column += countOneBits(before & opens);
+        all_pairs += countOneBits(pairs);
+        all_columns += countOneBits(opens);
+    }
+    if (mine) {
+        let pair = start + rank;
+        xrow[pair] = t;
+        pair_of[t * 12u + j] = pair;
+        if (rank % PAIRSu == 0u) {
+            columns[column + rank / PAIRSu] = vec4<u32>(s * EXPERT, pair, min(PAIRSu, many - rank), 0u);
+        }
+    }
+    if (lane == 0u) {
+        grids[0] = all_columns;
+        grids[1] = INPUTS;
+        grids[2] = 1u;
+        grids[3] = all_columns;
+        grids[4] = DOWNS;
+        grids[5] = 1u;
+        grids[6] = ACTS;
+        grids[7] = all_pairs;
+        grids[8] = 1u;
+    }
+}
+"#;
+
+/// RUN_TABLE for runs of up to `positions`, `used` picks a position, in columns of up to `pairs`; a layer's buffer holds fewer
+/// than 65,535 experts. Bindings: Pos (its count), the positions' Routed, columns (positions x used vec4), xrow (positions x
+/// used), pair_of (positions x 12), grids (9 words); constants EXPERT, INPUTS, DOWNS and ACTS; dispatch (1, 1, 1).
+pub fn run_table(positions: usize, used: usize, pairs: usize) -> String {
+    let each = |line: &dyn Fn(usize) -> String| -> String { (0..32).map(line).collect() };
+    let text = (RUN_TABLE.replace("READ", &each(&|k| format!("        let v{k} = found[i + {k}u];\n"))))
+        .replace("SAME", &each(&|k| format!("        same |= select(0u, {}u, v{k} == s);\n", 1u32 << k)))
+        .replace("COUNT", &each(&|k| {
+            let bit = 1u32 << k;
+            format!("        pairs |= select(0u, {bit}u, v{k} != NONE);\n        opens |= select(0u, {bit}u, v{k} > NONE);\n        before |= select(0u, {bit}u, (v{k} & NONE) < lead);\n")
+        }))
+        .replace("LANES", &(positions * used).next_multiple_of(32).to_string())
+        .replace("USED", &used.to_string())
+        .replace("PAIRS", &pairs.to_string());
+    [crate::qwen4_kernels::POS, crate::kernels::ROUTED, &text].concat()
 }
 
 const HEAD: &str = r#"

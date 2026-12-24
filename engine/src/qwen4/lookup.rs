@@ -18,8 +18,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-/// The most drafts a pass copies: a short run's room less its token (SHORT). Each one past the
-/// head's own most is a further copy of the recurrent layers' state in VRAM (open.rs).
+/// The most drafts a pass copies: a written run's room less its token (SHORT), where the load has made that room (open.rs).
 pub(super) const MOST: usize = super::SHORT - 1;
 /// The runs of the context's last tokens looked up, longest first: a match is the latest earlier
 /// place where the longest of them that has one also ends.
@@ -35,6 +34,11 @@ const PRIOR: [f64; 8] = [0.33, 0.52, 0.61, 0.72, 0.77, 0.86, 0.90, 0.98];
 /// halved, so that the guard follows what the last few dozen copied drafts did.
 const WEIGHT: f64 = 4.0;
 const MEMORY: f64 = 64.0;
+/// The least chance that a pass's copied drafts are all the text for it to make more than seven: then as many as a run holds, for
+/// a run's ninth position costs as much as the next five (its matrices are read for two tiles of positions). On an RX 7900 GRE
+/// a pass of 8 took 16.4 ms, of 9 21.2 and of 16 26.5: two thirds more than of 8 for twice the tokens, which pays from a
+/// chance of 0.4 on that all of them are the text; a card whose longer run costs more needs more.
+const PAST: f64 = 0.5;
 /// A copied draft whose chance is at least this is drafted without the head's step for it: a
 /// step costs 0.8 to 1.0 ms, and a copy that the head would not have confirmed loses the head's
 /// own drafts of the pass, worth some 7 ms (0.8 tokens of 9 ms) on Qwen4-35B-A3B's 4-bit file.
@@ -217,6 +221,25 @@ impl Lookup {
         })
     }
 
+    /// How many drafts a pass makes in all where `made` are made and the copy carries on at a match of `len` tokens and one more
+    /// each time, the chance of those made being the text `likely`: while the chance that all are stays at `floor`, seven at
+    /// most; or all that `room` holds, where the chance that every one of them is stays at PAST.
+    pub(super) fn reach(&self, floor: f64, mut likely: f64, len: usize, made: usize, room: usize) -> usize {
+        let short = room.min(super::COPIED - 1);
+        if room > short && (made..room).map(|j| self.chance(len + j - made)).product::<f64>() * likely >= PAST.max(floor) {
+            return room;
+        }
+        let mut n = made;
+        while n < short {
+            likely *= self.chance(len + n - made);
+            if likely < floor {
+                break;
+            }
+            n += 1;
+        }
+        n
+    }
+
     /// A pass's picks: `all` of its positions', `vram` of them from VRAM.
     pub(super) fn picked(&mut self, all: usize, vram: usize) {
         self.picks = [self.picks[0] + all, self.picks[1] + vram];
@@ -290,6 +313,19 @@ mod tests {
         assert_eq!(l.next(4, 2, 1, &[]), 3);
         l.put(4, &[2, 4]);
         assert_eq!(l.find(6, 1), None);
+    }
+
+    #[test]
+    fn a_copy_goes_past_the_seventh_draft_only_where_it_is_sure() {
+        // A match of 32 tokens or more, as the replay found it, fills a run; one of 16 a pass of seven drafts, one of 8 less.
+        let mut l = lookup(&[]);
+        assert_eq!([32, 16, 8].map(|len| l.reach(0.3, 1.0, len, 0, MOST)), [MOST, 7, 5]);
+        // Behind drafts the head made too, at the chance they leave; and with no room for a long run.
+        assert_eq!((l.reach(0.3, 0.6, 34, 2, MOST), l.reach(0.3, 1.0, 34, 2, MOST), l.reach(0.3, 1.0, 40, 2, 5)), (7, MOST, 5));
+        // Once such copies were kept nine times in ten, a pass makes seven again.
+        (l.tried[class(40)], l.kept[class(40)]) = (40.0, 36.0);
+        assert_eq!(l.reach(0.3, 1.0, 40, 0, MOST), 7);
+        assert_eq!(l.reach(0.95, 1.0, 40, 0, MOST), 0);
     }
 
     #[test]

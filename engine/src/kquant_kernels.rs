@@ -234,10 +234,11 @@ pub fn turns(kq: Kq, rows: usize, cols: usize) -> bool {
     kq == Kq::Q5k && rows % TURN == 0 && cols == 2048
 }
 
-/// The shapes of a turned matrix's product for runs of up to 1, 2, 4, 6 and 8 positions (step_shapes::LENGTHS), measured on
+/// The shapes of a turned matrix's product for runs of up to 1, 2, 4, 6, 8 and 16 positions (step_shapes::LENGTHS), measured on
 /// an RX 7900 GRE with UD-IQ4_XS's attn_qkv_gate, 12,288 x 2,048 in Q5_K (`kbench writes MODEL 7 only=q5k all`): 35.8, 37.8,
-/// 38.5, 41.3 and 45.2 us, where the file's order takes 34.5, 37.4, 44.5, 50.6 and 50.7 in the shapes it has there.
-pub const TURNED: [&str; 5] = ["m1x1x256/w4/t", "m2x1x1024/w16/t", "m4x1x1024/w16/t", "m6x1x512/w8/t", "m8x1x512/w8/t"];
+/// 38.5, 41.3 and 45.2 us, where the file's order takes 34.5, 37.4, 44.5, 50.6 and 50.7 in the shapes it has there. A run of
+/// 16 took m16x1x512/w8/t 60.0 us in a pass, for 52.4 in two tiles of 8's.
+pub const TURNED: [&str; 6] = ["m1x1x256/w4/t", "m2x1x1024/w16/t", "m4x1x1024/w16/t", "m6x1x512/w8/t", "m8x1x512/w8/t", "m8x1x512/w8/t"];
 
 /// A matrix in VRAM's layout (`pack`) turned: for each TURN rows, vec4 v of block b of all of them one after another, then
 /// their next vec4. A subgroup whose threads take a row each and all the same unit (kquant_many.rs) then reads

@@ -4,6 +4,12 @@
 
 ### The engine (`engine/`)
 
+- **Replies are written faster, most where a file is written again** ([results/writing.md](results/writing.md#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24), "A
+  pass's commands past wgpu"). On UD-IQ4_XS and an RX 7900 GRE as the app starts the engine, the same tokens by 0.1.25 and
+  by this build: a file written again 563 tok/s for 437, the code prompt 240 for 230, an edit 235 for 229, a chat 217 for 207, with the same
+  bits. A pass's commands go to the graphics driver without a second check of each, which spares a slow processor the most;
+  where a layer waits for the processor's experts the GPU reads the next layer's weights into its cache, on any card whose
+  cache is worth it; and a pass copies up to 15 tokens that the chat already holds, where 7 were the most.
 - **RDNA4's cards (RX 9000) read long prompts faster, an RX 9070 XT some 4%** (#30; [results/reading.md](results/reading.md#asked-for-on-a-card-the-placed-kernels-do-not-fit-2026-12-23), "Asked for on a card
   the placed kernels do not fit"). They read them as an RX 7600 to 7900 does since 0.1.24, most of a long piece's products in
   32-bit floats off the card's matrix units, which 0.1.25 did there only with `KEYHOLE_MMA_FLOATS=1`. An RX 9070 XT on

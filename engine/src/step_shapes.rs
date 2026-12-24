@@ -1,11 +1,11 @@
-//! The shapes of the kernels of a step and a short run (up to 8 positions), by card: the same bits in every shape.
+//! The shapes of the kernels of a step and a short run (up to 16 positions), by card: the same bits in every shape.
 //!
 //! Which shape of a kernel is fastest differs by card, by matrix and packing, and by length of run. AMD's cards take the
 //! set `kbench writes MODEL HEAD` found on an RX 7900 GRE over unsloth's six files of Qwen4-35B-A3B and the 8-bit one
 //! (`of_card`; results/writing.md, "A written token's kernels in shapes of their own"), NVIDIA's the set it found on an
 //! RTX 3090 with UD-IQ4_XS (results/cards.md); every other card has the kernels as built. KEYHOLE_STEP_SHAPES=0: as built on every card. Any other value is the set itself, and the card's
 //! own is left out: a list by commas of KERNEL=SHAPE, or KERNEL@LENGTHS=SHAPE for the runs of some lengths alone, of
-//! `LENGTHS`, with a + between two: 1, 2, 4 (for 3 and 4), 6 (for 5 and 6) and 8 (for 7 and 8). A kernel the list does
+//! `LENGTHS`, with a + between two: 1, 2, 4 (for 3 and 4), 6 (for 5 and 6), 8 (for 7 and 8) and 16 (for 9 to 16, which take 8's where no shape is named for them). A kernel the list does
 //! not name is as built, at the lengths it does not name too; KERNEL=built names it as built, which matters where a
 //! tune's entries go over a card's own (crate::tune, `Shapes::merged`). The set is a value of the loaded model
 //! (crate::tune::Set), so that one process can hold two:
@@ -34,17 +34,24 @@ use crate::qwen4_kernels::Tile;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The longest runs of the lengths a shape is chosen for.
-pub const LENGTHS: [usize; 5] = [1, 2, 4, 6, 8];
+pub const LENGTHS: [usize; 6] = [1, 2, 4, 6, 8, LAST];
+/// The longest of them, the longest run that goes as a step does (qwen4.rs SHORT). A run of 9 to 16 positions takes the shape
+/// for 8 where none is named for it (`Shapes::entry`): its workgroups take the positions a tile after another.
+pub const LAST: usize = 16;
+/// The lengths a search chooses shapes for (search/writes.rs), all but LAST: runs so long are only those that copy out of the
+/// context.
+pub const SEARCHED: [usize; 5] = [1, 2, 4, 6, 8];
 
 /// The shapes an AMD card takes.
 const AMD: &str = concat!(
     "q8:256x8192@2=1x1a4,q8:256x8192@4=1x2a8,q8:256x8192@6=1x3a2,q8:256x8192@8=1x4a8,",
     "q8:260x8192@2=1x1a4,q8:260x8192@4=1x2a8,q8:260x8192@6=1x3a2,q8:260x8192@8=1x4a8,",
+    "q8:256x8192@16=2x8a4,q8:260x8192@16=2x8a4,",
     "q8:1024x2048@2+4=2x2a2,q8:1024x2048@6=1x3a2,q8:1024x2048@8=2x8a2,",
     "q8:2048x4096@2=2x2a2,q8:2048x4096@6=2x3a1/16,q8:2048x4096@8=2x8a2,",
     "q8:9216x2048@2=1x1a4,q8:9216x2048@6=4x6a2,q8:9216x2048@8=2x8a4,",
     "q5k:12288x2048@4=16x2t4,q5k:12288x2048@6=16x2t6,",
-    "q6k:248320x2048@2=32x2g128/local,q6k:248320x2048@6=32x2t6,",
+    "q6k:248320x2048@2=32x2g128/local,q6k:248320x2048@6=32x2t6,q6k:248320x2048@16=m8x1x1024/w16,",
     "bf:257x2048@1+2=1x1a8,bf:257x2048@4=1x2a8,bf:257x2048@6=1x3a8,bf:257x2048@8=1x4a8,",
     "bf:640x2048@4+8=1x4a8,bf:640x2048@1+2=1x1a8,bf:640x2048@6=1x3a8,",
     "bf:10240x2048@2+4=2x2a8,bf:10240x2048@1=1x1a8,bf:10240x2048@6=2x3a8,bf:10240x2048@8=2x4a8,",
@@ -200,7 +207,7 @@ fn heads_ahead(shape: &str) -> Option<(usize, usize, bool)> {
 impl std::fmt::Display for Entry {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(&self.kernel)?;
-        if self.lengths != LENGTHS {
+        if !SEARCHED.iter().all(|l| self.lengths.contains(l)) {
             write!(f, "@{}", self.lengths.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("+"))?;
         }
         write!(f, "={}", self.shape)
@@ -208,8 +215,13 @@ impl std::fmt::Display for Entry {
 }
 
 impl Shapes {
-    /// The entry of `kernel` for runs of `length`: of that name, else of the name that stands for any like it.
+    /// The entry of `kernel` for runs of `length`: of that name, else of the name that stands for any like it; for runs of
+    /// up to LAST the one for 8 where none names them.
     fn entry(&self, kernel: &str, length: usize) -> Option<&Entry> {
+        self.named(kernel, length).or_else(|| (length == LAST).then(|| self.named(kernel, 8)).flatten())
+    }
+
+    fn named(&self, kernel: &str, length: usize) -> Option<&Entry> {
         let find = |kernel: &str| self.0.iter().find(|e| e.kernel == kernel && e.lengths.contains(&length));
         let (kind, of) = kernel.split_once(':').unwrap_or((kernel, ""));
         find(kernel).or_else(|| match kind {
@@ -264,7 +276,7 @@ impl Shapes {
     /// `make` makes of a length's shape, its kernel and its grid, the same kernel for lengths of the same shape. A length
     /// with no shape has a grid of no workgroups: its runs keep the several. None where no length has one.
     pub fn fused<T: std::str::FromStr<Err = String> + Copy + PartialEq>(&self, kernel: &str, mut make: impl FnMut(T) -> (usize, [u32; 3])) -> Option<Vec<(usize, usize, [u32; 3])>> {
-        let shapes: [Option<T>; 5] = LENGTHS.map(|length| self.shape(kernel, length));
+        let shapes = LENGTHS.map(|length| self.shape(kernel, length));
         let mut made: Vec<(T, (usize, [u32; 3]))> = vec![];
         for shape in shapes.into_iter().flatten() {
             if !made.iter().any(|m| m.0 == shape) {
@@ -359,6 +371,19 @@ mod tests {
     }
 
     /// A tune's entries go over a card's own set by kernel and length, and `built` keeps a kernel as built there.
+    /// Runs of 9 to 16 positions take the shape for 8 where none is named for them, a tune's own for 8 too; and a shape for every
+    /// length a search chooses for is written without its lengths, as one for all of them.
+    #[test]
+    fn long_runs_take_the_shape_for_eight() {
+        let s: Shapes = "q8:260x8192@8=1x4a8,q8:256x8192@8=1x4a8,q8:256x8192@16=2x8a4,q8:1024x2048@4=2x2a2".parse().unwrap();
+        assert_eq!([("q8:260x8192", 8), ("q8:260x8192", 16), ("q8:256x8192", 16), ("q8:1024x2048", 16)].map(|(kernel, length)| s.of(kernel, length)), [Some("1x4a8"), Some("1x4a8"), Some("2x8a4"), None]);
+        let over = s.merged(&"q8:260x8192@8=1x8a2".parse().unwrap());
+        assert_eq!(over.of("q8:260x8192", 16), Some("1x8a2"));
+        let all: Shapes = "q8:260x8192@1+2+4+6+8=1x1a4".parse().unwrap();
+        assert_eq!((all.to_string().as_str(), all.of("q8:260x8192", 16)), ("q8:260x8192=1x1a4", Some("1x1a4")));
+        assert!(LENGTHS[..5] == SEARCHED && LENGTHS[5] == LAST);
+    }
+
     #[test]
     fn a_tune_goes_over_a_cards_own_set() {
         let own: Shapes = "q8:260x8192@2+4=1x2a8,q8:260x8192@8=1x4a8,kq:12288x2048=32x2,back=4,scores:16x2=4".parse().unwrap();

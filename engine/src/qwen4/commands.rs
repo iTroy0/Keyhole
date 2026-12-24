@@ -255,7 +255,7 @@ fn hold(args: &[String], m: &mut Qwen4, reference: &Reference) -> io::Result<()>
     (m.routed, m.inputs, m.mixed) = (routed, entered, mixers);
     let seconds = t0.elapsed().as_secs_f64();
     if m.gpu.reels {
-        println!("  {} runs of the model went as commands recorded once (KEYHOLE_RAW_RUNS)", m.reels.played);
+        println!("  {} runs of the model went past wgpu's recording (KEYHOLE_RAW_RUNS)", m.reels.played);
     }
     // --picks OUT.bin: the run's picks, as the check file has them (u16 [token][layer][used], best first), for a pass
     // of a lab reference that takes them: where the two pick otherwise at a near tie, the lab
@@ -1109,6 +1109,7 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
         }
         if let Some(times) = &m.times {
             times.report(m.layers);
+            m.warm_up.iter().for_each(|w| println!("    {}", w.said(&m.gpu)));
             if let Some(jobs) = &m.jobs {
                 jobs.report();
             }

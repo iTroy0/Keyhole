@@ -38,7 +38,7 @@ fn products_of(kind: Kq) -> &'static str {
 /// other products have theirs (`Product`, open.rs `prod_on`): a step's, a row a half-workgroup and a
 /// position a workgroup, with its workgroups for all the rows (y and z, kquant_kernels::
 /// product_groups); and for runs of more than one position, each with the most positions it serves
-/// and its grid, x the positions a workgroup takes: runs of up to 2, 4, 5, 6 and SHORT positions in the
+/// and its grid, x the positions a workgroup takes: runs of up to 2, 4, 5, 6, 8 and SHORT positions in the
 /// shapes kquant_kernels::run_shape gives the matrix, then a batch's in the shape and blocks
 /// kquant_kernels::batch_shape gives it, or in kquant_reads' shape, where that begins at longer
 /// pieces (`Reads::from`) with the former's before it (else 0 positions, for none). Each gives a row and a position the step's bits
@@ -48,7 +48,7 @@ fn products_of(kind: Kq) -> &'static str {
 pub(super) struct KProduct {
     pub(super) step: usize,
     pub(super) grid: [u32; 2],
-    pub(super) runs: [(usize, usize, [u32; 3]); 7],
+    pub(super) runs: [(usize, usize, [u32; 3]); 8],
     /// A long piece's kernel (mma::long_in) for runs of mma::from() positions or more, with its
     /// grid as `runs` give theirs: where the device has matrix units, on them or in f32 off them.
     pub(super) mma: Option<(usize, [u32; 3])>,
@@ -120,11 +120,11 @@ pub(super) fn kproduct_lying(make: &mut impl FnMut(&'static str, (String, Vec<(&
     let own = |most: usize| most <= SHORT && !other(most) && bucket(most).is_some_and(|b| shaped[b].is_none());
     let step = match shaped[0] {
         Some((kernel, _)) if !other(1) => kernel,
-        _ if own(1) || (narrow.is_some() && [2, 4, 5, 6, SHORT].into_iter().any(own)) => make(name, (placed(narrow.map_or_else(|| kk::product(kind, 1, 1), |shape| kk::step_as(kind, cols, shape))), constants.clone())),
+        _ if own(1) || (narrow.is_some() && [2, 4, 5, 6, 8, SHORT].into_iter().any(own)) => make(name, (placed(narrow.map_or_else(|| kk::product(kind, 1, 1), |shape| kk::step_as(kind, cols, shape))), constants.clone())),
         _ => batch.0,
     };
     let grid = shaped[0].map_or([y, z], |(_, [_, y, z])| [y, z]);
-    let runs = [2, 4, 5, 6, SHORT, before, usize::MAX].map(|most| {
+    let runs = [2, 4, 5, 6, 8, SHORT, before, usize::MAX].map(|most| {
         if most == usize::MAX {
             return (most, batch.0, batch.1);
         }
@@ -132,7 +132,7 @@ pub(super) fn kproduct_lying(make: &mut impl FnMut(&'static str, (String, Vec<(&
             return (most, kernel, grid);
         }
         // A turned matrix's runs of more than SHORT, up to a read's kernel: SHORT's, some columns of so many.
-        if let Some((kernel, grid)) = shaped[4].filter(|_| turned && most > SHORT) {
+        if let Some((kernel, grid)) = shaped[5].filter(|_| turned && most > SHORT) {
             return (most, kernel, grid);
         }
         if most == 0 || (most <= SHORT && other(most)) {

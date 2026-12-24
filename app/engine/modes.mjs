@@ -76,11 +76,11 @@ export function plan(choice, env = {}, root = KEYHOLE, extra = [], exists = fs.e
         const warm = warmOf(...FAMILIES["Qwen3.8-Flash-Next"].warm);
         args = [model, warm, "--ctx", ctx, "--ram-gb", ram(24), ...fast, ...sees(path.join(models, FLASH, "mmproj-Qwen3.8-Flash-Next-Q8_0.gguf"), "mmproj-Qwen3.8-Flash-Next-Q8_0"), ...extra];
     } else {
-        // Qwen4-35B-A3B and its uncensored copy, as chat.sh's qwen4-35b words. The 8-bit files: the GPU's cache warm-up
-        // with the head (KEYHOLE_WARM=64) and 24 GB of RAM. The files whose experts are in 4 or 5 bits (the one made
-        // from the 8-bit file, unsloth's UD files, results/files.md): the head's 4-bit copy where it has been made, a
-        // checking run in one piece (KEYHOLE_HALVES=0), the cache warm-up only while the CPU computes a fifth of the picks
-        // or more, as a long context leaves it (KEYHOLE_WARM=share), and 16 GB of RAM, which hold every expert VRAM does not. All:
+        // Qwen4-35B-A3B and its uncensored copy, as chat.sh's qwen4-35b words. The 8-bit files: 24 GB of RAM. The files whose
+        // experts are in 4 or 5 bits (the one made from the 8-bit file, unsloth's UD files, results/files.md): the head's 4-bit
+        // copy where it has been made, a checking run in one piece (KEYHOLE_HALVES=0), and 16 GB of RAM, which hold every expert
+        // VRAM does not. All: the next layer's weights read into the card's cache where a layer waits for the CPU, as much of
+        // them as the card's cache is worth (KEYHOLE_WARM=card);
         // the drafting head where its file is (KEYHOLE_HEAD=0: without), drafting over the vocabulary's first 65,536
         // tokens (KEYHOLE_HEAD_LIST); the experts' VRAM not mapped for the CPU (KEYHOLE_BAR=0: mapped, past about 2,900
         // of the 8-bit experts it wrote 28% slower; results/writing.md); the embedding table in RAM (KEYHOLE_TABLE);
@@ -161,7 +161,7 @@ function q35Vars(vars, env, ctx, { exact, q4, head, seen = false }) {
     if (+ctx > 131072) vars.KEYHOLE_KV16 = env.KEYHOLE_KV16 ?? "1";
     if (exact && +ctx > 131072) vars.KEYHOLE_KVRAM = env.KEYHOLE_KVRAM ?? "1";
     if (q4) vars.KEYHOLE_HALVES = env.KEYHOLE_HALVES ?? "0";
-    vars.KEYHOLE_WARM = env.KEYHOLE_WARM ?? (q4 ? "share" : "64");
+    vars.KEYHOLE_WARM = env.KEYHOLE_WARM ?? "card";
 }
 
 /** A start of a file of one's own: `own` is a profile of the settings (settings.mjs, `own`), its `family` the one its

@@ -13,7 +13,7 @@ use crate::kquant_kernels as kk;
 use crate::kquant_wide::{self as kw, Dense};
 use crate::kquants::Kq;
 use crate::qwen4_kernels::{self as k, Tile};
-use crate::step_shapes::{self, LENGTHS};
+use crate::step_shapes::{self, SEARCHED};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
@@ -28,17 +28,17 @@ const SOON: u64 = 75;
 /// One shape serves several lengths where it is within this of each one's fastest.
 const ONE: f64 = 1.02;
 
-/// How often a written pass has a run of each of LENGTHS (and of the lengths each stands for): a run of 4 counting for
+/// How often a written pass has a run of each of SEARCHED (and of the lengths each stands for): a run of 4 counting for
 /// three, as a session with the drafting head has them.
 const RUNS: [f64; 5] = [1.0, 1.0, 3.0, 1.0, 1.0];
 
 /// A pass's draft steps, each a step of the head.
 const DRAFTS: f64 = 3.0;
 
-/// The run lengths a shape chosen for a length of LENGTHS serves (step_shapes.rs): 4 serves 3 and 4, 6 serves 5 and 6,
+/// The run lengths a shape chosen for a length of SEARCHED serves (step_shapes.rs): 4 serves 3 and 4, 6 serves 5 and 6,
 /// 8 serves 7 and 8.
 fn served(length: usize) -> Vec<usize> {
-    let before = LENGTHS.iter().rev().find(|&&l| l < length).copied().unwrap_or(0);
+    let before = SEARCHED.iter().rev().find(|&&l| l < length).copied().unwrap_or(0);
     (before + 1..=length).collect()
 }
 
@@ -53,7 +53,7 @@ impl Uses {
     /// How often a written pass has it at runs of `length`: of all runs (RUNS), or in its draft steps.
     fn weight(self, length: usize) -> f64 {
         match self {
-            Uses::Pass(n) => n * RUNS[LENGTHS.iter().position(|&l| l == length).unwrap_or(0)] / RUNS.iter().sum::<f64>(),
+            Uses::Pass(n) => n * RUNS[SEARCHED.iter().position(|&l| l == length).unwrap_or(0)] / RUNS.iter().sum::<f64>(),
             Uses::Step(n) => n * DRAFTS,
         }
     }
@@ -590,7 +590,7 @@ impl Bench<'_, '_> {
             };
             list.into_iter().cloned().collect()
         };
-        for count in LENGTHS {
+        for count in SEARCHED {
             let work = Work { name: name.clone(), what: name.clone(), uses: Uses::Pass(uses), copies: ws.len(), one_shape: false, built: &as_built, shaped: &shaped, tried: &tried, binds: &binds, reset: &|_: usize| (), out: vec![(&h, d, 0), (&w, inject, 0)] };
             self.race(&work, count);
         }
@@ -610,7 +610,7 @@ impl Bench<'_, '_> {
         let (logits, w) = (self.random(8 * (experts + 1), 1.0, 16), self.random(8 * 4, 0.5, 17));
         let gammas: Vec<Buffer> = (0..COPIES as u64).map(|i| self.random(4 * d, 1.0, 20 + i)).collect();
         let reset = |input: usize| gpu.queue.write_buffer(&x, 0, bytes(&x0[input]));
-        for count in LENGTHS {
+        for count in SEARCHED {
             for (which, what) in ["back (after the MoE)", "back (after the mixer)"].into_iter().enumerate() {
                 let (was, four, constants) = match which {
                     0 => (k::after_moe_at(d).expect("its width"), &moe, vec![("D", f(d)), ("EPS", 1e-6), ("FIRST", 0.0), ("GATE", f(experts))]),
@@ -673,7 +673,7 @@ impl Bench<'_, '_> {
         let every = self.plan.every;
         let class_tried = |_: usize| -> Vec<String> { [(1usize, 32usize), (1, 16), (1, 8), (2, 32), (2, 16), (2, 8), (4, 32), (4, 16), (4, 8)].iter().filter(|s| g % s.0 == 0).map(|(own, ahead)| format!("{own}a{ahead}")).chain(["1a16e", "1a32e"].map(String::from)).chain(every.then(|| "1a16/p".to_string())).collect() };
         let class_binds = |b: &Bind| vec![pos.at(AT, b.count), cache[b.copy][1].clone(), chosen.clone(), given[b.input].clone(), parts.clone(), sums.clone()];
-        for count in LENGTHS {
+        for count in SEARCHED {
             let work = Work { name: scores_name.clone(), what: "scores".into(), uses: Uses::Pass(attending as f64), copies: layers, one_shape: true, built: &scores_built, shaped: &scores_shaped, tried: &scores_tried, binds: &scores_binds, reset: &|_: usize| (), out: vec![(&scores, heads * most, 0)] };
             self.race(&work, count);
             let work = Work { name: class_name.clone(), what: "class".into(), uses: Uses::Pass(attending as f64), copies: layers, one_shape: true, built: &class_built, shaped: &class_shaped, tried: &class_tried, binds: &class_binds, reset: &|_: usize| (), out: vec![(&parts, heads * 4 * 256, 0), (&sums, heads, 0)] };
@@ -707,7 +707,7 @@ impl Bench<'_, '_> {
             let p = pos.at(100, b.count);
             [&p, &us[b.input], &ps[b.input], &a_neg, &dt, &gamma, &states[b.copy], &out, &saved].map(|b| b.clone()).to_vec()
         };
-        for count in LENGTHS {
+        for count in SEARCHED {
             let work = Work { name: "delta".into(), what: "delta".into(), uses: Uses::Pass(layers as f64), copies: layers, one_shape: true, built: &|_: usize| way(4), shaped: &shaped, tried: &tried, binds: &binds, reset: &reset, out: vec![(&out, values * DK, 0), (&states[0], 0, 2 * one)] };
             self.race(&work, count);
         }
@@ -797,12 +797,12 @@ pub fn units(model: &super::model::Model, head: Option<&Gguf>) -> Vec<(String, u
     let l = lists(&model.g, head);
     let int = |name: &str| model.g.ints.get(&format!("qwen4exp.{name}")).copied().unwrap_or(0) as usize;
     let mut all: Vec<(String, usize)> = vec![];
-    let every = |name: String, all: &mut Vec<(String, usize)>| LENGTHS.iter().for_each(|&n| all.push((name.clone(), n)));
+    let every = |name: String, all: &mut Vec<(String, usize)>| SEARCHED.iter().for_each(|&n| all.push((name.clone(), n)));
     l.pass.keys().for_each(|m| every(m.name(), &mut all));
     l.glus.keys().for_each(|m| every(format!("glu8:{}x{}", m.rows, m.cols), &mut all));
     l.ups.keys().for_each(|m| every(step_shapes::name_of(Kq::of(m.typ).expect("a K-quant"), m.rows, m.cols, true), &mut all));
     if k::after_moe_four(l.d).is_some() {
-        LENGTHS.iter().for_each(|&n| all.extend([("back".to_string(), n), ("back".to_string(), n)]));
+        SEARCHED.iter().for_each(|&n| all.extend([("back".to_string(), n), ("back".to_string(), n)]));
     }
     let (heads, kv) = (int("attention.head_count"), int("attention.head_count_kv"));
     every(format!("scores:{heads}x{kv}"), &mut all);
@@ -843,12 +843,12 @@ pub fn search_with(gpu: &Gpu, model: &Gguf, head: Option<&Gguf>, plan: Plan, own
     for (m, names) in &l.pass {
         if b.named(&m.name()) {
             let copies = names.iter().map(|names| packed(model, names, usize::MAX)).collect();
-            b.products(m, copies, &LENGTHS.map(|n| (n, Uses::Pass(names.len() as f64))));
+            b.products(m, copies, &SEARCHED.map(|n| (n, Uses::Pass(names.len() as f64))));
         }
     }
     for (m, names) in &l.glus {
         if b.named(&format!("glu8:{}x{}", m.rows, m.cols)) {
-            b.glus(m, names.iter().map(|names| packed(model, names, usize::MAX)).collect(), &LENGTHS.map(|n| (n, Uses::Pass(names.len() as f64))));
+            b.glus(m, names.iter().map(|names| packed(model, names, usize::MAX)).collect(), &SEARCHED.map(|n| (n, Uses::Pass(names.len() as f64))));
         }
     }
     for (m, names) in &l.ups {
@@ -910,7 +910,7 @@ fn one_shape(name: &str) -> bool {
 pub fn every_length(chosen: Vec<(String, usize)>) -> Vec<(String, usize)> {
     let mut all: Vec<(String, usize)> = vec![];
     for (name, length) in chosen {
-        let lengths = if one_shape(&name) { LENGTHS.to_vec() } else { vec![length] };
+        let lengths = if one_shape(&name) { SEARCHED.to_vec() } else { vec![length] };
         for n in lengths {
             if !all.iter().any(|a| a.0 == name && a.1 == n) {
                 all.push((name.clone(), n));
@@ -994,7 +994,7 @@ pub fn settle(found: &[Unit], only: Option<&[(String, usize)]>) -> (Vec<Proposal
                 open.remove(n);
                 chosen.push((name.to_string(), *n, best.clone()));
             });
-            let at = if served == LENGTHS { String::new() } else { format!("@{}", served.iter().map(|n| n.to_string()).collect::<Vec<_>>().join("+")) };
+            let at = if served == SEARCHED { String::new() } else { format!("@{}", served.iter().map(|n| n.to_string()).collect::<Vec<_>>().join("+")) };
             proposals.push(Proposal { part: super::Part::Step, entry: format!("{name}{at}={}", written(&best)), default_us: base, us: t, share: base / all });
         }
     }

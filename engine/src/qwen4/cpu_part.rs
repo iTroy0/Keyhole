@@ -186,7 +186,7 @@ macro_rules! cpu_view {
             slot: &$m.slot,
             row_reads: $m.ngram_reads.as_ref().unwrap_or(&$m.row_reads),
             ngram: &$m.ngram,
-            warm_up: $m.warm_up.as_ref().filter(|_| $m.warm_now),
+            warm_up: $m.warm_up.as_ref(),
             x_back: $m.x_back,
             cpu_out: $m.cpu_bar.unwrap_or($m.cpu_out),
             bar: $m.cpu_bar.is_some(),

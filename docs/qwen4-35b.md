@@ -275,12 +275,10 @@ CPU, a run in two halves reads the layers' weights twice for nothing) and, as th
 ones: a draft step reads a quarter of its output matrix; the model checks every draft, so the text is
 the same; since 2026-12-16 the exact words of the files in 4 to 6 bits take the first 32,768 and, with
 `KEYHOLE_HEAD_SEEN=4096`, the tokens the context comes to hold: `results/drafting.md`, "The drafting
-head's list with the tokens the context holds"). The 8-bit words set `KEYHOLE_WARM=64`: there the GPU waits for the CPU in every layer and
-reads the next layer's weights into its cache meanwhile. The files in 4 to 6 bits set
-`KEYHOLE_WARM=share`: the same warm-up, but only in the runs where the CPU computes a fifth of the
-picks or more, which is where a long context's keys have taken most of the experts' VRAM
-(`results/writing.md`, "The cache warm-up where VRAM holds few experts"); it changes no bit. The
-words' other switches are listed in [results/archive/now-to-0.1.25.md](../results/archive/now-to-0.1.25.md), "The defaults".
+head's list with the tokens the context holds"). Every word sets `KEYHOLE_WARM=card`: where a layer
+waits for the CPU's experts, the GPU reads the next layer's weights into its cache meanwhile, as much of them as the
+card's cache is worth (`engine/src/qwen4/warm.rs`; `results/writing.md`, "A pass's commands past wgpu"); it changes no
+bit. The words' other switches are listed in [results/archive/now-to-0.1.25.md](../results/archive/now-to-0.1.25.md), "The defaults".
 
 Past a context of 131,072 the word also sets `KEYHOLE_KVRAM=1`, as every exact mode of this model does: the old
 positions' keys and values in RAM past a cache of 81,920 positions, exact, so that no more experts leave VRAM for

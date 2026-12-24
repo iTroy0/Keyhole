@@ -218,7 +218,7 @@ try {
         [{ KEYHOLE_RAM_GB: "14", KEYHOLE_RAM_ROOMS: "1" }, { KEYHOLE_RAM_GB: "14" }, { KEYHOLE_RAM_GB: "3", KEYHOLE_RAM_ROOMS: "1" }, { KEYHOLE_RAM_GB: String(fit(xs, smallPc).ram) }, { KEYHOLE_RAM_GB: "14" }]);
     assert.deepStrictEqual([fit(q3k, smallPc).rooms, fit(q3k, bigPc).rooms], [true, false]);
     assert.deepStrictEqual([ud.args[0].replaceAll("\\", "/"), ud.args.slice(2).join(" "), ud.env.KEYHOLE_HALVES, ud.env.KEYHOLE_KV16, ud.env.KEYHOLE_WARM],
-        ["models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "--ctx 262144 --ram-gb 16", "0", "1", "share"]);
+        ["models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "--ctx 262144 --ram-gb 16", "0", "1", "card"]);
     // This PC's defaults (app/fit.mjs): what a start that names no RAM locks, and the recommended file.
     await until(s => s.app.pc, "this PC's parts");
     const autoRam = (word, ctx = 0) => fit(STARTS.find(s => s.word === word).file, state.app.pc, ctx).ram;

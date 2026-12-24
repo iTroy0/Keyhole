@@ -56,9 +56,6 @@ pub(super) struct Times {
     /// The pieces' work on the GPU's clock, seconds: of every layer, up to its picks and its shared and VRAM experts,
     /// without the waits between (`Qwen4::gpu_work`, tune/verdict.rs).
     pub(super) piece_work: f64,
-    /// The cache warm-up's reads (`WarmUp::tally`): MiB read, reads the CPU's word stopped,
-    /// reads, the watcher's looks at the word, MiB the stopped ones read.
-    pub(super) warm: [f64; 5],
     /// Every layer of every run in one piece (`cpu_part`) and every such run (`step_inner`), each
     /// moment on the CPU's clock (seconds from `epoch`) and on the GPU's (seconds of its counter),
     /// for `report`'s account of the hand-off (`hand_report`).
@@ -210,10 +207,6 @@ impl Times {
         let ((pass, expert), (call, cpu_expert)) = (self.fits[0].line(&self.passes), self.fits[1].line(&self.calls));
         let [up, vram, idle, output] = self.gpu.map(ms);
         println!("  on the GPU's clock, ms a token: the layers up to their picks {up:.2}, their shared and VRAM experts {vram:.2} ({:.0} us a layer and {:.1} us a VRAM expert), idle until the CPU's sums {idle:.2}, the output {output:.2}: {:.2}", pass * 1e6, expert * 1e6, up + vram + idle + output);
-        let [mib, stopped, reads, looks, stopped_mib] = self.warm;
-        if reads > 0.0 {
-            println!("    of the idle, the cache warm-up's reads of the next layer's weights: {:.1} MiB a layer; the CPU's word stopped {:.0}% of them, those after {:.1} MiB; the watcher looked at the word {:.0} times a read", mib / reads, 1e2 * stopped / reads, stopped_mib / stopped.max(1.0), looks / reads);
-        }
         let [encode, wait, ask, there, reads, rest] = self.cpu.map(ms);
         println!("  on the CPU's clock, ms a token: encoding and submitting {encode:.2}, idle until the picks {wait:.2} (the picks of {:.1} of {layers} layers were there first; {:.2} of it putting the moves' leavers into RAM from VRAM's copies), asking the store {ask:.2}, the experts that are there {there:.2} ({:.0} us a call and {:.1} us an expert), waiting for reads {reads:.2}, the experts read, the sum and the event {rest:.2}, the moves {:.2}", self.late as f64 / self.tokens.max(1) as f64, ms(self.copying), call * 1e6, cpu_expert * 1e6, ms(self.moving));
         let around = |[outside, rows, ahead, first, run, logits, copy]: [f64; 7], moving: f64| format!("outside the engine {outside:.2}, the rows {rows:.2}, the read-ahead {ahead:.2}, to the first submission {first:.2}, the layers {run:.2}, the moves {moving:.2}, then until the logits are in RAM {logits:.2}, copying them out {copy:.2}: {:.2}", outside + rows + ahead + first + run + moving + logits + copy);

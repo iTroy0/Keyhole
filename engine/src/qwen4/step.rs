@@ -93,24 +93,6 @@ impl Qwen4 {
         self.split.as_ref().is_some_and(|s| s.half.is_some() && (!s.by_share || self.cpu_share >= SHARE))
     }
 
-    /// Whether the next run has the cache warm-up (`WarmUp`; with KEYHOLE_WARM=share only while the
-    /// CPU computes SHARE of the picks or more, `cpu_share`).
-    pub(super) fn warming(&self) -> bool {
-        self.warm_up.is_some() && (!self.warm_share || self.cpu_share >= super::warm_share_from() || self.warm_beside())
-    }
-
-    /// Whether the next run's cache warm-up runs beside each layer's VRAM experts, not behind them: with
-    /// KEYHOLE_WARM=share, while the CPU computes less than SHARE of the picks, in runs that go as reels. There two
-    /// layers in three do not wait for the CPU, and a read behind the experts became a wait of its own: 0.36 ms of a
-    /// pass off the layers up to their picks, 0.45 more idle. Beside them it takes 0.29 off for 0.09 more in the
-    /// experts. The same bits: the read writes nothing a kernel computes with. KEYHOLE_WARM_BESIDE=0: none below SHARE,
-    /// as before.
-    pub(super) fn warm_beside(&self) -> bool {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let on = *ON.get_or_init(|| std::env::var_os("KEYHOLE_WARM_BESIDE").is_none_or(|v| v != "0"));
-        on && self.gpu.reels && self.warm_up.is_some() && self.warm_share && self.cpu_share < super::warm_share_from() && !self.halving()
-    }
-
     /// Writes a line to the trace, if one is kept.
     pub(super) fn traced(&mut self, line: impl FnOnce(&Qwen4) -> String) {
         if self.trace.is_some() {
@@ -336,9 +318,8 @@ impl Qwen4 {
                 n => made(n).then_some(n),
             }
         });
-        self.warm_now = self.warming();
         // With KEYHOLE_KVRAM a run longer than a part goes in one piece: its parts' `Pos` are its own (kvram.rs `rest`).
-        let split = split.filter(|_| checked && self.halving() && !self.record && self.scores.is_none() && !self.warm_now && self.lend.is_none() && self.kvram.as_ref().is_none_or(|kv| count <= kv.part));
+        let split = split.filter(|_| checked && self.halving() && !self.record && self.scores.is_none() && self.warm_up.is_none() && self.lend.is_none() && self.kvram.as_ref().is_none_or(|kv| count <= kv.part));
         if let Some(s) = &mut self.split {
             s.last = split;
         }
@@ -395,8 +376,8 @@ impl Qwen4 {
         }
         crate::gpu::wrote_host(); // the run's first submission copies these
         self.few_ask(); // what the run's output sends into RAM (few.rs), before its first submission
-        if let Some(w) = self.warm_up.as_ref().filter(|_| self.warm_now) {
-            w.begin();
+        if let Some(w) = &self.warm_up {
+            w.begin(self.pos);
         }
         let rows = (count * d * 4) as u64; // a row of d floats for every position
         assert!(self.has_room(self.pos + count), "a run of {count} at position {} without room for its keys: they would be written over experts", self.pos);
@@ -445,10 +426,10 @@ impl Qwen4 {
         // layers, the last of what is left, each made while the GPU runs the one before (below).
         // The commands are the same either way, so are the bits.
         let past = self.kvram.as_ref().is_some_and(|kv| kv.past);
-        let (no_wait, record, warm) = (self.no_wait, self.record, self.warm_now);
-        let key = move |pos: Option<usize>, count: usize, checked: bool| Ahead { pos, count, checked, no_wait, clock, record, warm, past };
+        let (no_wait, record) = (self.no_wait, self.record);
+        let key = move |pos: Option<usize>, count: usize, checked: bool| Ahead { pos, count, checked, no_wait, clock, record, past };
         let found = self.ahead.iter().position(|m| m.done == layers && (m.of == key(Some(self.pos), count, checked) || m.of == key(None, count, checked)));
-        // A run whose kind has its commands recorded (reels.rs) plays them; else one made ahead is taken.
+        // A run whose kind has a reel (reels.rs) plays it; else one made ahead is taken.
         let wanted = if all { count } else { 1 };
         let reel = if split.is_none() { self.reel_of(key(None, count, checked), wanted) } else { None };
         let made = found.filter(|_| split.is_none() && reel.is_none()).map(|i| self.ahead.swap_remove(i));
@@ -477,18 +458,17 @@ impl Qwen4 {
         match made {
             _ if one_submission => {
                 if let Some(i) = reel {
-                    let mut enc = encoder(&self.gpu);
-                    self.gpu.play(&mut enc, self.reels.play(i));
-                    self.gpu.submit([enc.finish()]);
+                    let commands = self.reels.play(&self.gpu, i);
+                    self.gpu.submit([commands]);
                 }
-                if let Some(Made { of, enc, tail, mut pieces, .. }) = made {
+                if let Some(Made { enc, tail, mut pieces, .. }) = made {
                 // The layers, then the last join and the output (`Made`): the GPU crosses from the
                 // one to the other while it waits for the CPU's sum of the last layer. The layers
                 // before the last `reap_layers` in a submission of their own where they fill whole
                 // pieces, whose end `reaped` says once a poll has let go of them.
-                let per = encode::piece_layers(of.warm);
+                let per = encode::piece_layers();
                 let cut = if per > 0 && reap_layers() > 0 { (layers.saturating_sub(reap_layers()) / per).min(pieces.len()) } else { 0 };
-                if cut > 0 && maker() && (!self.warm_now || self.warm_share) {
+                if cut > 0 && maker() {
                     let rest = pieces.split_off(cut);
                     self.gpu.submit(pieces);
                     let flag = reaped.clone();
@@ -502,17 +482,15 @@ impl Qwen4 {
                 }
                 (first_sent, layers_done) = (Some(Instant::now()), None);
                 drop(stale);
-                // With the warm-up in every run (KEYHOLE_WARM=64, the 8-bit words) the commands are made
-                // between the CPU parts, as they were before the warm-up could be chosen by share: with the
-                // thread of their own there it was not measured.
-                match maker() && (!self.warm_now || self.warm_share) {
+                match maker() {
                     // A thread of its own makes the next runs' commands while this one does the
                     // CPU's parts of the layers. Made between those parts, a layer's commands took
                     // the CPU over 150 us at 2.5% of layers, and it came late for its picks: 0.16 ms
                     // a run of one position, 0.29 of two, 0.52 of three, 0.89 of four.
                     true => {
                         let stop = std::sync::atomic::AtomicBool::new(false);
-                        let (done, made, makes, behind) = {
+                        let again = reel.map(|i| self.reels.again(i));
+                        let (done, made, makes, behind, ready) = {
                             let steps = self.draft.min(self.short.saturating_sub(1));
                             let most_after = self.floors(self.pos + count).len().min(steps);
                             let making = Making(enc!(self));
@@ -536,6 +514,7 @@ impl Qwen4 {
                                     // This run's commands behind its last layer first: they are wanted soonest.
                                     let state = chain.as_ref().filter(|_| chained).map(|c| &c.0.state);
                                     let behind = parts.map(|p| p.make(making.0.gpu, making.0.pipes, making.0.output_all, ple_in, d, count, checked, pass_step, state));
+                                    let ready = again.map(|r| super::reels::commands(making.0.gpu, r));
                                     while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                                         let one = Instant::now();
                                         if !making.0.ahead_one(&mut next, clock) {
@@ -556,7 +535,7 @@ impl Qwen4 {
                                             std::hint::spin_loop();
                                         }
                                     }
-                                    (next, makes, behind)
+                                    (next, makes, behind, ready)
                                 });
                                 let mut done = Ok(());
                                 for l in 0..layers {
@@ -569,12 +548,15 @@ impl Qwen4 {
                                     layers_done = Some(mark);
                                 }
                                 stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                                let (made, makes, behind) = maker.join().expect("the thread that makes the next runs' commands");
-                                (done, made, makes, behind)
+                                let (made, makes, behind, ready) = maker.join().expect("the thread that makes the next runs' commands");
+                                (done, made, makes, behind, ready)
                             })
                         };
                         next = made;
                         self.behind_made = behind;
+                        if let Some(i) = reel {
+                            self.reels.keep(i, ready);
+                        }
                         if let Some(t) = &mut self.times {
                             t.makes.extend(makes);
                         }
@@ -683,7 +665,7 @@ impl Qwen4 {
             }
             // A checking run whose commands a thread of its own makes and sends (`writer`): the first layer's go at once
             // from here, the others in submissions of 2, 8 and the rest while the GPU runs the ones before.
-            _ if checked && writer() && (!self.warm_now || self.warm_share) => {
+            _ if checked && writer() => {
                 let mut enc = encoder(&self.gpu);
                 self.encode_start(&mut enc, rows, early.is_some(), clock);
                 self.encode_layer(&mut enc, 0, count, checked, clock);
@@ -695,7 +677,6 @@ impl Qwen4 {
                 (first_sent, layers_done) = (Some(Instant::now()), None);
                 drop(stale);
                 let stop = std::sync::atomic::AtomicBool::new(false);
-                let warm = self.warm_now;
                 let (done, made, behind) = {
                     let steps = self.draft.min(self.short.saturating_sub(1));
                     let most = self.floors(self.pos + count).len().min(steps);
@@ -716,7 +697,7 @@ impl Qwen4 {
                             let (making, mut next, mut chain) = (making, next, chain);
                             let e = &making.0;
                             let encoder = || e.gpu.device.create_command_encoder(&Default::default());
-                            let (mut enc, mut pieces, per) = (encoder(), vec![], encode::piece_layers(warm));
+                            let (mut enc, mut pieces, per) = (encoder(), vec![], encode::piece_layers());
                             for l in 1..layers {
                                 e.encode_layer(&mut enc, l, count, checked, clock);
                                 e.encode_join(&mut enc, l, rows, clock);
@@ -778,7 +759,7 @@ impl Qwen4 {
                     m.encode_join(enc, l, rows, clock);
                     if l + 1 == layers {
                         m.encode_end(enc, count, wanted, checked, clock);
-                    } else if encode::piece_layers(m.warm_now) > 0 && (l + 1) % encode::piece_layers(m.warm_now) == 0 {
+                    } else if encode::piece_layers() > 0 && (l + 1) % encode::piece_layers() == 0 {
                         pieces.push(std::mem::replace(enc, encoder(&m.gpu)).finish());
                     }
                 };
@@ -886,7 +867,6 @@ impl Qwen4 {
             if m.record {
                 staging.push(m.rows.record_staging.clone());
             }
-            staging.extend(m.warm_up.as_ref().filter(|_| m.warm_now).and_then(|w| w.staging.clone()).filter(|_| pool.is_some()));
             staging
         };
         let staged = staged(self);
@@ -941,7 +921,7 @@ impl Qwen4 {
             }
             self.gpu.reset(event);
         }
-        let (logits, mixed, mut warm_state) = (&mut self.logits, &mut self.mixed, vec![]);
+        let (logits, mixed) = (&mut self.logits, &mut self.mixed);
         if ram.is_none() {
             logits.clear();
         }
@@ -955,11 +935,10 @@ impl Qwen4 {
                 // copy out took 1.1 to 1.2 ms of a pass of four.
                 0 => logits.extend(back[..wanted * vocab * 4].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()))),
                 // [layer][recorded][d] -> [position][layer][d]
-                1 if self.record => {
+                _ => {
                     let words = floats(back);
                     (0..count).for_each(|t| (0..layers).for_each(|l| mixed.extend_from_slice(&words[(l * recorded + t) * d..][..d])))
                 }
-                _ => warm_state.extend_from_slice(back),
             }
         });
         if let Some(draws) = drawn.filter(|_| ram.is_none()) {
@@ -1005,9 +984,6 @@ impl Qwen4 {
                 (0..layers).for_each(|l| t.hand[h0 + l].gpu = [s(3 * l), s(3 * l + 1), s(3 * l + 2), s(3 * l + 3)]);
                 let (done, waiting, given, mapped) = (t.at(layers_done), t.at(waiting), t.at(given), mapped.map_or(0.0, |m| t.at(m)));
                 t.runs.push(RunLog { count, made: one_submission, done, waiting, given, mapped, out: [s(3 * layers), s(3 * layers + 1), s(3 * layers + 2)] });
-            }
-            if let Some(w) = self.warm_up.as_ref().filter(|_| self.warm_now && !warm_state.is_empty()) {
-                t.warm.iter_mut().zip(w.tally(&warm_state)).for_each(|(sum, got)| *sum += got);
             }
         }
         if split.is_none() {

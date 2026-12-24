@@ -289,15 +289,11 @@ case "$word" in
         else
             [ "$word" = qwen4-35b-unc-q8 ] && model=$models/Qwen4-35B-A3B-Uncensored-GGUF/Qwen4-35B-A3B-Uncensored-Q8_0.gguf
             [ "$word" = qwen4-35b-swift-exact ] && model=$models/Swift-Qwen4-35B-A3B-GGUF/Swift-Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf
-            # The 8-bit file: the GPU waits for the CPU's experts in every layer, and reads the next layer's weights
-            # into its cache meanwhile (KEYHOLE_WARM=64, which a model with the head does not have by itself, and
-            # with which a checking run goes in one piece): a pass 3 to 4 ms shorter.
-            export KEYHOLE_WARM=${KEYHOLE_WARM:-64}
         fi
-        # The files in 4 and 5 bits: the GPU's cache warm-up only in the runs where the CPU computes a fifth of the picks
-        # or more, as a long context leaves it (KEYHOLE_WARM=share; results/writing.md, "The cache warm-up where VRAM
-        # holds few experts"). The 8-bit files have theirs set above.
-        export KEYHOLE_WARM=${KEYHOLE_WARM:-share}
+        # Where a layer waits for the CPU's experts, the GPU reads the next layer's weights into its cache meanwhile, as much
+        # of them as the card's cache is worth (KEYHOLE_WARM=card, which a model with the head does not have by itself, and
+        # with which a checking run goes in one piece; results/writing.md, "the next layer read ahead by the layers that wait").
+        export KEYHOLE_WARM=${KEYHOLE_WARM:-card}
         # A LoRA adapter made for Flash-Next (KEYHOLE_LORA, such as the Swift adapter) does not fit this model's
         # tensors, which are 2,048 wide where Flash-Next's are 2,560; the engine would refuse to load. It is left out.
         case "${KEYHOLE_LORA:-}" in *Flash-Next*) echo "KEYHOLE_LORA names an adapter for Flash-Next: not used with Qwen4-35B-A3B" >&2; unset KEYHOLE_LORA ;; esac
@@ -340,7 +336,7 @@ case "$word" in
             ram=16
             [ "${fast[0]}" = --mtp ] && export KEYHOLE_REJECT=${KEYHOLE_REJECT:-1} KEYHOLE_HEAD_LIST=${KEYHOLE_HEAD_LIST:-65536}
             [ "${KEYHOLE_HEAD_LIST:-}" = 0 ] && unset KEYHOLE_HEAD_LIST
-            export KEYHOLE_BAR=${KEYHOLE_BAR:-0} KEYHOLE_TABLE=${KEYHOLE_TABLE:-1} KEYHOLE_HALVES=${KEYHOLE_HALVES:-0} KEYHOLE_WARM=${KEYHOLE_WARM:-share}
+            export KEYHOLE_BAR=${KEYHOLE_BAR:-0} KEYHOLE_TABLE=${KEYHOLE_TABLE:-1} KEYHOLE_HALVES=${KEYHOLE_HALVES:-0} KEYHOLE_WARM=${KEYHOLE_WARM:-card}
             [ "${KEYHOLE_CTX:-32768}" -gt 131072 ] && export KEYHOLE_KV16=${KEYHOLE_KV16:-1} KEYHOLE_KVRAM=${KEYHOLE_KVRAM:-1}
             warm=results/cache/qwen4-35b/warm-wiki-1200.bin
             [ -f "$warm" ] || warm=engine/fixtures/qwen4-35b-warm-wiki-1200.bin

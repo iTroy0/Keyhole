@@ -10,7 +10,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - The files in 4 to 6 bits draft up to 7 tokens a pass (`--draft 8`): the first three from a confidence of 0.5, later ones at 0.9 ([the head](#what-holds-today), [the later ones](#deeper-drafts-with-the-head-of-2026-12-07-up-to-8-a-pass-where-the-head-is-sure-2026-12-08), [the first](#the-heads-floor-on-the-files-vram-and-ram-hold-05-2026-12-09)).
 - Where text is drawn, `KEYHOLE_REJECT=1` keeps the head's drafts by rejection sampling: some 2.5% on the same passes, and another text for a seed ([rejection](#the-heads-drafts-kept-by-rejection-sampling-built-some-25-on-the-same-passes-inside-the-spread-of-direct-runs-2026-12-10)).
 - The head drafts over 32,768 tokens and those the context holds (`KEYHOLE_HEAD_LIST=32768`, `KEYHOLE_HEAD_SEEN=4096`; [the list](#the-drafting-heads-list-with-the-tokens-the-context-holds-keyhole_head_seen-2026-12-15-off-unless-set)).
-- Drafts are copied from the context where its last tokens were seen before: a file written again went at 239.81 tok/s for 125.40 ([copied](#drafts-copied-from-the-context-a-file-written-again-at-240-toks-for-125-the-prompts-of-record-as-before-2026-12-04)). Never waiting they are off ([there](#copied-drafts-never-waiting-off-by-default-on-both-models-2026-12-04)).
+- Drafts are copied from the context where its last tokens were seen before: a file written again went at 239.81 tok/s for 125.40 on the 4-bit-experts file, and since passes copy up to 15 of them at 563 for 437 on UD-IQ4_XS ([up to 15](writing.md#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24), [copied](#drafts-copied-from-the-context-a-file-written-again-at-240-toks-for-125-the-prompts-of-record-as-before-2026-12-04)). Never waiting they are off ([there](#copied-drafts-never-waiting-off-by-default-on-both-models-2026-12-04)).
 - On Flash-Next the head writes the code reply at 60.3 to 61.3 tok/s for 50.6 to 50.9 without it ([its head](#the-head-that-proposes-further-tokens-researched-not-in-the-engine)).
 
 ## Qwen3.8-Flash-Next's multi-token-prediction head
@@ -46,7 +46,7 @@ decodes a token's row of its embedding from the head's file in RAM. Both models 
 
 - **A pass** ([section 12](#12-the-drivers-rules-for-the-engine); `Qwen4::write` in `step.rs`, `Qwen4::drafts` in
   `draft.rs`): the head drafts while its confidence holds; the model checks the pass's token and its drafts in one run
-  of up to 8 positions, each with a step's bits ([section 13](archive/drafting-history.md#13-a-checking-run-as-the-engine-now-runs-it-and-what-it-shares-2026-11-25-night)).
+  of up to 8 positions (16 where the drafts are copied, [since 2026-12-24](writing.md#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)), each with a step's bits ([section 13](archive/drafting-history.md#13-a-checking-run-as-the-engine-now-runs-it-and-what-it-shares-2026-11-25-night)).
   The pass keeps the drafts that the model's own token, or the caller's draw, agrees with, in order, and writes the
   model's token where they part. What is not kept is taken back: its positions leave the caches, and the recurrent
   layers' state is the copy kept after the last position that stays, one copy a draft (`k::RING`). With a step's

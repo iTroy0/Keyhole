@@ -202,6 +202,9 @@ fn reject() -> bool {
     *REJECT.get_or_init(|| std::env::var_os("KEYHOLE_REJECT").is_some_and(|v| v == "1"))
 }
 
+/// The most tokens the head drafts a pass.
+pub(super) const MOST: usize = 7;
+
 /// The floors of the first three drafts (`Qwen4::floor`) in the mode the pass writes in (`no_wait`):
 /// SURE, and SAMPLED where the caller draws and no call is being written. KEYHOLE_SURE=P sets the
 /// first and KEYHOLE_SURE_DRAWN=P the second, in either mode: the app's, for the files whose
@@ -1227,15 +1230,12 @@ impl Qwen4 {
         }
     }
 
-    /// The copy's drafts after `drafts`, while the chance that all of them are the text (`likely`
-    /// so far) stays at the copy's floor and there is room.
-    fn copy_on(&mut self, c: &Copy, token: u32, drafts: &mut Vec<u32>, mut likely: f64) {
-        while drafts.len() < c.room {
+    /// The copy's drafts after `drafts`, as many as the chance that all of them are the text (`likely` so far) allows
+    /// (`Lookup::reach`).
+    fn copy_on(&mut self, c: &Copy, token: u32, drafts: &mut Vec<u32>, likely: f64) {
+        let most = self.lookup.as_ref().expect("a copy has its lookup").reach(c.floor, likely, c.len + drafts.len(), drafts.len(), c.room);
+        while drafts.len() < most {
             let len = c.len + drafts.len();
-            if likely * self.chance(len) < c.floor {
-                break;
-            }
-            likely *= self.chance(len);
             drafts.push(self.copy_next(c, token, drafts));
             self.pending_draft(len);
         }

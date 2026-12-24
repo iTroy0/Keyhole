@@ -1235,11 +1235,11 @@ pub struct Shape {
 }
 
 /// Runs of this many positions or more take a long piece's kernels (`long_in`): 512; steps, short
-/// runs and shorter pieces keep the kernels they had. KEYHOLE_MMA_FROM=N: N (at least 16, a column
-/// of `floats`' kernels, which read no fewer positions), to check their arithmetic on a short prompt.
+/// runs and shorter pieces keep the kernels they had. KEYHOLE_MMA_FROM=N: N (at least 17, past the longest
+/// written run and a column of `floats`' kernels, 16 positions), to check their arithmetic on a short prompt.
 pub fn from() -> usize {
     static FROM: OnceLock<usize> = OnceLock::new();
-    *FROM.get_or_init(|| std::env::var("KEYHOLE_MMA_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(16))
+    *FROM.get_or_init(|| std::env::var("KEYHOLE_MMA_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(crate::step_shapes::LAST + 1))
 }
 
 /// Pieces of this many positions or more take the units' kernels of the experts by expert: `from` on AMD's units; on

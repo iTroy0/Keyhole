@@ -74,7 +74,7 @@ try {
     fs.mkdirSync(root);
     const p = plan({ own }, { KEYHOLE_CTX: "65536" }, root, ["--draft", "5"]);
     assert.deepStrictEqual(p.args, [fable, fixture4, "--ctx", "65536", "--ram-gb", "16", "--ple", table, "--mtp", head, "--vision", eyes, "--name", "Fable-5", "--draft", "5"]);
-    assert.deepStrictEqual([p.env, p.used, p.without, p.family], [{ KEYHOLE_SPARE_GB: "0.6", KEYHOLE_SAMPLING: "model", KEYHOLE_REJECT: "1", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "65536", KEYHOLE_TABLE: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "share", KEYHOLE_PARK: "2" },
+    assert.deepStrictEqual([p.env, p.used, p.without, p.family], [{ KEYHOLE_SPARE_GB: "0.6", KEYHOLE_SAMPLING: "model", KEYHOLE_REJECT: "1", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "65536", KEYHOLE_TABLE: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "card", KEYHOLE_PARK: "2" },
         ["mtp", "vision"], [], "Qwen4-35B-A3B"]);
     const args = (o, env = {}) => plan({ own: { ...own, ...o } }, env, root).args.slice(6);
     assert.deepStrictEqual([args({ mtp: "default" }), args({ mtp: "off" }), args({ ple: "", vision: "" }), args({}, { KEYHOLE_VISION: "0" }), args({}, { KEYHOLE_HEAD: "0" })], [
@@ -107,7 +107,7 @@ try {
     const iq4 = plan("qwen4-35b-iq4xs", { KEYHOLE_CTX: "262144" }, root), q = plan("qwen", {}, root);
     assert.deepStrictEqual([iq4.args.map(slash), iq4.env, q.args.map(slash), q.env, tail(served(iq4.args, shed, 9000))], [
         ["models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "results/cache/qwen4-35b/warm-wiki-1200.bin", "--ctx", "262144", "--ram-gb", "16"],
-        { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_SAMPLING: "model", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "32768", KEYHOLE_HEAD_SEEN: "4096", KEYHOLE_TABLE: "1", KEYHOLE_KV16: "1", KEYHOLE_KVRAM: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "share", KEYHOLE_PARK: "2" },
+        { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_SAMPLING: "model", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "32768", KEYHOLE_HEAD_SEEN: "4096", KEYHOLE_TABLE: "1", KEYHOLE_KV16: "1", KEYHOLE_KVRAM: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "card", KEYHOLE_PARK: "2" },
         ["models/Qwen3.8-Flash-Next-GGUF/Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf", "engine/fixtures/qwen-warm-wiki-1200.bin", "--ctx", "32768", "--ram-gb", "24", "--no-wait", "0"],
         { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_SAMPLING: "model", KEYHOLE_MMA: "0" }, ["--port", "9000", "--ctx", "262144", "--shed", "49152", "--shed-whole", "4"]]);
     const lists = env => { const e = plan("qwen4-35b-iq4xs", env, root).env; return [e.KEYHOLE_HEAD_LIST, e.KEYHOLE_HEAD_SEEN]; };
@@ -184,7 +184,7 @@ try {
         assert.deepStrictEqual(first.args.slice(2).map(a => (a.startsWith(home) ? a.slice(home.length) : a)), ["--ctx", "65536", "--ram-gb", first.args[5], "--ple", `${path.sep}own files${path.sep}Qwen4-35B-A3B-engram-IQ4_NL.gguf_file`,
             "--mtp", `${path.sep}own files${path.sep}mtp-Mine-Q4_0.gguf`, "--vision", `${path.sep}own files${path.sep}mmproj-F16.gguf`, "--name", "Fable-5", "--port", String(free), "--ctx", "65536", "--shed", "49152", "--shed-whole", "2"]);
         assert.deepStrictEqual([first.args[0], first.env.KEYHOLE_REJECT, first.env.KEYHOLE_WARM, state.app.ran.own, settings.get().own[0].family, settings.get().mode, settings.get().ownId],
-            [fable, "1", "share", { id: "fable-5", name: "Fable-5" }, "Qwen4-35B-A3B", "own", "fable-5"]);
+            [fable, "1", "card", { id: "fable-5", name: "Fable-5" }, "Qwen4-35B-A3B", "own", "fable-5"]);
         // A context its family does not take, and a model not saved, are refused; the deletion of the chosen one unchooses it.
         await post("/api/app/stop");
         await until(s => s.app.phase === "idle", "the stop");

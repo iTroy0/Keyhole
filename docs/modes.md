@@ -125,10 +125,11 @@ On Qwen4-35B-A3B in 4 to 6 bits almost no pick reads the drive (above), so exact
 
 **Drafts copied from the context**, beside the head's, wherever a pass writes exactly (`KEYHOLE_LOOKUP=0` turns them
 off). The model checks every draft, so the output is the mode's own: with the hot set pinned, the logits of 150 tokens
-were the same bytes with and without them. Their four further copies of the recurrent state take the room of 149
-experts of Qwen4-35B-A3B's 4-bit file (`results/drafting.md`, "Drafts copied from the context"); where a checking run goes
-in one piece (`KEYHOLE_HALVES=0`, as the 4- to 6-bit words start), the state is held in two copies however many
-positions a pass checks (`results/archive/writing-history.md`, "The twenty-second pass").
+were the same bytes with and without them. A pass copies up to 7 tokens, and up to 15 where a checking run goes in one piece
+(`KEYHOLE_HALVES=0`, as the 4- to 6-bit words start; `KEYHOLE_RUN=8`: 7 there too): the recurrent state is held in two
+copies there however many positions a pass checks (`results/archive/writing-history.md`, "The twenty-second pass"), and
+elsewhere in one a position, whose four further copies take the room of 149 experts of Qwen4-35B-A3B's 4-bit file
+(`results/drafting.md`, "Drafts copied from the context").
 
 **Long prompts in pieces of 2,048** (`KEYHOLE_LEND=2048`; no launcher word and no setting of the app sets it). A
 prompt is read in pieces of up to 2,048 positions, and the batch's rows' part past 1,024 holds experts while no longer
@@ -323,13 +324,13 @@ GPU memory left for other programs (`KEYHOLE_SPARE_GB`), and the drive's read ru
 variable.
 
 `chat.sh qwen4-35b-q4` (Qwen4-35B-A3B's 4-bit-experts file, exact): the head, with its 4-bit copy where
-that is there, a checking run in one piece (`KEYHOLE_HALVES=0`), the cache warm-up by the CPU's share
-(`KEYHOLE_WARM=share`), the head's list (`KEYHOLE_HEAD_LIST=65536`; since release 0.1.15 the
+that is there, a checking run in one piece (`KEYHOLE_HALVES=0`), the next layer's weights read into the card's cache
+where a layer waits for the CPU (`KEYHOLE_WARM=card`), the head's list (`KEYHOLE_HEAD_LIST=65536`; since release 0.1.15 the
 exact words of the files in 4 to 6 bits take `KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096`: the vocabulary's first
 32,768 tokens and those the context comes to hold, [drafting.md](../results/drafting.md#the-drafting-heads-list-with-the-tokens-the-context-holds-keyhole_head_seen-2026-12-15-off-unless-set), "The drafting head's list with the
 tokens the context holds"),
 16 GB of RAM for experts, which hold every expert VRAM does not ([writing-history.md](../results/archive/writing-history.md#the-experts-in-4-bits-and-what-a-pass-needs-98-to-120-toks-2026-12-04), "The experts in
-4 bits"); the 8-bit words set `KEYHOLE_WARM=64` and the list, with 24 GB. The words of the files in 4 to 6 bits
+4 bits"); the 8-bit words set `KEYHOLE_WARM=card` and the list, with 24 GB. The words of the files in 4 to 6 bits
 (the 4-bit-experts file, its uncensored copy and unsloth's) also draft up to 7 tokens a pass (`--draft 8`, the first
 three from a confidence of 0.5, the later ones at 0.9: `KEYHOLE_SURE`, `KEYHOLE_SURE_DRAWN`, `KEYHOLE_DEEP`), send into
 RAM only the logits a pick needs (`KEYHOLE_FEW=1`) and, where the reply is drawn, keep the head's drafts by rejection

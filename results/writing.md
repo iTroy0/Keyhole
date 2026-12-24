@@ -9,7 +9,8 @@ Where a section further down says otherwise, this list is the later word. What w
 - Half of a pass is the layers up to their picks, whose large products take what their bytes take: a plain read gets 565 to 568 GB/s of the RX 7900 GRE's rated 576 ([the floor](#what-holds-today)).
 - RAM gives the CPU 63 GB/s from two threads on, and that sets the pace of the experts VRAM does not hold ([RAM's rate](#the-rams-rate-63-gbs-whatever-reads-it)). They are few in a short reply and more in a long chat.
 - Deep in a chat of 113,000 tokens UD-IQ4_XS writes 301.4 and 300.1 tok/s for release 0.1.24's 289.4: a long run's commands are made by a thread of their own, and moves are packed while the CPU has nothing else to do ([how](#a-long-runs-commands-the-moves-gaps-and-a-draft-step-without-its-checks-2026-12-22)).
-- A pass's commands recorded once and played again stay off (`KEYHOLE_RAW_RUNS=1`): in long chats the GPU reset after 400 to 4,702 passes ([the resets](#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22)).
+- A pass's commands go to the driver past wgpu's recording, recorded anew for every pass, kernels that need nothing of each other run beside each other, and the layers that wait for the CPU read the next one's weights into the card's cache: together some 4% a pass ([how](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)). Recorded once and played again the commands had the GPU reset in long chats ([the resets](#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22)).
+- A pass copies up to 15 tokens out of the context, and from 8 positions on computes VRAM's experts by expert: a file is written again at 563 tok/s for release 0.1.25's 437 ([passes of up to 16](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)).
 - The kernels take shapes by the card's maker, every shape with the same bits ([a step's](#a-written-tokens-kernels-in-shapes-of-their-own-2026-12-18), [the experts'](#a-steps-vram-experts)).
 - Another number of experts in VRAM is another text, so compare speeds on the same text or at the same passes ([why](#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22)).
 - A top-k draw takes 56 us where weighing and sorting all took 4,456 ([the draw](#the-draw)).
@@ -42,7 +43,7 @@ position it checks. A pass of four positions, 14.9 ms: the layers up to their pi
   keeps in VRAM"), and the processor's L3 would keep none of them from one pass to the next
   ([docs/negative-results.md](../docs/negative-results.md)).
 - **What was priced on 2026-12-11 and not built**, each under 2% ([docs/negative-results.md](../docs/negative-results.md)):
-  a run's experts each read once, runs of more than 8 positions, the head's list with more tokens, a K-quant
+  a run's experts each read once and runs of more than 8 positions (both built since, [2026-12-24](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)), the head's list with more tokens, a K-quant
   sub-block's scale taken out of its sum, the delta rule's sums in parallel parts.
 
 **The AVX2 path.** A processor without AVX-512 computes the CPU's experts with AVX2 kernels that give the same bits
@@ -369,6 +370,9 @@ full context's load the CPU saw the logits' event 0.09 ms after their copy (0.02
 explained.
 
 ### The cache warm-up where VRAM holds few experts: 5% more written at a full context's load (2026-12-07)
+
+Since [2026-12-24](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24) every run has the warm-up, beside a layer's VRAM experts, and each layer decides on
+the GPU whether it reads; `KEYHOLE_WARM=share` is `card`.
 
 At a context of 262,144 with 16-bit keys the keys take the VRAM of experts, and the 4-bit-experts file keeps 1,899 of
 its 10,240 there ("What a long context costs a token", above). The CPU then computes some 28% of a written token's
@@ -807,7 +811,8 @@ another reason, its products: 8 inputs took 157 to 207 us of an expert's 2.30 MB
 
 UD-IQ4_XS as the app starts it at a context of 262,144 with 14 GB of RAM for experts. A pass of the model there spent
 an eighth of its time neither drafting nor in its layers nor in its output. This section says what that was, and what
-changed: a pass's commands are recorded once and played again (off since: in long chats it had the GPU reset, below), a
+changed: a pass's commands are recorded once and played again (off since: in long chats it had the GPU reset, below; recorded
+anew for every pass [since 2026-12-24](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)), a
 drawn token is chosen from the few logits the GPU sends, the server writes once a pass, the kernels up to the picks are
 faster, layers that share a buffer of VRAM trade experts with each other, and the app's page draws less on the card that
 computes. Every kernel's bits are as they
@@ -1288,6 +1293,129 @@ VRAM while a reply is written, which is worth 1.8% for 380 of them and was not b
 **Not checked:** other cards, where the fourth and, on AMD's, the third are on unmeasured; a processor
 with few cores, where the thread of the first and the one that waits for the gaps take two of them while a reply is written;
 Flash-Next's speed; files other than UD-IQ4_XS for speed; Linux.
+
+### A pass's commands past wgpu, the next layer read ahead by the layers that wait, and passes of up to 16 (2026-12-24)
+
+UD-IQ4_XS on the PC of `rig.json`, at the app's settings: a context of 262,144, 14 GB for the experts in RAM, and the variables
+below. Five changes of a written pass, each with the same bits:
+
+1. **A run's commands go to the driver past wgpu's recording** (`engine/src/reel.rs`, `qwen4/reels.rs`;
+   `KEYHOLE_RAW_RUNS=0`: through it, as before). A written run is some 900 kernels and copies, the same for every run of
+   its length, and wgpu checked and tracked every one of them again for every pass: 3 ms of a core a pass here. The engine
+   keeps them as a list of the driver's own commands and records the list anew for every run, on a thread, while the run
+   before is computed. [A pass's commands recorded once and played
+   again](#a-passs-commands-recorded-once-and-played-again) had saved as much two days before, and had the GPU reset in long
+   chats. Here no command buffer is given to the GPU twice.
+2. **Kernels that need nothing of each other run beside each other** (`KEYHOLE_RAW_ORDER=0`: not). With wgpu every kernel that
+   uses a buffer in another way waits for all before it. With barriers of the engine's own a layer's shared expert no longer
+   stands between the picks and the VRAM experts: its first product runs beside the picks, its activation and its last product
+   beside the VRAM experts' two kernels, and one barrier hands the picks to the CPU and starts what follows. 561 barriers a
+   run for some 620.
+3. **The next layer's weights are read into the card's cache by the layers that wait** (`qwen4/warm.rs`; `KEYHOLE_WARM=0`: by
+   none). Before, runs of which the CPU computed a fifth of the picks read them behind their VRAM experts. Now every run has the
+   read beside the last of a layer's kernels, and each layer decides on the GPU: nothing is read where VRAM has all of the run's
+   picks, or where the CPU is done at the first look. A load tries the card: it reads a layer's weights twice and takes as much
+   of them as comes back in 60% of the time or less, 64 MiB on this one (39 to 56%); none on a card without such a cache, or
+   where a running kernel does not see the CPU's word that ends a read.
+4. **A pass copies up to 15 tokens out of the context** (`KEYHOLE_RUN=8`: 7, as before). Where a file is written again, or an
+   edit names the text it replaces, the next hundreds of tokens are known, and half of a pass's time is its fixed part. A pass
+   of 9 costs as much more than one of 8 as the next five positions do (its matrices are read for two tiles of positions), so
+   a pass copies all 15, where the chance that every one is the text is a half or more, or stops at seven. Runs past 8 take
+   the kernels chosen for 8 positions a tile after another; the mixers' down products and the output matrix have shapes of
+   their own there.
+5. **From 8 positions on a run's VRAM experts go by expert** (`qwen4/run_experts.rs`; `KEYHOLE_RUN_EXPERTS=0`: by position, as
+   before): each expert's weights read once for all the positions that picked it, in the kernels a prompt's pieces take
+   (`kquant_many.rs`), here with a row's sums in 16 parts. Positions share experts: in the routing of a coding prompt a run of
+   16 has 128 picks on 54 experts. Which picks share one is known only on the GPU: a kernel lists them, and the kernels after it
+   are told their workgroups by what it wrote.
+
+```
+export KEYHOLE_SPARE_GB=0.6 KEYHOLE_SAMPLING=model KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 \
+  KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=card KEYHOLE_PARK=2 \
+  KEYHOLE_KV16=1 KEYHOLE_KVRAM=1
+# a kept text written again, the same tokens by every build (KEPT: a run's own --save of the same command)
+$E run $MUX $C4/warm-wiki-1200.bin PROMPT --tokens 1500 --ctx 262144 --ram-gb 14 --head $HEAD4Q --draft 8 --temperature 1 --top-p 0.95 --top-k 20 --seed 1 --follow KEPT
+# every logit: the hot set pinned, the most likely token
+$E run $MUX $C4/warm-wiki-1200.bin $F/qwen4-35b-copy-again.bin --tokens 300 --ctx 32768 --vram-gb 9 --still --ram-gb 14 --head $HEAD4Q --draft 8 --save OUT.bin
+python -I lab/writeon.py $E $MUX $C4/warm-wiki-1200.bin $HEAD4Q 330        # writes on past 113,000 tokens
+KBENCH_RAW=1 KBENCH_DOWN=16x2 $K kqruns $MUX $C4/warm-wiki-1200.bin 16 5   # a run's experts by position and by expert
+```
+
+**Against release 0.1.25** (its engine and this build in turn, each at its own load of the app's settings, the same 1,500
+tokens by both; `PROMPT`: `qwen-code-prompt.bin`, `qwen4-35b-copy-again.bin` and `qwen4-35b-copy-edit.bin` of `engine/fixtures`,
+and a chat's 10,000 tokens):
+
+| text | 0.1.25, tok/s | this build | |
+|---|---|---|---|
+| a file written again | 437.2, 436.2 | 559.9, 565.9 | **+28.9%** |
+| the code prompt | 231.9, 227.2 | 240.5, 240.0 | +4.7% |
+| an edit | 228.9, 229.5 | 238.1, 231.7 | +2.5% |
+| a chat | 207.3, 206.9 | 219.1, 215.9 | +5.0% |
+
+VRAM held 5,509 to 5,815 experts with 0.1.25 and 5,577 to 5,883 with this build, whose runs take fewer of wgpu's encoders.
+
+**Change by change.** A build that was not kept turned a change off and on every 16 passes inside the same replies of a coding
+chat (18,000 to 19,400 tokens of context, a file written by a call and written again with a change), twice, the second time on
+where the first was off, with the same number of experts in VRAM. The two runs write the same text in the same passes, so each pass
+is held against itself with the change on and off: over 640 to 940 passes the standard error is 0.1 to 0.3%, where one run's
+blocks held against each other gave 0.5% and were off by up to 0.6% themselves, since a seed's blocks fall on the same
+stretches of its text.
+
+| the change | experts in VRAM | us a pass | |
+|---|---|---|---|
+| 1 and 2 | 5,868 | -375 (±19) of 14,340 | **2.7% (±0.1) faster** |
+| 2 alone | 5,868 | -131 (±10) of 14,050 | 0.9% (±0.1) |
+| 3, against no read | 5,868 | -187 (±35) of 16,390 | 1.2% (±0.2) |
+| 3, against no read | 4,108 (`--vram-gb 7`) | -588 (±43) of 15,660 | 3.9% (±0.3) |
+| 5 | 5,868 | -113 (±31) of 14,880 | 0.8% (±0.2) |
+
+Of the first, 277 us are the CPU's making of commands during a run, 180 the layers up to their picks on the GPU's clock and 177
+the experts: the GPU no longer waits for a layer's commands. Here a thread of its own had made most of them ahead already; a slower
+processor spends 4 to 10 ms a pass on them ([cards.md](cards.md)), and what it gains was not measured.
+
+**Passes of up to 16** (the kept texts, two runs each, `--vram-gb 10`), tok/s with `KEYHOLE_RUN=8` and with 16:
+
+| text | up to 8 | up to 16 | |
+|---|---|---|---|
+| a file written again | 458.8, 455.5 | 568.1, 563.3 | **+24%** |
+| the code prompt | 242.6, 242.1 | 242.4, 242.5 | 0 |
+| an edit | 233.8, 235.1 | 237.0, 232.8 | 0 |
+| a chat | 218.4 | 217.6, 215.7 | -1% |
+
+A pass of 16 takes 26.5 ms for 16.4 of 8: the layers up to their picks 9.9 ms for 6.6, the experts 9.7 for 6.0, the wait for the
+CPU's 2.9 for 1.3, the output 1.3 for 1.0. With a prompt's kernels in place of the short runs' it took 30.1, and the chat wrote
+5% less than with passes of 8. While the chance of the first drafts past the seventh was asked for and not that of all fifteen, code
+and prose lost 0.7 to 1.4%.
+
+**By expert** (the GPU's clock, us a layer from the picks to the last of the shared and VRAM experts' kernels, no read of the
+next layer's weights beside them):
+
+| positions | by position | by expert |
+|---|---|---|
+| 6 and 7 | 122.7 | 128.8 |
+| 8 | 141.8 | 140.7 |
+| 16 | 261.7 | 217.8 |
+
+Gate and up of a pass of 8 read their 31 experts at 432 GB/s so, down at 435. The list of pairs costs 5 us, a stage of its own. A
+card without a large cache reads an expert again for every pair by position, and may gain from shorter runs; none was tried.
+
+**The bits.** The copy-again prompt, 300 most likely tokens with the hot set pinned (the command above), every token's logits
+kept: one SHA-256 of 297,998,500 bytes (`4b2b2edb985204f6`) for the commands through wgpu with passes of 8, the experts by position
+and no read ahead (`KEYHOLE_RAW_RUNS=0 KEYHOLE_RUN=8 KEYHOLE_WARM=0`), for changes 1 to 3 with passes of 8, for all five (17 passes
+of 16), and with every run of two positions or more by expert (`KEYHOLE_RUN_EXPERTS=2`). The quick gates print their hashes of
+record a token at a time, in runs of 8 and of 16, and as a batch (`node check.mjs engine`); a run that records its layers, as
+theirs do, takes the same order of kernels now as one that does not, so they cover it.
+
+**In a long chat.** Writing on for five minutes in a chat of 113,000 tokens (`lab/writeon.py`): 99,600 tokens at 324.2 tok/s, 18,191
+passes of 16.89 ms with 5.48 tokens a pass, where release 0.1.25 wrote 301.4 and 300.1 (16.26 and 16.37 ms; another text). With
+changes 1 to 3 alone: 96,600 tokens at 308.0, 20,065 passes of 15.63 ms. The GPU was not reset in either, where the commands played
+again from one recording had it reset after 400 to 4,702 passes at that depth.
+
+**Not done, not checked:**
+- Any card but the RX 7900 GRE. Changes 1, 2 and 4 are on for every card, 3 where the load's trial finds the cache, 5 on AMD's.
+  `engine tune` chooses no shape for runs of 9 to 16.
+- Linux, the 8-bit files' and Flash-Next's speeds; a file whose experts are in Q8_0 or IQ4_NL keeps them by position.
+- What else waits in a pass of 16: the GPU is idle for 2.9 ms of its 26.5, the CPU computing the eight picks a layer that VRAM lacks.
 
 ## The GPU's part of a written token, kernel by kernel
 
