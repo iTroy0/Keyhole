@@ -7,7 +7,7 @@ What ran on other cards and PCs, on Linux, and on a processor without AVX-512. T
 Where a section further down says otherwise, this list is the later word. What was replaced or did not pay is in the [history](archive/cards-history.md).
 
 - RDNA4 (RX 9000): the driver computed loops over arrays wrong, so the engine probes for that at the load and writes them out ([the fault](#the-unit-tests-on-this-card-five-of-the-gpus-failed-and-why)). It reads long prompts as RDNA3 does since 2026-12-23 ([its default](reading.md#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22)).
-- The RX 7600 and the Radeon 740M to 890M have two thirds of the RX 7900 GRE's registers: by AMD's compiler a written run's delta rule spills to memory there, and the other kernels fit ([the count](#the-engines-kernels-on-other-radeon-chips-by-amds-compiler-2026-12-24)). Not measured on such a card.
+- The RX 7600 and the Radeon 740M to 890M have two thirds of the RX 7900 GRE's registers. By AMD's compiler a written run's delta rule ran out of them there; on Windows such a card now takes it in a form that fits, with the same bits ([the count](#the-engines-kernels-on-other-radeon-chips-by-amds-compiler-2026-12-24), [the form](#the-delta-rule-for-chips-with-fewer-registers-2026-12-24)). Not measured on such a card.
 - NVIDIA's cards take their matrix units where the load's own check gives every output the CPU's bits: an RTX 3070 Laptop GPU read 8,192 tokens at 549.53 and 550.67 tok/s for 391.90 ([there](#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18)). An RTX 3090 wrote UD-IQ4_XS at 245.5 and 249.2 ([there](#what-it-measured)).
 - Without AVX-512 the CPU takes AVX2 kernels with the same bits, 3 to 5% slower where forced on the reference PC ([AVX2](archive/cards-history.md#the-cpus-kernels-with-avx2-the-same-bits-3-to-5-slower-on-the-reference-pc)); a Ryzen 9 5900X runs on them.
 - On Linux a card that fills up during a pass can hang and reset the GPU; keeping it from filling makes that rarer, not impossible ([what is left](#what-this-does-not-do)).
@@ -642,7 +642,8 @@ are close to RAM's ceiling already, and what a call costs beyond that is its fix
 ## The engine's kernels on other Radeon chips, by AMD's compiler (2026-12-24)
 
 **Status:** Read from machine code, no speed. The RX 9070 XT's chip holds every kernel as the RX 7900 GRE's does. On the smaller chips (RX 7600,
-Radeon 740M to 780M, 840M to 890M) one kernel of every written pass runs out of registers.
+Radeon 740M to 780M, 840M to 890M) one kernel of every written pass ran out of registers; it has a form that fits since
+([the next section](#the-delta-rule-for-chips-with-fewer-registers-2026-12-24)).
 
 A chip of this kind runs a kernel's threads in subgroups that stay in place until they are done, as many at once as its vector registers hold: 1,536 for
 32 threads on Navi 31 and 32, on RDNA4 and on Strix Halo, 1,024 on the others. A workgroup has to fit a compute unit whole. So a kernel shaped for the first may have half of its
@@ -663,8 +664,79 @@ Radeon GPU Analyzer 2.15.1 (`rga -s vk-spv-offline -c CHIP -a STATISTICS.csv --c
 help: with 8 groups of threads a column 64 registers and 144 to 160 bytes there, with 2 groups 256 and 352 to 368, on every chip. On the RX 7900 GRE
 the compiler's 184 are the driver's own, as AMD's profiler shows them.
 
-**Not checked:** what it costs on such a card. Another compiler may do otherwise: Mesa's on Linux, where the 890M's and the 880M's tunes ran, is not this one. A shape that
-holds fewer rows in registers was not written.
+**The eight that fit twice on an RX 7900 GRE and once there** are all products of K-quant rows for many positions (`engine/src/kquant_many.rs`). None keeps anything in memory:
+
+| kernel | shape | threads | registers a thread, gfx1100 and gfx1103 |
+|---|---|---:|---|
+| a prompt piece's experts by expert, gate and up in IQ4_XS (two kernels) | `16x1x512/w8/alt3` | 512 | 66, 66 |
+| the same of a long piece (two) | `16x1x512/w8` | 512 | 66, 66 |
+| a written run's experts by expert, gate and up in IQ4_XS (two) | `4x1x1024/w16/alt2` | 1,024 | 47, 33 |
+| the linear attention's input in Q5_K, a run of 7 or 8 | `m8x1x512/w8/t` | 512 | 80, 80 |
+| the same, a run of 3 or 4 | `m4x1x1024/w16/t` | 1,024 | 47, 41 |
+
+The first four miss a second workgroup by two registers: 64 would fit it, and 66 are given as 72. The shapes to try on such a card are there already
+(gate's at IQ4_XS, `KEYHOLE_CLEAR=0 KBENCH_SPV=FILE kbench isa xmany_iq4xs@2048@SHAPE ROWS=512 BLOCKS=8 AT=0`, then `rga` for gfx1103): `8x1x512/w8` takes 40 registers, three
+workgroups a compute unit with 24 pairs in work where one of `16x1x512/w8` has 16, and `12x1x512/w8` 52, two workgroups with 24. The Radeon 890M's tunes
+chose `8x1x512/w8` for gate and down by themselves ([its set](tune.md#the-radeon-890ms-built-in-set-2026-12-21)). On an RX 7600, a 740M or a 780M a tune looks for it, or
+`KEYHOLE_KQ_MANY=gate=8x1x512/w8,down=8x1x512/w8` asks for it. Whether it is faster there was not measured.
+
+**Not checked:** what it costs on such a card. Another compiler may do otherwise: Mesa's on Linux, where the 890M's and the 880M's tunes ran, is not this one.
+
+## The delta rule for chips with fewer registers (2026-12-24)
+
+**Status:** In use on Windows on Radeon chips from RDNA3 on with fewer than 1,536 vector registers a SIMD: the RX 7600, the Radeon 740M to 780M and 840M to 890M. The same bits.
+Its speed on such a card is not known: none was at hand. `KEYHOLE_DELTA_FEW=0` turns it off there, `=1` on for any card.
+
+A SIMD of those chips has 1,024 registers for 32 threads. A workgroup of 512 threads takes four subgroups of 64 on each SIMD of a compute unit, so AMD's compiler gives each thread 128
+registers, and 64 to each of 1,024 threads. The walk of the delta rule's relay (`engine/src/qwen4_kernels/delta.rs`) took 184. Three things change in the new form, and no value:
+
+- The 32 addresses of a thread's rows in the state stayed in registers for the whole walk, since they were written as (first row + row) x 128. Written as a constant from one address,
+  each is part of its load or store. This alone took the present form from 184 to 154 registers on an RX 7900 GRE.
+- A thread held its rows and the same rows decayed for the next position. The decayed row now goes over the row, in the thread's turn, as soon as the output's sum has taken it.
+- With 8 threads a column q̂ is read from workgroup memory in the turn, not held.
+
+Registers and bytes of scratch a thread, by the Radeon GPU Analyzer 2.15.1; gfx1102, gfx1103, gfx1150 and gfx1152 differ in none of these numbers:
+
+| kernel | threads a column | the four small chips before | now | gfx1100 before | the new form there |
+|---|---:|---|---|---|---|
+| a written run's, with its convolution (`conv`) | 4 | 128 and **208** | 121 and 0 | 184 and 0 | 119 and 0 |
+| the same, without it (`once`) | 4 | 128 and **288** | 120 and 0 | 183 and 0 | 119 and 0 |
+| a prompt's short piece's (`relay`) | 4 | 128 and **272** | 116 and 0 | 182 and 0 | 119 and 0 |
+| the positions kept, walked again (`replay`) | 4 | 128 and **16** | 78 and 0 | 140 and 0 | 78 and 0 |
+| `conv`, `once`, `relay` | 8 | 64 and 144, 160, 160 | 61, 64, 55 and 0 | 96 and 16, 0, 0 | 59, 58, 56 and 0 |
+| `conv`, `once`, `relay` | 2 | 256 and 352, 368, 368 | 222, 221, 217 and 0 | 256 and 368 | 231, 246, 243 and 0 |
+
+`C="KEYS=16 VALUES=32 EPS=1e-6 SCALE=0.08838834613561631 ROW=12352 COPIES=2 SLOT_OF=17"`, then `KBENCH_SPV=FILE.spv kbench isa conv@4/few $C WINDOWS=17` (`once@8/few $C` and so on; without `/few` the
+form as it was), then `rga -s vk-spv-offline -c gfx1102 -c gfx1103 -c gfx1150 -c gfx1152 -c gfx1100 -a STATISTICS.csv --comp FILE.spv`. The first needs no GPU. `conv@4` is byte for byte
+the module that the engine gave the driver on an RX 7900 GRE before this change.
+
+**The bits.** `kbench rewrites delta` on an RX 7900 GRE: every word of the output, of each copy of the state, of what a replay reads and of the convolution's window is the plain rule's, with 2, 4
+and 8 threads a column, runs of 1 to 300 positions, and each number of positions kept walked again. The unit test `the_delta_rule_for_few_registers_has_its_words` holds a smaller case. In the engine, on the same card,
+`KEYHOLE_DELTA_FEW=1 node check.mjs --again engine` printed every quick gate's hash as without it. Those gates run without the drafting head, so the kernels a run with drafts takes (`conv`, `replay`) are held by
+`kbench` and the unit test alone.
+
+**The price where the registers were enough,** an RX 7900 GRE (`kbench deltat 41 relay4 few4 relay8 few8 relay2 few2 each4`, us a layer, the median of 41; a second run gave the same to 0.4 us up to 16 positions):
+
+| form | 1 position | 2 | 4 | 8 | 16 | 75 | 511 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 threads a column, as it was | 8.6 | 11.4 | 13.3 | 17.6 | 28.3 | 108.8 | 694.0 |
+| for few registers | 8.6 | 11.5 | 13.6 | 17.8 | 28.8 | 110.2 | 701.2 |
+| 2 threads a column, as it was (in memory here too) | 16.8 | 23.1 | 27.0 | 37.3 | 62.0 | 246.2 | 1,607.6 |
+| for few registers | 9.3 | 11.6 | 13.8 | 18.2 | 29.6 | 115.5 | 748.8 |
+| a position at a time (`delta_relay_each`, 81 registers) | 8.6 | 14.0 | 20.0 | 32.4 | 57.7 | 243.2 | 1,625.8 |
+
+So the new form costs up to 3% of the delta rule where nothing had to go to memory, and this card keeps the one it had. The rows with 2 threads show what memory costs a kernel of this kind on this
+card: there the form that fits takes about half the time. The older form of a position at a time fits the small chips too (77 registers), and is slower from two positions on.
+
+**Which cards take it.** The driver says how many registers a SIMD has (`VK_AMD_shader_core_properties`, `vgprsPerSimd`: 1,536 on an RX 7900 GRE), and `kbench registers` prints it with the choice.
+The form is taken where the driver is AMD's own, the number is below 1,536, and the chip multiplies signed by unsigned bytes in one dot product, which AMD's chips do from RDNA3 on. RDNA2 has 1,024
+registers too, and keeps what it had: this compiler's analyzer builds nothing for it. Where a driver does not say, nothing changes. On Linux with Mesa's driver nothing changes either: its compiler is another
+one, no kernel is known to run out there, and the one tune that kept shapes of a written run on a Radeon 890M with it (0.1.22, [its set](tune.md#the-radeon-890ms-built-in-set-2026-12-21)) had raced the form of 4 threads
+against 2 and 8 and stayed with 4. A tune of a card that takes the new form drops an older entry for `delta`, since its kernels changed.
+
+**Not checked:** the speed on any card that takes it, and that such a card's driver gives the numbers above; that an RDNA2 card's driver denies the dot product (if one did not, it would take this form, with
+the same bits); Mesa's compiler. Of the kernels of that start one more has 16 bytes of scratch on the small chips, the one that finds old positions their places in VRAM (`qwen4_kernels/kvram.rs`, 1,024
+threads); 41 have as many on gfx1201 alone, most of them far from their limit, so 16 bytes need not mean that registers ran out.
 
 ## The GPU reset on Linux when the card fills during a pass (an RX 9070 XT, 2026-12-17 and 18)
 

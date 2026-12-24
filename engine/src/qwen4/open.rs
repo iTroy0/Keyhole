@@ -307,7 +307,7 @@ impl Qwen4 {
         gpu.own = true;
         // The shapes of this load's kernels, a step's, a short run's, a read's and the VRAM experts' (crate::tune): this
         // card's tune, its family's built-in set, its maker's, or the switches': chosen before the first of them is made.
-        let dims = crate::tune::sources::Dims::of(&g);
+        let dims = crate::tune::sources::Dims::of(&g, gpu.registers);
         let chosen = crate::tune::for_load(&crate::tune::Card::of(&gpu), &g, &store.kinds, &crate::tune::limits(&gpu), &|part, entry| crate::tune::sources::hash(&dims, part, entry)).map_err(io::Error::other)?;
         // A new tune's crash marker (tune/file.rs) goes once this load and its first run are done (the end of this
         // function), and where the load ends in an error of its own before them (`marked` dropped).
@@ -522,19 +522,25 @@ impl Qwen4 {
         });
         let (held, slot_of) = if one_copy { (2, copies) } else { (copies, 1) };
         let delta_constants = vec![("KEYS", f(keys)), ("VALUES", f(values)), ("EPS", eps), ("SCALE", (1.0 / (dk as f64).sqrt()) as f32 as f64), ("ROW", f(row)), ("COPIES", f(held)), ("SLOT_OF", f(slot_of))];
+        // On a chip of 1,024 vector registers a SIMD (RX 7600, Radeon 740M to 890M) the relay's kernels in a form that holds
+        // less (qwen4_kernels/delta.rs `hoisted`): the same bits. KEYHOLE_DELTA_FEW=0, 1: on no card, on any.
+        let few_registers = relay && k::delta_few_wanted(gpu.registers);
+        if few_registers {
+            println!("  the linear attention's delta rule in its form for chips with few registers (KEYHOLE_DELTA_FEW=0: as on the others)");
+        }
         let (delta, few) = match relay {
             true => {
                 let groups = sets.map(|s| s.step.number("delta").unwrap_or(4));
                 let form = |groups| match (conv_in, one_copy) {
-                    (true, _) => (k::delta_relay_conv(groups), [&delta_constants[..], &[("WINDOWS", f(copies))]].concat()),
-                    (false, true) => (k::delta_relay_once(groups), delta_constants.clone()),
-                    (false, false) => (k::delta_relay(groups), delta_constants.clone()),
+                    (true, _) => (k::delta_relay_conv(groups, few_registers), [&delta_constants[..], &[("WINDOWS", f(copies))]].concat()),
+                    (false, true) => (k::delta_relay_once(groups, few_registers), delta_constants.clone()),
+                    (false, false) => (k::delta_relay(groups, few_registers), delta_constants.clone()),
                 };
                 (groups.map(|groups| make("delta rule", form(groups))), if relay_short { longest_run } else { 4 })
             }
             false => ([make("delta rule", (k::delta(), delta_constants.clone())); 2], 1),
         };
-        let replay_kernel = one_copy.then(|| make("delta rule", (k::delta_replay(4), delta_constants.clone())));
+        let replay_kernel = one_copy.then(|| make("delta rule", (k::delta_replay(4, few_registers), delta_constants.clone())));
         let (replay_params, mut replay_binds) = (gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST), vec![]);
         // On AMD's cards a piece's runs past SHORT positions, up to those that go by chunks (below), take the relay too: every
         // word as the kernels before it, k::delta_chunks (KEYHOLE_RELAY_PIECES=0), which hold a column's 128 rows in one
@@ -542,7 +548,7 @@ impl Qwen4 {
         // of 75 positions 107 us a layer for 444, one of 511 680 for 2,975 (an RX 7900 GRE). Other makers' cards keep
         // those until one is measured (KEYHOLE_RELAY_PIECES=1: the relay on any card).
         let relay_pieces = relay && relay_short && std::env::var("KEYHOLE_RELAY_PIECES").map_or(gpu.vendor == 0x1002, |v| v != "0");
-        let delta_pieces = relay_pieces.then(|| both(two, |i| make("delta rule", (k::delta_relay(sets[i].step.number("delta").unwrap_or(4)), delta_constants.clone()))));
+        let delta_pieces = relay_pieces.then(|| both(two, |i| make("delta rule", (k::delta_relay(sets[i].step.number("delta").unwrap_or(4), few_registers), delta_constants.clone()))));
         // Without it: runs of more than one position keep each column of the state in registers: the same bits.
         // A prompt's pieces take their norms eight positions at a time (k::delta_pieces; KEYHOLE_NORMS=0: as a short run).
         let pieces = std::env::var_os("KEYHOLE_NORMS").is_none_or(|v| v != "0");

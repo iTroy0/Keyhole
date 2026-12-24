@@ -10,6 +10,9 @@
 - **Long reads are a little faster past 81,920 tokens** in a context of 262,144 (a layer 2.2% shorter on an RX 7900 GRE, the same bits): the attention over old positions
   goes in bigger parts where what they read fits the card's memory at once
   ([results/reading.md](results/reading.md#past-the-cache-of-old-positions-four-parts-of-a-pieces-attention-as-one-2026-12-24), "Past the cache of old positions").
+- **The RX 7600 and the Radeon 740M to 890M on Windows take the linear attention's delta rule in a form that fits their registers**, with the same bits. AMD's compiler
+  kept part of it in memory there, at every token. How much faster it writes is not known, since nobody has measured it on such a card: `KEYHOLE_DELTA_FEW=0` is the form as it
+  was, to compare ([results/cards.md](results/cards.md#the-delta-rule-for-chips-with-fewer-registers-2026-12-24), "The delta rule for chips with fewer registers").
 
 ## 0.1.26 (2026-12-24)
 

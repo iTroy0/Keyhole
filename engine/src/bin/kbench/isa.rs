@@ -12,6 +12,18 @@ use std::collections::HashMap;
 /// The kernels by name, or a file of WGSL; NAME:FORM an IQ4_NL kernel with its levels found
 /// another way (rewrites::nl_form).
 fn source(name: &str) -> String {
+    // FORM@GROUPS or FORM@GROUPS/few: the delta rule's relay of so many threads a column, one of the four kernels a load
+    // has of it (relay, once, conv, replay), or in the form for few registers.
+    if let Some((form, of)) = name.split_once('@').filter(|n| ["relay", "once", "conv", "replay"].contains(&n.0)) {
+        let (groups, few) = of.strip_suffix("/few").map_or((of, false), |g| (g, true));
+        let groups = groups.parse().expect("2, 4 or 8 threads a column");
+        return match form {
+            "relay" => k::delta_relay_hoisted(groups, few),
+            "once" => k::delta_relay_once(groups, few),
+            "conv" => k::delta_relay_conv(groups, few),
+            _ => k::delta_replay(groups, few),
+        };
+    }
     if let Some((name, form)) = name.split_once(':') {
         return crate::rewrites::nl_form(&source(name), form);
     }
@@ -97,7 +109,7 @@ fn source(name: &str) -> String {
         "attend_class" => k::attend_class(512, 16),
         "attend_join" => k::attend_join(),
         "attend_scores" => k::attend_scores(),
-        "delta_relay" => k::delta_relay(4),
+        "delta_relay" => k::delta_relay(4, false),
         "q8" => k::q8(1, 1),
         "q8_batch" => k::batch(k::q8(k::RB, k::TB), 12352, 2048), // the linear layers' input product of a piece, as qwen4.rs makes it
         "q8_batch_trade" => k::batch_form(k::q8(k::RB, k::TB), 12352, 2048, true), // with its halving by pairs of threads
@@ -127,11 +139,20 @@ pub fn isa(args: &[String]) {
         lang_version: (1, 0),
         flags: naga::back::spv::WriterFlags::LABEL_VARYINGS | naga::back::spv::WriterFlags::FORCE_POINT_SIZE,
         bounds_check_policies: naga::proc::BoundsCheckPolicies { index: Unchecked, buffer: Unchecked, image_load: Unchecked, binding_array: Unchecked },
-        zero_initialize_workgroup_memory: naga::back::spv::ZeroInitializeWorkgroupMemoryMode::Native,
+        // KEYHOLE_CLEAR=0: not zeroed first, as the load has the kernels that write all of theirs before they read it.
+        zero_initialize_workgroup_memory: match keyhole_engine::gpu::Gpu::clears() {
+            true => naga::back::spv::ZeroInitializeWorkgroupMemoryMode::Native,
+            false => naga::back::spv::ZeroInitializeWorkgroupMemoryMode::None,
+        },
         ..Default::default()
     };
     let stage = naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Compute, entry_point: "main".into() };
     let words = naga::back::spv::write_vec(&module, &info, &options, Some(&stage)).expect("SPIR-V");
+    // KBENCH_SPV=FILE: the kernel's SPIR-V into a file, for a compiler of another card, and nothing on this one.
+    if let Some(file) = std::env::var_os("KBENCH_SPV") {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        return std::fs::write(&file, bytes).unwrap_or_else(|e| panic!("{}: {e}", file.to_string_lossy()));
+    }
     let bindings: Vec<vk::DescriptorSetLayoutBinding> = module
         .global_variables
         .iter()
@@ -149,7 +170,7 @@ pub fn isa(args: &[String]) {
         let entry = ash::Entry::load().expect("Vulkan");
         let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
         let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None).expect("an instance");
-        let physical = instance.enumerate_physical_devices().expect("devices").into_iter().find(|&p| instance.get_physical_device_properties(p).device_type == vk::PhysicalDeviceType::DISCRETE_GPU).expect("a discrete GPU");
+        let physical = instance.enumerate_physical_devices().expect("devices").into_iter().max_by_key(|&p| instance.get_physical_device_properties(p).device_type == vk::PhysicalDeviceType::DISCRETE_GPU).expect("a GPU");
         let extensions = [ash::amd::shader_info::NAME.as_ptr()];
         let priorities = [1.0f32];
         let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(0).queue_priorities(&priorities)];
@@ -172,6 +193,22 @@ pub fn isa(args: &[String]) {
         let s = amd.get_shader_info_statistics(pipeline, vk::ShaderStageFlags::COMPUTE).expect("the statistics");
         let r = s.resource_usage;
         eprintln!("{} VGPRs, {} SGPRs, {} bytes of workgroup memory, {} of scratch a thread", r.num_used_vgprs, r.num_used_sgprs, r.lds_usage_size_in_bytes, r.scratch_mem_usage_in_bytes);
+    }
+}
+
+/// `kbench registers`: what every driver here says of its cards' registers, and whether the delta rule is built for few of
+/// them there (`Registers::few`).
+pub fn registers() {
+    // Safety: plain Vulkan calls on an instance made here, which nothing outlives.
+    unsafe {
+        let entry = ash::Entry::load().expect("Vulkan");
+        let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
+        let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None).expect("an instance");
+        for physical in instance.enumerate_physical_devices().expect("devices") {
+            let p = instance.get_physical_device_properties(physical);
+            let r = keyhole_engine::gpu::Registers::of(&instance, physical);
+            println!("{} ({:x}:{:x}): {r:?}: the delta rule {}", p.device_name_as_c_str().unwrap_or_default().to_string_lossy(), p.vendor_id, p.device_id, if k::delta_few_wanted(r) { "for few registers" } else { "as on an RX 7900 GRE" });
+        }
     }
 }
 

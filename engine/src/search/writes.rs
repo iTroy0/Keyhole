@@ -700,7 +700,8 @@ impl Bench<'_, '_> {
         let (out, saved) = (self.floats(8 * values * DK), self.floats(8 * values * (2 * DK + 2)));
         let constants: Constants = vec![("KEYS", f(keys)), ("VALUES", f(values)), ("EPS", 1e-6), ("SCALE", (1.0 / (DK as f64).sqrt()) as f32 as f64), ("ROW", f(row)), ("COPIES", 2.0), ("SLOT_OF", 8.0)];
         let most = crate::tune::limits(gpu).max_compute_invocations_per_workgroup as usize;
-        let way = |groups: usize| -> Vec<Dispatch> { vec![(k::delta_relay_once(groups), constants.clone(), (values as u32, 1, 1))] };
+        let few = k::delta_few_wanted(gpu.registers);
+        let way = |groups: usize| -> Vec<Dispatch> { vec![(k::delta_relay_once(groups, few), constants.clone(), (values as u32, 1, 1))] };
         let shaped = |s: &str, _: usize| -> Option<Vec<Dispatch>> { s.parse::<usize>().ok().filter(|n| [2, 4, 8].contains(n) && n * DK <= most).map(way) };
         let tried = |_: usize| -> Vec<String> { [2usize, 8].iter().filter(|n| **n * DK <= most).map(|n| n.to_string()).collect() };
         let binds = |b: &Bind| -> Vec<Buffer> {

@@ -18,16 +18,19 @@ pub struct Dims {
     pub heads: usize,
     pub kv: usize,
     pub blocks: usize,
+    /// The card's delta rule is built for few registers (qwen4_kernels `delta_few_wanted`): the card's, not the model's.
+    pub few: bool,
 }
 
 impl Dims {
     /// A model's, from its header. The indexer's blocks are the file's own budget's, also where a load is given another
     /// (--top-k): the hash says whether this engine's kernel changed, and a budget changes no shape a tune names.
-    pub fn of(g: &crate::gguf::Gguf) -> Dims {
+    /// `registers`: of the card the tune is for.
+    pub fn of(g: &crate::gguf::Gguf, registers: crate::gpu::Registers) -> Dims {
         let int = |name: &str| g.ints.get(&format!("qwen4exp.{name}")).copied().unwrap_or(0) as usize;
         let d = g.tensors.get("token_embd.weight").map_or(0, |t| t.dims[0] as usize);
         let ff = g.tensors.get("blk.0.ffn_gate_exps.weight").map_or(0, |t| t.dims[1] as usize);
-        Dims { d, ff, heads: int("attention.head_count"), kv: int("attention.head_count_kv"), blocks: int("attention.indexer.top_k") / 4 }
+        Dims { d, ff, heads: int("attention.head_count"), kv: int("attention.head_count_kv"), blocks: int("attention.indexer.top_k") / 4, few: k::delta_few_wanted(registers) }
     }
 }
 
@@ -142,10 +145,10 @@ fn step(d: &Dims, entry: &str) -> Option<String> {
             }
         }
         "delta" => {
-            text += &(k::delta_relay(4) + &k::delta_relay_once(4));
+            text += &(k::delta_relay(4, d.few) + &k::delta_relay_once(4, d.few));
             if !built {
                 let groups: usize = shape.parse().ok()?;
-                text += &(k::delta_relay(groups) + &k::delta_relay_once(groups));
+                text += &(k::delta_relay(groups, d.few) + &k::delta_relay_once(groups, d.few));
             }
         }
         "chain" => text += entry, // how a chain's draft steps are recorded (calls.rs), not a kernel's source
@@ -281,7 +284,7 @@ mod tests {
     /// Every entry of the cards' own sets has a hash, the same each time; the shape and the length count in it.
     #[test]
     fn every_entry_of_the_cards_sets_has_a_hash() {
-        let d = Dims { d: 2048, ff: 512, heads: 16, kv: 2, blocks: 512 };
+        let d = Dims { d: 2048, ff: 512, heads: 16, kv: 2, blocks: 512, few: false };
         let kinds = [[Kq::Iq4xs, Kq::Iq4xs, Kq::Q4k]];
         for vendor in [0x1002, 0x10DE] {
             let step: crate::step_shapes::Shapes = crate::step_shapes::of_card(vendor).parse().unwrap();
@@ -306,6 +309,10 @@ mod tests {
         assert_ne!(hash(&d, Part::Step, "class:16x2=1a16"), hash(&d, Part::Step, "class:16x2=1a16e"));
         assert!(hash(&d, Part::Step, "q5k:12288x2048@8=m8x1x1024/w16").is_some());
         assert_ne!(hash(&d, Part::Step, "q8:260x8192@2=1x1a4"), hash(&d, Part::Step, "q8:260x8192@4=1x1a4"));
+        // On a card of few registers the delta rule's kernels are others, and a tune made before they were is of others.
+        let few = Dims { few: true, ..d };
+        assert_ne!(hash(&d, Part::Step, "delta=8"), hash(&few, Part::Step, "delta=8"));
+        assert_eq!(hash(&d, Part::Step, "scores:16x2=4"), hash(&few, Part::Step, "scores:16x2=4"));
         assert!(hash(&d, Part::Step, "nothing=1").is_none() && hash(&d, Part::Kq, "in:q7=32x1").is_none());
     }
 }

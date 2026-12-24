@@ -211,13 +211,14 @@ pub fn driver_of(info: &wgpu::AdapterInfo) -> String {
 }
 
 /// The card the engine would open (Gpu::new's choice, gpu::chosen_adapter), as a load knows it once it is open (its
-/// subgroups too, gpu::wave_of), and its limits (`limits`), without opening it: for `inspect` and `engine tune`.
-pub fn card() -> Option<(Card, wgpu::Limits)> {
+/// subgroups too, gpu::wave_of), its limits (`limits`) and what its driver says of its registers, without opening it: for
+/// `inspect` and `engine tune`.
+pub fn card() -> Option<(Card, wgpu::Limits, crate::gpu::Registers)> {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
     let adapter = crate::gpu::chosen_adapter(&instance)?;
     let info = adapter.get_info();
     let card = seam(Card { name: info.name.clone(), vendor: info.vendor, device: info.device, driver: driver_of(&info), subgroups: crate::gpu::wave_of(&adapter) });
-    Some((card, seam_limits(adapter.limits())))
+    Some((card, seam_limits(adapter.limits()), crate::gpu::Registers::of_adapter(&adapter)?))
 }
 
 /// A card family with a built-in set: the cards of these PCI device numbers, and where the numbers come from. Only cards
@@ -390,8 +391,8 @@ pub fn for_load(card: &Card, g: &Gguf, kinds: &[[Kq; 3]], limits: &wgpu::Limits,
 /// What `inspect` says of a tune: what a load of the file of header `g` would take on this PC's card, without opening it
 /// (`card`), the state and the line included; an error where a switch names shapes it cannot take. None without a card.
 pub fn inspected(g: &Gguf) -> Option<Result<Chosen, String>> {
-    let (card, limits) = card()?;
-    let (kinds, dims) = (kinds_of(g), sources::Dims::of(g));
+    let (card, limits, registers) = card()?;
+    let (kinds, dims) = (kinds_of(g), sources::Dims::of(g, registers));
     let env = |name: &str| std::env::var(name).ok();
     let (entries, unread) = entries_of(&env);
     let chosen = layered(&card, &signature(g), &kinds, &limits, &|part, entry| sources::hash(&dims, part, entry), &entries, &env, &file::stopped, untunable(g, &kinds).is_none());

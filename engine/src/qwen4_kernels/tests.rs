@@ -36,6 +36,60 @@ fn uniform(gpu: &Gpu, at: usize, count: usize) -> Buffer {
     b
 }
 
+/// The delta rule's relay for few registers (delta.rs `hoisted`): every word of the output and of each copy of the state that
+/// DELTA leaves, by 2, 4 and 8 threads a column, for runs within a chunk of eight positions and past one; then, of a run that
+/// writes one copy, `delta_relay_once`'s as the relay is elsewhere, what a replay reads included, and `delta_replay`'s after
+/// each number of positions kept. The convolution in it (`delta_relay_conv`) is `kbench rewrites delta`'s.
+#[test]
+fn the_delta_rule_for_few_registers_has_its_words() {
+    let Some(gpu) = Gpu::of_a_test() else { return };
+    let (keys, values, dk, copies) = (2usize, 4usize, 128usize, 3usize);
+    let channels = (2 * keys + values) * dk;
+    let (row, one) = (channels + values * dk + 2 * values, values * dk * dk);
+    let scaled = |count: usize, seed: u64, scale: f32| -> Vec<f32> { numbers(count, seed).iter().map(|v| v * scale).collect() };
+    let below: Vec<f32> = numbers(values, 3).iter().map(|v| -v.abs() - 0.1).collect();
+    let (u, p) = (gpu.weights(bytes(&numbers(11 * channels, 1))), gpu.weights(bytes(&numbers(11 * row, 2))));
+    let (a_neg, dt, gamma) = (gpu.weights(bytes(&below)), gpu.weights(bytes(&numbers(values, 4))), gpu.weights(bytes(&numbers(dk, 5))));
+    let start = scaled(copies * one, 6, 0.1);
+    let constants = |copies: usize| [("KEYS", keys as f64), ("VALUES", values as f64), ("EPS", 1e-6), ("SCALE", (1.0 / (dk as f64).sqrt()) as f32 as f64), ("ROW", row as f64), ("COPIES", copies as f64)];
+    let words = |v: Vec<f32>| -> Vec<u32> { v.iter().map(|x| x.to_bits()).collect() };
+    let read = |b: &Buffer, len: usize| crate::search::bench::read_back(&gpu, &[], b, len);
+    for count in [1usize, 3, 8, 11] {
+        let at = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        gpu.queue.write_buffer(&at, 0, &run(0, count, 0, 1));
+        let len = count * values * dk;
+        let go = |source: &str, copies: usize, saved: Option<&Buffer>| {
+            let kernel = gpu.kernel(source, &constants(copies));
+            let (state, out) = (gpu.weights(bytes(&start[..copies * one])), gpu.storage(len as u64 * 4));
+            let buffers = [&[&at, &u, &p, &a_neg, &dt, &gamma, &state, &out][..], &saved.into_iter().collect::<Vec<_>>()].concat();
+            let got = words(once(&gpu, &kernel, &buffers, (values as u32, 1, 1), &out, len));
+            (got, read(&state, copies * one), state)
+        };
+        let want = go(&delta(), copies, None);
+        assert!(want.0.iter().any(|&w| w != 0) && want.0.iter().all(|&w| f32::from_bits(w).is_finite()));
+        for groups in [2usize, 4, 8] {
+            let got = go(&delta_relay_hoisted(groups, true), copies, None);
+            assert!(got.0 == want.0 && got.1 == want.1, "{groups} threads a column, {count} positions");
+        }
+        if !(2..=8).contains(&count) {
+            continue;
+        }
+        let room = 8 * values * (2 * dk + 2);
+        let saved = [false, true].map(|_| gpu.weights(&vec![0u8; room * 4]));
+        let [then, now] = [false, true].map(|few| go(&delta_relay_once(4, few), 2, Some(&saved[few as usize])));
+        assert!(then.0 == want.0 && now.0 == want.0 && then.1 == now.1 && read(&saved[0], room) == read(&saved[1], room), "one copy, {count} positions");
+        for kept in 1..count {
+            let from = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+            gpu.queue.write_buffer(&from, 0, &run(0, kept, 0, 1)); // from copy 1 into copy 0
+            let [then, now] = [(false, &then.2), (true, &now.2)].map(|(few, state)| {
+                let kernel = gpu.kernel(&delta_replay(4, few), &constants(2));
+                words(once(&gpu, &kernel, &[&from, &saved[few as usize], state], (values as u32, 1, 1), state, 2 * one))
+            });
+            assert!(then == now, "{kept} of {count} positions walked again");
+        }
+    }
+}
+
 #[test]
 fn every_kernel_compiles() {
     let Some(gpu) = Gpu::of_a_test() else { return };
@@ -71,7 +125,7 @@ fn every_kernel_compiles() {
         (conv(), &[("CHANNELS", 10240.0), ("ROW", 16480.0)]),
         (delta(), &[("KEYS", 16.0), ("VALUES", 48.0), ("EPS", 1e-6), ("SCALE", 0.0883883476), ("ROW", 16480.0)]),
         (delta_runs(), &[("KEYS", 16.0), ("VALUES", 48.0), ("EPS", 1e-6), ("SCALE", 0.0883883476), ("ROW", 16480.0)]),
-        (delta_relay(4), &[("KEYS", 16.0), ("VALUES", 48.0), ("EPS", 1e-6), ("SCALE", 0.0883883476), ("ROW", 16480.0)]),
+        (delta_relay(4, false), &[("KEYS", 16.0), ("VALUES", 48.0), ("EPS", 1e-6), ("SCALE", 0.0883883476), ("ROW", 16480.0)]),
         (delta_relay_each(4), &[("KEYS", 16.0), ("VALUES", 48.0), ("EPS", 1e-6), ("SCALE", 0.0883883476), ("ROW", 16480.0)]),
         (delta_chunk_prep(), &[("KEYS", 16.0), ("VALUES", 48.0), ("EPS", 1e-6), ("SCALE", 0.0883883476), ("ROW", 16480.0)]),
         (delta_chunk_walk(), &[("KEYS", 16.0), ("VALUES", 48.0), ("EPS", 1e-6), ("SCALE", 0.0883883476), ("ROW", 16480.0)]),

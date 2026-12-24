@@ -89,6 +89,9 @@ pub struct Gpu {
     pub device_id: u32,
     /// The driver as Vulkan names it and its version, as the driver says it (crate::tune: a tune is for one driver).
     pub driver: String,
+    /// What the driver says of the card's registers: whether the delta rule is built for few of them (qwen4_kernels
+    /// `delta_few_wanted`).
+    pub registers: Registers,
     raw: ash::Device,
     memory: vk::PhysicalDeviceMemoryProperties,
     instance: ash::Instance,
@@ -539,6 +542,64 @@ pub fn chosen_adapter(instance: &wgpu::Instance) -> Option<wgpu::Adapter> {
     adapters.max_by_key(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu)
 }
 
+/// What a card's driver says that decides how many registers its compiler gives a thread (`Registers::few`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Registers {
+    pub driver: vk::DriverId,
+    /// The vector registers of a SIMD, each of 32 threads (VK_AMD_shader_core_properties); 0 where the driver does not say.
+    pub simd: u32,
+    /// Signed by unsigned bytes in one dot product: of AMD's chips those from RDNA3 on.
+    pub mixed_dot: bool,
+}
+
+impl Registers {
+    /// Of the card of `adapter`; None where it is not Vulkan's.
+    pub fn of_adapter(adapter: &wgpu::Adapter) -> Option<Registers> {
+        unsafe { adapter.as_hal::<Vulkan, _, _>(|a| a.map(|a| Registers::of(a.shared_instance().raw_instance(), a.raw_physical_device()))) }
+    }
+
+    /// Of the card `physical`, whose device need not be open.
+    pub fn of(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Registers {
+        let has = |name: &std::ffi::CStr| unsafe { instance.enumerate_device_extension_properties(physical) }.is_ok_and(|all| all.iter().any(|e| e.extension_name_as_c_str() == Ok(name)));
+        let new = unsafe { instance.get_physical_device_properties(physical) }.api_version >= vk::API_VERSION_1_3;
+        let (mut driver, mut dot, mut core) = (vk::PhysicalDeviceDriverProperties::default(), vk::PhysicalDeviceShaderIntegerDotProductProperties::default(), vk::PhysicalDeviceShaderCorePropertiesAMD::default());
+        let mut asked = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+        if new {
+            asked = asked.push_next(&mut dot);
+        }
+        if has(ash::amd::shader_core_properties::NAME) {
+            asked = asked.push_next(&mut core);
+        }
+        unsafe { instance.get_physical_device_properties2(physical, &mut asked) };
+        Registers { driver: driver.driver_id, simd: core.vgprs_per_simd, mixed_dot: dot.integer_dot_product4x8_bit_packed_mixed_signedness_accelerated == vk::TRUE }
+    }
+
+    /// Whether a kernel of many threads and registers is to be written for few of them: AMD's own compiler on a chip from
+    /// RDNA3 on with fewer than the 1,536 a SIMD that Navi 31 and 32, Strix Halo and RDNA4 have (1,024 on the RX 7600 and
+    /// the Radeon 740M to 890M). That compiler keeps in memory what does not fit (results/cards.md, "The engine's kernels
+    /// on other Radeon chips, by AMD's compiler"). Not where the driver does not say how many there are; not on RDNA2,
+    /// which has 1,024 too and was not looked at (it has no such dot product); and not with Mesa's driver on Linux,
+    /// another compiler, by which those chips' tunes were made with the kernels as they are.
+    pub fn few(&self) -> bool {
+        matches!(self.driver, vk::DriverId::AMD_PROPRIETARY | vk::DriverId::AMD_OPEN_SOURCE) && self.mixed_dot && (1..1536).contains(&self.simd)
+    }
+}
+
+#[cfg(test)]
+mod registers_tests {
+    use super::*;
+
+    /// Which cards take a kernel written for few registers unasked.
+    #[test]
+    fn the_cards_of_few_registers() {
+        let of = |driver, simd, mixed_dot| Registers { driver, simd, mixed_dot }.few();
+        let (windows, open, mesa) = (vk::DriverId::AMD_PROPRIETARY, vk::DriverId::AMD_OPEN_SOURCE, vk::DriverId::MESA_RADV);
+        // The RX 7600's and a 780M's chips; an RX 7900 GRE as its driver has it; RDNA2; a driver that does not say; Mesa.
+        assert_eq!([of(windows, 1024, true), of(open, 1024, true)], [true; 2]);
+        assert_eq!([of(windows, 1536, true), of(windows, 1024, false), of(windows, 0, true), of(mesa, 1024, true), of(vk::DriverId::NVIDIA_PROPRIETARY, 0, true)], [false; 5]);
+    }
+}
+
 /// Whether the engine asks `adapter`'s device for subgroup operations, for the kernels that pass values among a
 /// subgroup's threads (kquant_wide.rs, step_shapes.rs). With the feature on, wgpu leaves every kernel's subgroup size to
 /// the driver, which may then choose another than it does without: so they are on where it has one size alone, NVIDIA's
@@ -723,7 +784,7 @@ impl Gpu {
         };
         let held = held.then(|| Held::new(&instance, physical)).flatten();
         let driver = crate::tune::driver_of(&adapter.get_info());
-        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first, reels };
+        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, registers: Registers::of(&instance, physical), integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first, reels };
         // The matrix units' kernels are written for two kinds of subgroups (crate::mma::Units: AMD's
         // 64 threads each holding 4 components of a 16 x 16 matrix, NVIDIA's 32 holding 8) and write NaN
         // on others: where the probe finds other subgroups (another vendor's GPU or driver), the engine

@@ -1073,7 +1073,7 @@ fn delta_bits(gpu: &Gpu) -> bool {
             };
             let (want_out, want_state, ms) = run(&k::delta());
             print!("delta rule, {count} positions, {copies} copies: DELTA {ms:.2} ms");
-            for (name, source) in [("held (delta_runs)", k::delta_runs()), ("by chunks of 8 (delta_pieces)", k::delta_pieces()), ("by chunks of 8 alone (delta_chunks, for runs past 8)", k::delta_chunks()), ("the state asked for first", crate::gpu2::delta_fetch(&k::delta())), ("relay of 4, a position at a time", k::delta_relay_each(4)), ("relay of 2", k::delta_relay_hoisted(2)), ("relay of 4", k::delta_relay_hoisted(4)), ("relay of 8", k::delta_relay_hoisted(8))] {
+            for (name, source) in [("held (delta_runs)", k::delta_runs()), ("by chunks of 8 (delta_pieces)", k::delta_pieces()), ("by chunks of 8 alone (delta_chunks, for runs past 8)", k::delta_chunks()), ("the state asked for first", crate::gpu2::delta_fetch(&k::delta())), ("relay of 4, a position at a time", k::delta_relay_each(4)), ("relay of 2", k::delta_relay_hoisted(2, false)), ("relay of 4", k::delta_relay_hoisted(4, false)), ("relay of 8", k::delta_relay_hoisted(8, false)), ("relay of 2 for few registers", k::delta_relay_hoisted(2, true)), ("relay of 4 for few registers", k::delta_relay_hoisted(4, true)), ("relay of 8 for few registers", k::delta_relay_hoisted(8, true))] {
                 let (out, state, ms) = run(&source);
                 let (differ_out, differ_state) = (out.iter().zip(&want_out).filter(|(a, b)| a != b).count(), state.iter().zip(&want_state).filter(|(a, b)| a != b).count());
                 print!("; {name} {ms:.2} ms, {differ_out} of {} words of the output and {differ_state} of {} of the state differ", want_out.len(), want_state.len());
@@ -1097,23 +1097,25 @@ fn delta_bits(gpu: &Gpu) -> bool {
                     gpu.wait();
                 };
                 let two = [&constants[..5], &[("COPIES", 2.0), ("SLOT_OF", copies as f64)]].concat();
-                let (once, replay) = (gpu.kernel(&k::delta_relay_once(4), &two), gpu.kernel(&k::delta_replay(4), &two));
                 let held: Vec<u8> = [vec![0u32; one], start[slot * one..][..one].to_vec()].concat().iter().flat_map(|w| w.to_le_bytes()).collect();
-                let (state, out, saved, pp) = (gpu.weights(&held), gpu.storage((count * values * dk * 4) as u64), gpu.storage((8 * values * (2 * dk + 2) * 4) as u64), gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST));
-                gpu.queue.write_buffer(&pp, 0, &k::run(0, count, 0, slot + copies));
-                submit(&once, &gpu.bind(&once, &[&pp, &u, &p, &a_neg, &dt, &gamma, &state, &out, &saved]));
-                let want = |kept: usize| &want_state[k::ring(slot, count, kept, copies) % copies * one..][..one];
-                let (out, got) = (words(gpu, &out), words(gpu, &state));
-                let differ_out = out.iter().zip(&want_out).filter(|(a, b)| a != b).count();
-                let mut differ_state = got[..one].iter().zip(want(count)).filter(|(a, b)| a != b).count() + got[one..].iter().zip(&start[slot * one..][..one]).filter(|(a, b)| a != b).count();
-                for kept in 1..count {
-                    let rp = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
-                    gpu.queue.write_buffer(&rp, 0, &k::run(0, kept, 0, 1));
-                    submit(&replay, &gpu.bind(&replay, &[&rp, &saved, &state]));
-                    differ_state += words(gpu, &state)[..one].iter().zip(want(kept)).filter(|(a, b)| a != b).count();
+                for few in [false, true] {
+                    let (once, replay) = (gpu.kernel(&k::delta_relay_once(4, few), &two), gpu.kernel(&k::delta_replay(4, few), &two));
+                    let (state, out, saved, pp) = (gpu.weights(&held), gpu.storage((count * values * dk * 4) as u64), gpu.storage((8 * values * (2 * dk + 2) * 4) as u64), gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST));
+                    gpu.queue.write_buffer(&pp, 0, &k::run(0, count, 0, slot + copies));
+                    submit(&once, &gpu.bind(&once, &[&pp, &u, &p, &a_neg, &dt, &gamma, &state, &out, &saved]));
+                    let want = |kept: usize| &want_state[k::ring(slot, count, kept, copies) % copies * one..][..one];
+                    let (out, got) = (words(gpu, &out), words(gpu, &state));
+                    let differ_out = out.iter().zip(&want_out).filter(|(a, b)| a != b).count();
+                    let mut differ_state = got[..one].iter().zip(want(count)).filter(|(a, b)| a != b).count() + got[one..].iter().zip(&start[slot * one..][..one]).filter(|(a, b)| a != b).count();
+                    for kept in 1..count {
+                        let rp = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+                        gpu.queue.write_buffer(&rp, 0, &k::run(0, kept, 0, 1));
+                        submit(&replay, &gpu.bind(&replay, &[&rp, &saved, &state]));
+                        differ_state += words(gpu, &state)[..one].iter().zip(want(kept)).filter(|(a, b)| a != b).count();
+                    }
+                    print!("; one copy a run in two and its kept positions walked again{}: {differ_out} of {} words of the output and {differ_state} of {} of the states differ", if few { ", for few registers" } else { "" }, want_out.len(), (count + 1) * one);
+                    all_same &= differ_out == 0 && differ_state == 0;
                 }
-                print!("; one copy a run in two and its kept positions walked again: {differ_out} of {} words of the output and {differ_state} of {} of the states differ", want_out.len(), (count + 1) * one);
-                all_same &= differ_out == 0 && differ_state == 0;
             }
             println!();
         }
@@ -1140,9 +1142,9 @@ fn delta_conv_bits(gpu: &Gpu) -> bool {
     let once = [("KEYS", keys as f64), ("VALUES", values as f64), ("EPS", 1e-6), ("SCALE", (1.0 / (dk as f64).sqrt()) as f32 as f64), ("ROW", row as f64), ("COPIES", 2.0), ("SLOT_OF", copies as f64)];
     let conv = gpu.kernel(&conv_unfused(), &[("CHANNELS", channels as f64), ("ROW", row as f64), ("COPIES", copies as f64)]);
     let mut all_same = true;
-    for groups in [2usize, 4, 8] {
-        let two = gpu.kernel(&k::delta_relay_once(groups), &once);
-        let one = gpu.kernel(&k::delta_relay_conv(groups), &[&once[..], &[("WINDOWS", copies as f64)]].concat());
+    for (groups, few) in [2usize, 4, 8].into_iter().flat_map(|g| [(g, false), (g, true)]) {
+        let two = gpu.kernel(&k::delta_relay_once(groups, few), &once);
+        let one = gpu.kernel(&k::delta_relay_conv(groups, few), &[&once[..], &[("WINDOWS", copies as f64)]].concat());
         for count in 1..=8usize {
             let mut differ = [0usize; 4];
             for (slot, held) in [(0usize, 0usize), (3, 1), (8, 0)] {
@@ -1182,7 +1184,7 @@ fn delta_conv_bits(gpu: &Gpu) -> bool {
                 let (want, got) = (run(false), run(true));
                 (0..4).for_each(|i| differ[i] += want[i].iter().zip(&got[i]).filter(|(a, b)| a != b).count());
             }
-            println!("the convolution in the delta rule, {groups} threads a column, {count} positions from three copies: {} words of the output, {} of the state, {} of what a replay reads and {} of the window differ", differ[0], differ[1], differ[2], differ[3]);
+            println!("the convolution in the delta rule, {groups} threads a column{}, {count} positions from three copies: {} words of the output, {} of the state, {} of what a replay reads and {} of the window differ", if few { " for few registers" } else { "" }, differ[0], differ[1], differ[2], differ[3]);
             all_same &= differ == [0; 4];
         }
     }

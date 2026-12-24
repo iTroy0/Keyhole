@@ -35,7 +35,7 @@ mod joined; // two products' kernels as one
 pub use products::{q8, ahead, iq4, q4_0, q4, mixer_up, mixer_up_bf16, levels_shared};
 use products::{F32_WALK, BF16_WALK, product};
 pub use mixer::{after_moe, after_mixer, after_moe_at, after_mixer_at, back_from, head_in, lowrank, combine};
-pub use delta::{conv, conv_long, conv_ring, delta, delta_held, delta_runs, delta_pieces, delta_chunks, delta_relay, delta_relay_each, delta_relay_hoisted, delta_relay_conv, delta_relay_once, delta_replay};
+pub use delta::{conv, conv_long, conv_ring, delta, delta_held, delta_runs, delta_pieces, delta_chunks, delta_relay, delta_relay_each, delta_relay_hoisted, delta_relay_conv, delta_relay_once, delta_replay, delta_few_wanted};
 pub use delta_chunk::{DELTA_CHUNK, DELTA_BLOCK, delta_chunk_room, delta_chunk_prep, delta_chunk_prep_staged, delta_chunk_walk, delta_chunk_walk_mixed, delta_chunk_norm};
 pub use attention::{prep, attend, attend_scores, attend_groups, attend_group, attend_class, attend_join, kv16};
 pub use attend16::{attend16, attend16_fits, attend16_wanted};

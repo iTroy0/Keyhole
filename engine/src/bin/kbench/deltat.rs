@@ -2,7 +2,8 @@
 //!
 //!   kbench deltat [ROUNDS] [FORM ...]    runs of 1 to 511 positions at Qwen4-35B-A3B's sizes (16 key heads, 32 value heads,
 //!                                        two copies of the state): chunks (delta_chunks), pieces, runs, relay2, relay4,
-//!                                        relay8 (delta_relay_hoisted), each2, each4, each8 (delta_relay_each), or a file of
+//!                                        relay8 (delta_relay_hoisted), few2, few4, few8 (the same for few registers),
+//!                                        each2, each4, each8 (delta_relay_each), or a file of
 //!                                        WGSL with delta's constants and bindings; with none given, chunks, runs and the
 //!                                        relays. us a run, the median of ROUNDS, and whether every word of the output and
 //!                                        of the state is the first form's.
@@ -49,9 +50,12 @@ pub fn run(rounds: usize, asked: &[String]) {
                 "chunks" => k::delta_chunks(),
                 "pieces" => k::delta_pieces(),
                 "runs" => k::delta_runs(),
-                "relay2" => k::delta_relay_hoisted(2),
-                "relay4" => k::delta_relay_hoisted(4),
-                "relay8" => k::delta_relay_hoisted(8),
+                "relay2" => k::delta_relay_hoisted(2, false),
+                "relay4" => k::delta_relay_hoisted(4, false),
+                "relay8" => k::delta_relay_hoisted(8, false),
+                "few2" => k::delta_relay_hoisted(2, true),
+                "few4" => k::delta_relay_hoisted(4, true),
+                "few8" => k::delta_relay_hoisted(8, true),
                 "each2" => k::delta_relay_each(2),
                 "each4" => k::delta_relay_each(4),
                 "each8" => k::delta_relay_each(8),

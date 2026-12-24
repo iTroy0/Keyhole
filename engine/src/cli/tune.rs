@@ -148,7 +148,8 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
     let began = std::time::SystemTime::now();
     let g = header(model)?;
     let signature = tune::signature(&g);
-    let (card, limits) = tune::card().ok_or_else(|| io::Error::other("no Vulkan GPU adapter found"))?;
+    let (card, limits, registers) = tune::card().ok_or_else(|| io::Error::other("no Vulkan GPU adapter found"))?;
+    let dims = tune::sources::Dims::of(&g, registers);
     let check = args.iter().any(|a| a == "--check");
     let name = keyhole_engine::sources::display_name(model);
     if args.iter().any(|a| a == "--forget") {
@@ -214,7 +215,6 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
                 return Ok(());
             }
             // As a load takes them: the entries whose kernels' sources are as they were.
-            let dims = tune::sources::Dims::of(&g);
             let over: Vec<(Part, String)> = entry.entries.iter().filter(|e| tune::sources::hash(&dims, e.0, &e.1).as_deref() == Some(e.2.as_str())).map(|e| (e.0, e.1.clone())).collect();
             (over, None, Some(entry))
         }
@@ -231,7 +231,7 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
             }
             // Nothing beat the defaults in the search: they are best here, by the search alone.
             None => {
-                let (state, note) = save(&card_of(&found, &card), defaults_of(&found).unwrap_or_else(|| defaults_now.clone()), &signature, model, State::Checked, vec![], &Judgment::default(), [0; 3], &g, false)?;
+                let (state, note) = save(&card_of(&found, &card), defaults_of(&found).unwrap_or_else(|| defaults_now.clone()), &signature, model, State::Checked, vec![], &Judgment::default(), [0; 3], &dims, false)?;
                 (state, with_note("the search found no shape clearly faster than the defaults: the defaults are best here".to_string(), note))
             }
         };
@@ -271,11 +271,11 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
     };
     let (state, said) = match decision.state {
         State::Tuned if !kept.is_empty() => {
-            let (state, note) = save(&saved_card, defaults, &signature, model, State::Tuned, kept.clone(), &judgment, counts, &g, !check)?;
+            let (state, note) = save(&saved_card, defaults, &signature, model, State::Tuned, kept.clone(), &judgment, counts, &dims, !check)?;
             (state, with_note(decision.said, note))
         }
         State::Tuned | State::Checked => {
-            let (state, note) = save(&saved_card, defaults, &signature, model, State::Checked, vec![], &judgment, counts, &g, false)?;
+            let (state, note) = save(&saved_card, defaults, &signature, model, State::Checked, vec![], &judgment, counts, &dims, false)?;
             (state, with_note(decision.said, note))
         }
         _ => ("none", decision.said),
@@ -498,10 +498,9 @@ fn defaults_of(part: &Option<Json>) -> Option<[String; 5]> {
 /// word, and the file's note (file::update). `fresh`: a new tune, whose first load runs it once before its crash marker
 /// goes (a check that passes is no new tune).
 #[allow(clippy::too_many_arguments)]
-fn save(card: &Card, defaults: [String; 5], signature: &str, model: &Path, state: State, kept: Vec<(Part, String)>, judged: &Judgment, [passes, pieces, long_pieces]: [usize; 3], g: &keyhole_engine::gguf::Gguf, fresh: bool) -> io::Result<(&'static str, Option<String>)> {
-    let dims = tune::sources::Dims::of(g);
+fn save(card: &Card, defaults: [String; 5], signature: &str, model: &Path, state: State, kept: Vec<(Part, String)>, judged: &Judgment, [passes, pieces, long_pieces]: [usize; 3], dims: &tune::sources::Dims, fresh: bool) -> io::Result<(&'static str, Option<String>)> {
     let entries = kept.into_iter().map(|(part, entry)| {
-        let hash = tune::sources::hash(&dims, part, &entry).unwrap_or_default();
+        let hash = tune::sources::hash(dims, part, &entry).unwrap_or_default();
         (part, entry, hash)
     });
     let entry = Entry {

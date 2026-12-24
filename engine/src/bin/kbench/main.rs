@@ -91,7 +91,9 @@
 //!   kbench deltat [ROUNDS] [FORM ...]   the delta rule of a layer in each of its forms, runs of 1 to 511 positions, on the GPU's clock (deltat.rs)
 //!   kbench bfrows MODEL [ROUNDS] [SHAPE ...]   a batch's products of bf16 rows (the router, the indexer) in the read's shapes against the kernel as built (bfrows.rs)
 //!   kbench walk [COUNT] [ROUNDS] [FORMS...]   a long piece's delta rule by chunks, the prep and the walk by form, every word against main's (walk.rs)
-//!   kbench isa KERNEL [CONSTANT=VALUE ...]   a kernel's machine code as the driver compiles it, through VK_AMD_shader_info (isa.rs)
+//!   kbench isa KERNEL [CONSTANT=VALUE ...]   a kernel's machine code as the driver compiles it, through VK_AMD_shader_info (isa.rs);
+//!                                        with KBENCH_SPV=FILE its SPIR-V into a file instead, for another card's compiler, with no GPU
+//!   kbench registers                    what the driver says of the card's registers, and which delta rule it takes by that (isa.rs)
 //!   kbench stats                        what the driver counts of the K-quants' and Q8_0's kernels as it compiled them (isa.rs)
 //!
 //! Switches for the model the step commands build (the kernels before a rewrite are kept here,
@@ -368,6 +370,7 @@ fn main() {
         Some("deltat") => deltat::run(num(1, 7), args.get(2..).unwrap_or(&[])),
         Some("bfrows") => bfrows::bfrows(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("isa") => isa::isa(&args[1..]),
+        Some("registers") => isa::registers(),
         Some("stats") => isa::stats(),
         Some("isascan") => isa::scan(std::path::Path::new(&args[1])),
         Some("scratchring") => cmdmem::scratch_ring(),
@@ -389,6 +392,10 @@ fn main() {
     let num = |i: usize, default: usize| args.get(i).map_or(default, |a| a.parse().expect("a number"));
     match args.first().map(|s| s.as_str()) {
         Some("card") => card::card(),
+        Some("deltat") => deltat::run(num(1, 7), args.get(2..).unwrap_or(&[])),
+        Some("isa") => isa::isa(&args[1..]),
+        Some("registers") => isa::registers(),
+        Some("rewrites") => rewrites::all(&args[1..]),
         Some("kqwide") => wide::wide(std::path::Path::new(&args[1]), num(2, 9), args.get(3..).unwrap_or(&[])),
         Some("reads") => reads::reads(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("writes") => writes::writes(&args[1..]),

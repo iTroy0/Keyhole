@@ -431,36 +431,88 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 /// rewrites delta`). A layer of Qwen4-35B-A3B (`kbench deltat`, an RX 7900 GRE, us): runs of 1, 2,
 /// 4, 5 and 8 positions 8.5, 11.6, 13.6, 14.9 and 17.7 (8.8, 12.7, 16.2, 19.6 and 24.8 in another
 /// sitting with two relays a position and chunks of four, as it was); a piece of 75 107 and one of
-/// 511 680, for 444 and 2,975 in `delta_chunks`. KEYHOLE_HOIST=0: `delta_relay_each`.
-pub fn delta_relay(groups: usize) -> String {
+/// 511 680, for 444 and 2,975 in `delta_chunks`. KEYHOLE_HOIST=0: `delta_relay_each`. `few`: `hoisted`'s.
+pub fn delta_relay(groups: usize, few: bool) -> String {
     match std::env::var_os("KEYHOLE_HOIST").is_none_or(|v| v != "0") {
-        true => delta_relay_hoisted(groups),
+        true => delta_relay_hoisted(groups, few),
         false => delta_relay_each(groups),
     }
 }
 
 /// `delta_relay` as it is built (KEYHOLE_HOIST unread), for kbench to set the two side by side.
-pub fn delta_relay_hoisted(groups: usize) -> String {
-    hoisted(groups, true)
+pub fn delta_relay_hoisted(groups: usize, few: bool) -> String {
+    hoisted(groups, true, few)
+}
+
+/// Whether the relay's kernels are built for few registers (`hoisted`) on a card of `registers`: where they would run out
+/// of them (`Registers::few`). KEYHOLE_DELTA_FEW=0, 1: on no card, on any.
+pub fn delta_few_wanted(registers: crate::gpu::Registers) -> bool {
+    match std::env::var("KEYHOLE_DELTA_FEW").ok().as_deref() {
+        Some("0") => false,
+        Some("1") => true,
+        _ => registers.few(),
+    }
 }
 
 /// `delta_relay_hoisted`, or without `outputs` its walk for the state alone (`delta_replay`).
-fn hoisted(groups: usize, outputs: bool) -> String {
+///
+/// With `few` the same walk in fewer registers, for a chip that has 1,024 of them a SIMD where an RX 7900 GRE has 1,536: a
+/// workgroup has to fit a compute unit whole, so AMD's compiler gives 512 threads there 128 registers each and 1,024
+/// threads 64, and what the walk holds beyond them it kept in memory, 208 and 144 bytes a thread. It took 184 registers at 4
+/// groups; here 116 to 121 at 4, up to 64 at 8, and nothing in memory (results/cards.md, "The delta rule for chips with fewer
+/// registers"). The same statements on the same values, held otherwise:
+///
+/// - A row's place in the state is a constant from one address of the thread, which the load or the store itself adds.
+///   Written as (b + row) * DK, the compiler kept the 32 places in registers for the whole walk.
+/// - The decayed row goes over the row: each group multiplies its rows by the next position's decay in its turn, once
+///   Sᵀq̂ has taken them, where the walk otherwise holds both. After a chunk's last position the factor is 1, and the next
+///   chunk finds the rows as they are.
+/// - With 8 groups q̂ stays in workgroup memory, read in the group's turn.
+fn hoisted(groups: usize, outputs: bool, few: bool) -> String {
     assert!(groups >= 2 && 128 % groups == 0 && groups <= 8, "groups of a column: 2, 4 or 8");
     let rows = 128 / groups;
     let lines = |each: &dyn Fn(usize) -> String| (0..rows).map(each).collect::<String>();
-    let of_outputs = |text: &str| if outputs { text.to_string() } else { String::new() };
+    let of_outputs = |text: String| if outputs { text } else { String::new() };
+    // What the walk does with its rows, each a line a row.
+    let [load, first, kv, update, store, next, both] = match few {
+        false => [
+            lines(&|r| format!("    var c{r} = state[s0 + (b + {r}u) * DK];\n")),
+            lines(&|r| format!("        var k{r} = ks[b + {r}u];\n        var d{r} = c{r} * decay;\n")),
+            lines(&|r| format!("                kv = fma(d{r}, k{r}, kv);\n")),
+            lines(&|r| format!("            c{r} = fma(k{r} * (v - kv), beta, d{r});\n")),
+            lines(&|r| format!("                state[s1 + (b + {r}u) * DK] = c{r};\n")),
+            lines(&|r| of_outputs(format!("            let q{r} = qs[a * DK + b + {r}u];\n")) + &format!("            k{r} = ks[then * DK + b + {r}u];\n            d{r} = c{r} * decay;\n")),
+            lines(&|r| of_outputs(format!("                    o = fma(c{r}, q{r}, o);\n")) + &format!("                    kv = fma(d{r}, k{r}, kv);\n")),
+        ],
+        true => {
+            let q = |r: usize| if groups == 8 { format!("qs[a * DK + b + {r}u]") } else { format!("q{r}") };
+            let held = |r: usize| if groups == 8 { String::new() } else { format!("            let q{r} = qs[a * DK + b + {r}u];\n") };
+            [
+                "    let row0 = s0 + b * DK;\n".to_string() + &lines(&|r| format!("    var c{r} = state[row0 + {}u];\n", 128 * r)),
+                lines(&|r| format!("        var k{r} = ks[b + {r}u];\n        c{r} *= decay;\n")),
+                lines(&|r| format!("                kv = fma(c{r}, k{r}, kv);\n")),
+                lines(&|r| format!("            c{r} = fma(k{r} * (v - kv), beta, c{r});\n")),
+                "                let row1 = s1 + b * DK;\n".to_string() + &lines(&|r| format!("                state[row1 + {}u] = c{r};\n", 128 * r)),
+                lines(&|r| of_outputs(held(r)) + &format!("            k{r} = ks[then * DK + b + {r}u];\n")),
+                lines(&|r| of_outputs(format!("                    o = fma(c{r}, {}, o);\n", q(r))) + &format!("                    c{r} *= decay;\n                    kv = fma(c{r}, k{r}, kv);\n")),
+            ]
+        }
+    };
     let source = DELTA_HOISTED
         .replace("GROUPS_N", &format!("{groups}u"))
         .replace("ROWS_N", &format!("{rows}u"))
         .replace("THREADS_N", &(128 * groups).to_string())
-        .replace("    // LOAD\n", &lines(&|r| format!("    var c{r} = state[s0 + (b + {r}u) * DK];\n")))
-        .replace("        // FIRST\n", &lines(&|r| format!("        var k{r} = ks[b + {r}u];\n        var d{r} = c{r} * decay;\n")))
-        .replace("                // KV\n", &lines(&|r| format!("                kv = fma(d{r}, k{r}, kv);\n")))
-        .replace("            // UPDATE\n", &lines(&|r| format!("            c{r} = fma(k{r} * (v - kv), beta, d{r});\n")))
-        .replace("                // STORE\n", &lines(&|r| format!("                state[s1 + (b + {r}u) * DK] = c{r};\n")))
-        .replace("            // NEXT\n", &lines(&|r| of_outputs(&format!("            let q{r} = qs[a * DK + b + {r}u];\n")) + &format!("            k{r} = ks[then * DK + b + {r}u];\n            d{r} = c{r} * decay;\n")))
-        .replace("                    // BOTH\n", &lines(&|r| of_outputs(&format!("                    o = fma(c{r}, q{r}, o);\n")) + &format!("                    kv = fma(d{r}, k{r}, kv);\n")));
+        .replace("    // LOAD\n", &load)
+        .replace("        // FIRST\n", &first)
+        .replace("                // KV\n", &kv)
+        .replace("            // UPDATE\n", &update)
+        .replace("                // STORE\n", &store)
+        .replace("            // NEXT\n", &next)
+        .replace("                    // BOTH\n", &both);
+    let source = match few {
+        true => swap(&source, "            decay = decays[then];\n", "            decay = select(decays[then], 1.0, a + 1u == n); // the chunk's last position leaves the rows as they are\n"),
+        false => source,
+    };
     let source = match outputs {
         true => source,
         // What carries Sᵀq̂, line by line.
@@ -477,8 +529,8 @@ const RECORD: &str = "(2u * DK + 2u)";
 /// one position writes each position's k̂, v, β and decay, as its walk takes them, into `saved`
 /// [position][VALUES][2 DK + 2] (binding 8). The same statements on the same values: the run's
 /// output and its last copy are DELTA's, the copies before it are not written.
-pub fn delta_relay_once(groups: usize) -> String {
-    let source = delta_relay_hoisted(groups);
+pub fn delta_relay_once(groups: usize, few: bool) -> String {
+    let source = delta_relay_hoisted(groups, few);
     let source = swap(
         &source,
         "@group(0) @binding(7) var<storage, read_write> out: array<f32>;    // [position][VALUES][DK]: ô\n",
@@ -532,8 +584,8 @@ fn leave(at: u32, c: u32, near: vec4<f32>) {
 /// output, the state, `saved` and the window's copies is CONV's and `delta_relay_once`'s (`kbench rewrites delta`).
 /// Bindings: as `delta_relay_once`, with the convolution's weights ([channel], a vec4) for `u`, and the window
 /// [copy][3][channels] at 9.
-pub fn delta_relay_conv(groups: usize) -> String {
-    let source = delta_relay_once(groups);
+pub fn delta_relay_conv(groups: usize, few: bool) -> String {
+    let source = delta_relay_once(groups, few);
     let source = swap(
         &source,
         "@group(0) @binding(1) var<storage, read> u: array<f32>;            // [position][q KEYS DK, k KEYS DK, v VALUES DK]: the convolved channels\n",
@@ -558,8 +610,8 @@ pub fn delta_relay_conv(groups: usize) -> String {
 /// neither its outputs nor their norms, so every word of the state is the one DELTA leaves after
 /// those positions. Bindings: a `Pos` (count: the positions; slot: the copy they start from; shift:
 /// the copy written), `saved`, the state. Dispatch (VALUES, 1, 1).
-pub fn delta_replay(groups: usize) -> String {
-    let source = hoisted(groups, false);
+pub fn delta_replay(groups: usize, few: bool) -> String {
+    let source = hoisted(groups, false, few);
     let cut = |source: &str, from: &str, to: &str, with: &str| {
         let start = source.find(from).expect("the part to cut");
         let end = start + source[start..].find(to).expect("the end of the part to cut");
