@@ -3166,7 +3166,7 @@ keys to zero and the kernel returns before it reads its values: 189.
 **The bits.** `cargo test a_kernel_of_the_cache_runs_only_where` holds the count to the block and every word a `resolve` leaves, run and not run. In the engine
 the numbers saved from 12,000 and 40,000 tokens read, on caches of 1,500, 2,000 and 9,000 blocks where some of the four fit and some do not, are
 the same with parts of 39, of 78, of 156 and of 312 positions at most (`266c5d3bca59576f`, `261a37a3a7133057`, `79d9fb154518fda4`), and those of
-90,000 tokens at the app's settings are as before (`93fe42b7b601510f`).
+90,000 tokens at a context of 262,144 with 16-bit keys (`--vram-gb 9 --ram-gb 16`, without the head) are as before (`93fe42b7b601510f`).
 
 **Not checked:** another card; Linux; a chat whose turns choose blocks far apart, where the four may not fit and the kernels that return cost some 0.5 ms a pair's layer.
 
@@ -3241,7 +3241,7 @@ of rows a column takes before the next:
 The up product takes `16w8c128` in the engine, 0.219 ms (9.8 T): a tile of its rows is 8 KB of codes, which the first cache holds.
 
 **The bits.** `cargo test long_q4` holds every word of the head's kernels to the batch's kernel's, for runs and numbers of rows that end inside a tile, and the tests of `kquant_many` hold the experts' as before.
-The numbers saved from 90,000 tokens read and 16 written at the app's settings are as before (`93fe42b7b601510f`), and so are those of 8,830 tokens in pieces of 1,024 and 2,048
+The numbers saved from 90,000 tokens read and 16 written at a context of 262,144 with 16-bit keys (`--vram-gb 9 --ram-gb 16`, without the head) are as before (`93fe42b7b601510f`), and so are those of 8,830 tokens in pieces of 1,024 and 2,048
 (`8513aef91ee7e1dc`, `8decd1a4b93a7657`). With the head, 12,000 tokens read and 300 drawn (`--vram-gb 8 --temperature 1 --top-p 0.95 --top-k 20 --seed 1`): the same tokens, passes and drafts
 before, after, and with `KEYHOLE_HEAD_LONG=0`.
 
@@ -3307,7 +3307,7 @@ to a start: `keyhole-engine gpu`, which opens the card as a load does, took 218 
 **How it was judged.** As in the section above: a build made for the measurement had the form before in every other pair of one read of 100,000 tokens, 45 pairs, in two reads.
 
 **The bits.** `cargo test` holds every word to the form before, on the turned matrix and the plain one, for runs and rows that end inside a tile. The numbers saved are as before: `93fe42b7b601510f` from
-90,000 tokens at the app's settings; `8513aef91ee7e1dc` and `8decd1a4b93a7657` from 8,830 in pieces of 1,024 and 2,048, with `KEYHOLE_SHARED_NUMBER=0` too; UD-Q5_K_M `f882e57fa85ad7f2` and `baeb86872bb66705`.
+90,000 tokens at a context of 262,144 with 16-bit keys (`--vram-gb 9 --ram-gb 16`, without the head; with `--ram-gb 14` release 0.1.26 and this engine both save `c948816679fe6676`); `8513aef91ee7e1dc` and `8decd1a4b93a7657` from 8,830 in pieces of 1,024 and 2,048, with `KEYHOLE_SHARED_NUMBER=0` too; UD-Q5_K_M `f882e57fa85ad7f2` and `baeb86872bb66705`.
 
 **Other files.** UD-Q5_K_M has no fixed product of this kind and gains nothing. The 8-bit head's long products in the model's own shape for such rows gained nothing either: 40,000 tokens at 2,199.88 and
 2,112.45 tok/s before, 2,202.87 and 2,106.16 with it. That is not kept.
