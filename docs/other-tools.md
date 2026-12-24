@@ -249,20 +249,47 @@ app/cli.mjs`), so that the process it holds is the one that serves.
 
 | Command | What it does |
 |---|---|
-| `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here; with `--json` as below |
-| `keyhole-cli pull NAME [--json]` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error, or with `--json` as JSON lines on standard output (below). Refused while the app downloads the same file (and the app is refused while it does), and where the app's models' folder is on a drive that is not plugged in: `--models DIR` names another |
-| `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N] [--lan]` | serves a file as the app would start it, until Ctrl+C; with `--lan` to the network's other devices too (above). `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so. The engine's lines come through as it prints them, its `tune:` line among them where a tune could make this card faster ([setup.md](setup.md#tune-for-this-card)) |
+| `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here (or how much of it), whether it fits this PC, its short name; with `--json` as below |
+| `keyhole-cli pull NAME [--quiet] [--json]` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy. Before anything comes it looks whether the drive has room for all of it. Where the network drops in the middle it tries again by itself, for ten minutes, and goes on from what came; stopped, the next pull does. What it does now is said on standard error (with `--quiet` without the progress), or with `--json` as JSON lines on standard output (below). Refused while the app downloads the same file (and the app is refused while it does), and where the app's models' folder is on a drive that is not plugged in: `--models DIR` names another |
+| `keyhole-cli serve [NAME] [--port N] [--ctx TOKENS] [--ram-gb N] [--lan] [--json]` | serves a file as the app would start it, until Ctrl+C; with `--lan` to the network's other devices too (above). Without NAME, the file the app would start. `GET /health` says when the model is loaded, and so does `--json` ([below](#a-serve-as-json-lines)). One engine runs at a time: beside the app's, it waits for that one to end, and says so. A port that another program holds is said before the model is read, with that program's name. The engine's lines come through as it prints them, its `tune:` line among them where a tune could make this card faster ([setup.md](setup.md#tune-for-this-card)) |
+| `keyhole-cli status [--json]` | what runs now: the model that is served, where, whether it is loaded and who started it, the app or `keyhole-cli`; another job of Keyhole's that an engine would wait for (a tune, an update); the downloads under way. With `--json` as [below](#what-runs-as-json) |
+| `keyhole-cli stop [--json]` | asks the engine that `keyhole-cli serve` runs, in another terminal or for another program, to end as Ctrl+C there would, and waits until it has; that `serve` ends with status 0. Where none runs it says so, with status 0 too. The app's engine is stopped in the app |
+| `keyhole-cli remove NAME [--yes] [--json]` | deletes a file, and with it what its `pull` brought that no other file here uses: its drafting head, that head's 4-bit copy, its vision file. It lists them with their sizes and what the drive gets back, and asks first; where there is no terminal to ask on, `--yes` must say it. A part that another file here has too, under its own name, stays that file's. Refused while an engine or another job runs, which may read the file, and while a part of it is being downloaded |
 | `keyhole-cli tune [NAME] [--check \| --forget] [--json] [--share]` | this card's own kernel shapes for the file, kept where a session writes or reads faster with them than with the defaults: the engine's `tune` ([setup.md](setup.md#tune-for-this-card)) with the file's drafting head, warm-up and switches as `serve` takes them, at a context of 32,768 unless `--ctx` says another (a few minutes). `--check` judges a saved tune again after a driver update (under a minute), `--forget` takes it out (the defaults run). Without NAME, the file the app would start. Refused while an engine answers on the app's port or another job holds the rig, and on a laptop's battery. Its progress is short lines on standard error; with `--json` the engine's lines on standard output, every one passed through as it is (below), and a failure of the command's own (a refusal, a file that is not here, an engine that could not start or ended without its error line) written as an `error` line too, as the engine writes its own. Ctrl+C stops it and changes nothing. `--share` prints, after it, the report of the run and the link that opens GitHub's form for a new issue with it filled in (the "Tune result" template): the card, its driver, the system, Keyhole's version, the file, the verdict and the shapes kept, no path and no name |
-
 | `keyhole-cli update [--check] [--json]` | puts the newest release of Keyhole in place in this folder, as the app's own **Update** does it ([app.md](app.md#updates)): downloaded from GitHub, checked against the SHA-256 GitHub gives for it and by its signature with the project's own key ([SECURITY.md](../SECURITY.md#the-signature-of-an-update)), unpacked, then each file moved into place, every move undone where one fails; the models' folder, the settings and what else is in the folder stay as they are, and nothing is started after it. With `--check` it only says whether a newer release is out. In a release's folder only: a clone is updated by git. Refused while the app is open, which updates itself, and while an engine or another job holds the rig: stop it first. Its progress is short lines on standard error and its outcome one on standard output; with `--json` it is JSON lines (below) |
 
-A flag comes before the launchers' variable of the same name ([setup.md](setup.md), "The launch scripts' switches"),
-that before the app's setting, and that before this PC's own default. `--models DIR` names the folder of the models'
-files. `serve` ends with status 0 when it was asked to stop, and 1 when the engine ended by itself; ended hard, it leaves
-no engine behind: on Windows the engine ends with it, and elsewhere a watcher stops the engine about a second later.
-`tune` ends with status 0 when the tune ended, whatever it found, and 1 when it failed or was stopped. `update` ends with
-0 when the newest release is in place, was already, or was only looked for (`--check`), and with 1 when it failed, was
-refused or was stopped; the folder is then as it was.
+NAME is a file's name as `list` gives it, or its short name, the word that starts it ([modes.md](modes.md)), which says
+its mode too: `Qwen4-35B-A3B-UD-IQ4_XS` and `qwen4-35b-iq4xs` are one. For a person at a terminal the start that most of
+them share may be left out (`UD-IQ4_XS`, `iq4xs`); a program does best to give the whole name.
+
+To type it from any folder, put Keyhole's folder on the PATH; on Linux a link in a folder that is there already does as
+well (`ln -s ~/Keyhole-X.Y.Z/keyhole-cli ~/.local/bin/`).
+
+`keyhole-cli --help` lists the commands, and `keyhole-cli COMMAND --help` says more of one, its flags and an example. A
+flag's value comes after it, as `--port 8099` or `--port=8099`; a context may be given as `64k`. A flag comes before the
+launchers' variable of the same name ([setup.md](setup.md), "The launch scripts' switches"), that before the app's
+setting, and that before this PC's own default. `--models DIR` names the folder of the models' files, in which each model
+has a folder of its own.
+
+**The Tab key.** `keyhole-cli completion bash` and `keyhole-cli completion powershell` print a script by which the shell completes
+the commands, their flags and the models' names (for `pull` those not here, for the others those that are). For every
+shell, the line that the script begins with goes into the shell's start file: `eval "$(~/Keyhole-X.Y.Z/keyhole-cli completion bash)"`
+in `~/.bashrc`, or `& 'C:\Keyhole-X.Y.Z\keyhole-cli.cmd' completion powershell | Out-String | Invoke-Expression` in the file that `$PROFILE` names.
+
+A command's result goes to standard output, everything else it says to standard error. **The exit status** means the same
+on every command:
+
+| Status | What it means |
+|---|---|
+| 0 | it did what was asked: a `serve` that was asked to stop, a `tune` whatever it found, an `update` with the newest release in place, there already or only looked for (`--check`) |
+| 1 | it failed, was refused, or was stopped before its end, and standard error says why; a `serve` whose engine ended by itself; an `update` leaves the folder as it was |
+| 2 | it did not understand its command line, and did nothing: standard error names the word, and what was likely meant |
+
+**Stopping.** Ctrl+C or SIGTERM asks a command to stop, and a second one ends it at once; one whose reader is gone (its
+standard output closed) stops as if asked. A program on Windows, which has no signals, asks a command it started by
+Ctrl+Break to its process group (Python's `CREATE_NEW_PROCESS_GROUP` and `CTRL_BREAK_EVENT`), or a `serve` by `keyhole-cli
+stop`. A `serve` that is ended hard leaves no engine behind: on Windows the engine ends with it, in the middle of the GPU's
+work, and elsewhere a watcher stops the engine about a second later.
 
 `list --json` gives `version`, `folder` (where the models' files are) and `models`, each with:
 
@@ -270,7 +297,7 @@ refused or was stopped; the folder is then as it was.
 |---|---|
 | `name` | what `pull` and `serve` take, and the model's id in `GET /v1/models` once it is served |
 | `family`, `quant` | the model, and what the file's weights are packed in |
-| `size`, `installed` | its bytes, and whether all of it is in the folder |
+| `size`, `installed`, `bytes_here` | its bytes, whether all of it is in the folder, and how many of them are, a download's part included |
 | `url`, `made_from` | its repository on Hugging Face; or no `url` and the name of the file it is made from on this PC, which `pull` makes |
 | `context`, `context_max` | the tokens of context a `serve` of it takes unless told, and the most it takes |
 | `ram_gb`, `fits` | the RAM it locks for experts at most, in GB (less where the load finds that VRAM holds every expert); whether VRAM and RAM hold all of them at that context, so that no token waits for the drive |
@@ -299,7 +326,7 @@ they come, and a file made on this PC once it is made; `bytes_total` stays what 
 | `event` | When | Its fields besides those above |
 |---|---|---|
 | `start` | first, once | `version` (Keyhole's), `model`, `mode` (the start's word), `folder` (the models' folder), `file_count`, `bytes_to_download` (the bytes still to come from the network), and `files`, each with `index`, `name`, `item`, `role`, `required`, `how`, `bytes`, `bytes_done` and `path` (where it is, or goes) |
-| `downloading` | a file's bytes coming: at its start, then about every 0.5 s while bytes come, and once more with `done` equal to `total` when all of it has come | `done` and `total`: the file's bytes here and all of them, `unit` (`bytes`), `rate` (bytes a second, over the last second; 0 in a download's first second) |
+| `downloading` | a file's bytes coming: at its start, then about every 0.5 s while bytes come, and once more with `done` equal to `total` when all of it has come | `done` and `total`: the file's bytes here and all of them, `unit` (`bytes`), `rate` (bytes a second, over the last second; 0 in a download's first second). Where the network ended the download and it is tried again: `retry_in` (the seconds until then) and `why` (words to show), with a `rate` of 0; the lines after it go on from the same bytes |
 | `checking` | the file's SHA-256 read and compared with the catalog's, after its download or its make: at its start, then about every 0.5 s | `done` and `total`: the bytes read and the file's, `unit` (`bytes`) |
 | `making` | a file made on this PC by the engine: at its start, then about every 0.5 s while the engine says it goes on | `done` and `total`: the tensors written and all of them, as the engine says them (0 of 0 until its first), `unit` (`tensors`) |
 | `file_done` | a file whose bytes are all here, in the pull's order | `how`: `present` (here already, left as it is and not read again), `downloaded`, `linked` (a hard link to the same bytes here under another file's name) or `made`; `bytes` |
@@ -326,6 +353,13 @@ pull of Flash-Next's 4-bit file whose first part had 3 MB here already; `start`'
 {"event":"error","message":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf is not the file expected (its SHA-256 differs), so it was deleted: start the download again","stopped":false,"index":1,"file_count":4,"name":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf","item":"Qwen3.8-Flash-Next-IQ4_NL","exit_code":1}
 ```
 
+A download that the network cut, tried again two seconds later from what had come (the same repository, which cuts its
+first answer there):
+
+```json
+{"event":"downloading","index":1,"file_count":4,"name":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf","item":"Qwen3.8-Flash-Next-IQ4_NL","done":1641837,"total":10945568,"unit":"bytes","rate":0,"retry_in":2,"why":"the connection to huggingface.co was cut","files_done":3,"bytes_done":104855961165,"bytes_total":104865264896}
+```
+
 A pull that ends well ends so (UD-IQ4_XS with its extras here, the head's 4-bit copy made by a stand-in of the engine,
 whose bytes are not the file's):
 
@@ -336,8 +370,58 @@ whose bytes are not the file's):
 {"event":"done","model":"Qwen4-35B-A3B-UD-IQ4_XS","file_count":5,"files_done":4,"bytes_done":34942629888,"bytes_total":36012500448,"failed":["mtp-Qwen4-35B-A3B-Q4_0.gguf"],"exit_code":0}
 ```
 
-Without `--json` the lines on standard error are as before: on a terminal one line, written over, of what the pull does
-now; into a pipe or a file a line when the file or its step changes and every 2 s.
+Without `--json` the lines on standard error say it for a person: first what will be downloaded and how much, then on a
+terminal one line, written over, of what the pull does now, with how much of all it has and the time left; into a pipe or a
+file a line when the file or its step changes and every 2 s, and with `--quiet` none of these.
+
+## A serve, as JSON lines
+
+`keyhole-cli serve NAME --json` says how a serve stands as one JSON object a line on standard output, for a program that
+starts the engine and waits for it: no polling, and no reading of the engine's own lines, which go to standard error then.
+Words for a person go there too. The last line is `done` or `error`.
+
+| `event` | When | Its fields |
+|---|---|---|
+| `start` | first, once the command is understood and the file is found here | `version` (Keyhole's), `model` (the id `GET /v1/models` will give), `mode` (the start's word), `url` (of OpenAI's API, with `/v1`), `port`, `context` (tokens), `ram_gb` (the most RAM it locks for experts), `lan` (null; with `--lan` `url` and `key`, for the network's other devices: the key is said here and nowhere else), `without` (the names of the extras that are not here, which `pull` brings) |
+| `waiting` | another engine or job of Keyhole's runs on this PC, and this start waits for its end | `for` (what runs, in words) |
+| `loading` | the engine was started | `pid` (its process) |
+| `ready` | the model is loaded: requests are answered from here on | `model`, `url`, `context` |
+| `done` | last, when it was asked to stop: Ctrl+C, SIGTERM, `keyhole-cli stop` | `model`, `stopped` (true), `exit_code` (0) |
+| `error` | last, when it could not start, or the engine ended by itself | `message` (words to show; the engine's own last ones where it ended), `stopped` (false), `exit_code` (1) |
+
+These lines are of the scripted engine of the checks (`keyhole-cli serve qwen4-35b-iq4xs --ctx 65536 --port 8099 --json`, the
+file here without its extras, ended by `keyhole-cli stop`):
+
+```json
+{"event":"start","version":"0.1.26","model":"Qwen4-35B-A3B-UD-IQ4_XS","mode":"qwen4-35b-iq4xs","url":"http://127.0.0.1:8099/v1","port":8099,"context":65536,"ram_gb":11,"lan":null,"without":["mtp-Qwen4-35B-A3B-Q8_0","mmproj-F16"]}
+{"event":"loading","pid":35868}
+{"event":"ready","model":"Qwen4-35B-A3B-UD-IQ4_XS","url":"http://127.0.0.1:8099/v1","context":65536}
+{"event":"done","model":"Qwen4-35B-A3B-UD-IQ4_XS","stopped":true,"exit_code":0}
+```
+
+## What runs, as JSON
+
+`keyhole-cli status --json` gives one JSON object on standard output, and the status 0 whatever runs:
+
+| Field | What it says |
+|---|---|
+| `version` | Keyhole's |
+| `engine` | null where no engine runs, else `state` (`starting` until it answers, `loading`, `ready`, or `busy` while a request is with the model), `model`, `url` (with `/v1`), `port`, `context` (tokens), `lan` (whether the network's other devices were let in at its start), `by` (`keyhole-cli`, `app`, or null for one that was started by a script or from another folder of Keyhole, which has no `lan`, `pid` and `since`), `pid` (the process of the `serve` or the app that holds it) and `since` (when it was started, UTC) |
+| `job` | null, or another job of Keyhole's that a `serve` would wait for: `what` (in words) and `pid` |
+| `downloads` | each file that the app or a `pull` downloads now: `name`, `item` (the name `list` gives the file it is a part of), `bytes_done`, `bytes_total` and `pid` |
+
+`keyhole-cli stop --json` gives one line: `{"event":"done","model":"...","stopped":true,"exit_code":0}`, `stopped` false (and
+`model` null) where none ran.
+
+`keyhole-cli remove NAME --yes --json` gives one line too: `event` (`done`), `model`, `folder`, `removed` (the paths of the
+files deleted), `freed` (the bytes the drive gets back) and `exit_code` (0).
+
+**A failure has one shape** on every command that takes `--json`: the line `{"event":"error","message":"...","stopped":false,"exit_code":1}`,
+last on standard output, `message` in words to show and `stopped` true where a stop was asked, with the same words on
+standard error. A command line that is not understood (status 2) has no such line.
+
+Later versions may add fields to what `--json` gives, and lines with another `event`; none is renamed or taken out. So a
+program skips what it does not know.
 
 ## The progress of a tune, as JSON lines
 
@@ -428,7 +512,10 @@ prompts and tools is not measured.
 `keyhole-cli serve` was run on the reference PC with UD-IQ4_XS at a context of 32,768. While the engine read a prompt of
 12,307 tokens and wrote 600, `GET /health` and `GET /v1/models` were asked every 100 ms: 188 answers, all 200, the slowest
 after 2.2 ms. Release 0.1.16 has no `/health`, and names its model only once the reply has ended. `app/tests/cli.mjs` checks the commands with a
-scripted engine; no program that keeps several engines was run with them. It checks `pull --json` with a stand-in of the
+scripted engine, on Windows and on Linux; no program that keeps several engines was run with them. `serve --json`, `status`,
+`stop`, `remove` and the tries of a `pull` after a cut were run with that engine and a stand-in of the network alone, by hand
+in Windows' cmd, Windows PowerShell 5.1, PowerShell 7 and Git Bash and in bash on Ubuntu 26.04 (WSL): not yet with the real
+engine, nor with a real download that was cut. It checks `pull --json` with a stand-in of the
 repository that sends zeros: the lines all JSON and in order, a download stopped and then gone on from its part with its
 bytes adding up to the totals, files here already, a make's steps, a failure's line and status. No `pull --json` has
 downloaded a model from Hugging Face yet, so a check that passes and a `file_done` of a download were not seen.

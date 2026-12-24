@@ -9,13 +9,24 @@ import path from "node:path";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const two = n => String(n).padStart(2, "0");
-const alive = pid => { try { return process.kill(pid, 0); } catch (e) { return e.code === "EPERM"; } };
+/** Whether a process of this id is there. */
+export const alive = pid => { try { return process.kill(pid, 0); } catch (e) { return e.code === "EPERM"; } };
 /** How long a holder's process must have been gone before its lock is cleared: an engine it left running is stopped, and
  *  the lock freed, by its watcher (watch.mjs) within 9 s. */
 const GONE = 10000;
 /** A holder's line from here ends with its process's id and when that process began: " (process PID, began MS)". Lines
  *  written before the time was added end with " (process PID)". */
 const HOLDER = / \(process (\d+)(?:, began (\d+))?\)$/;
+/** A holder's line as a person is told it: without when its process began. */
+export const shown = line => line.replace(HOLDER, m => m.replace(/, began \d+/, ""));
+/** What the jobs of the app and keyhole-cli call themselves in their line (`take`, `what`), in words. */
+const JOBS = { serve: "an engine", chat: "a chat of chat.sh's", "tune this card": "a tune of this card", "measure this PC": "a measurement of this PC", "make a model file": "a model file being made", update: "an update of Keyhole" };
+/** A holder's line in words: "an engine (since 10:00:00, process 123)" of "owner, since 10:00:00: serve (process 123)"; the
+ *  line itself where it is no such line. */
+export function says(line) {
+    const m = /^[^,]+, since ([\d:]+): (.*?)(?: \(process (\d+)[^)]*\))?$/.exec(line);
+    return m ? `${JOBS[m[2]] ?? `the job ${m[2].slice(0, 60)}`} (since ${m[1]}${m[3] ? `, process ${m[3]}` : ""})` : line;
+}
 const POWERSHELL = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
 /** When the process `pid` began, in ms since 1970 as the system tells it, the same number each time it is asked for the
@@ -89,7 +100,7 @@ export async function take(root, { told = () => {}, signal, what = "serve", gone
             }
             let holder = "";
             try { holder = fs.readFileSync(path.join(lock, "who"), "utf8").trim(); } catch {}
-            if (holder !== heard) { told(holder.replace(HOLDER, m => m.replace(/, began \d+/, ""))); [heard, since] = [holder, 0]; }
+            if (holder !== heard) { told(shown(holder)); [heard, since] = [holder, 0]; }
             if (HOLDER.test(holder) && !(await runs(holder, known)) && Date.now() - (since ||= Date.now()) >= gone) free(lock, holder);
             await sleep(300);
         }
@@ -116,7 +127,7 @@ export async function holder(root) {
     } catch { return ""; }
     try { line = fs.readFileSync(path.join(lock, "who"), "utf8").trim(); } catch { return "a job that has just begun"; }
     if (HOLDER.test(line) && !(await runs(line, new Map()))) return "";
-    return line.replace(HOLDER, m => m.replace(/, began \d+/, "")) || "a job that has just begun";
+    return shown(line) || "a job that has just begun";
 }
 
 /** Whether the lock is still held under this line. */

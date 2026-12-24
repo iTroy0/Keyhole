@@ -6,10 +6,11 @@
 // whether a newer release is out. With --json it says what it does as one JSON object a line on standard output
 // (docs/other-tools.md, "The progress of an update, as JSON lines").
 import path from "node:path";
+import { inWords } from "../cli/words.mjs";
 import { KEYHOLE } from "../common.mjs";
-import { take } from "../engine/rig.mjs";
+import { says, take } from "../engine/rig.mjs";
 import { appOpen } from "../logs.mjs";
-import { progress } from "../terminal.mjs";
+import { SIGNS, progress } from "../terminal.mjs";
 import { VERSION } from "../version.mjs";
 import { installer, releaseHome, tidy } from "./update-install.mjs";
 import { latestRelease, later } from "./updates.mjs";
@@ -17,14 +18,14 @@ import { latestRelease, later } from "./updates.mjs";
 const mb = n => `${(n / 1e6).toFixed(0)} MB`;
 
 /** Updates the release in the folder `home`, or with `check` only looks; gives the exit status 0, else throws in words
- *  (`stopped` where a stop was asked: nothing was changed). `get`: the network's fetch, or a check's stand-in; `keys`: the
- *  public keys of a check's own signatures, else the app's list. */
-export async function updateCommand({ check = false, json = false, home = KEYHOLE, version = VERSION, get = fetch, keys } = {}) {
+ *  (`stopped` where a stop was asked: nothing was changed). With `quiet` its progress is not said. `get`: the network's
+ *  fetch, or a check's stand-in; `keys`: the public keys of a check's own signatures, else the app's list. */
+export async function updateCommand({ check = false, json = false, quiet = false, home = KEYHOLE, version = VERSION, get = fetch, keys } = {}) {
     const line = json ? event => process.stdout.write(`${JSON.stringify(event)}\n`) : () => {}, told = json ? () => {} : text => console.log(text);
     const end = new AbortController();
-    for (const sign of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sign, () => end.abort());
-    // Each request ends with the stop, beside its own reasons to end.
-    const asked = (url, how) => get(url, { ...how, signal: AbortSignal.any([how.signal, end.signal]) });
+    for (const sign of SIGNS) process.on(sign, () => end.abort());
+    // Each request ends with the stop, beside its own reasons to end; one that the network fails says so in words.
+    const asked = (url, how) => get(url, { ...how, signal: AbortSignal.any([how.signal, end.signal]) }).catch(e => { throw new Error(inWords(e, new URL(url).hostname)); });
     const over = e => (end.signal.aborted ? Object.assign(new Error("stopped: nothing changed"), { stopped: true }) : e);
     const r = await latestRelease(asked).catch(e => { throw over(new Error(`GitHub did not say what the latest release is (${e.message})`)); });
     const newer = later(r.version, version), can = releaseHome(home) && !!r.archive?.sha && !!r.archive.sig;
@@ -38,8 +39,8 @@ export async function updateCommand({ check = false, json = false, home = KEYHOL
     if (await appOpen(path.join(home, "results", "cache", "app.running"))) throw new Error("Keyhole is open in its window: update it there, or close it first");
     let holder = "";
     const held = new AbortController(), rig = await take(home, { what: "update", signal: AbortSignal.any([held.signal, end.signal]), told: who => { if (who) { holder = who; held.abort(); } } });
-    if (!rig) throw holder ? new Error(`the rig is held (${holder}): an update runs with the engine stopped and no other job running; stop it first, then update`) : over();
-    const show = json ? () => {} : progress();
+    if (!rig) throw holder ? new Error(`the rig is held by ${says(holder)}: an update runs with the engine stopped and no other job running; stop it first, then update`) : over();
+    const show = progress(process.stderr, { quiet: json || quiet });
     try {
         // The installer's steps as they come: the download's first and last line at once, others about every 0.5 s.
         let last = { phase: "", at: 0, got: 0 }, settled;
@@ -61,14 +62,14 @@ export async function updateCommand({ check = false, json = false, home = KEYHOL
         install.tidy(); // an update cut short finished, and what the last one moved aside deleted
         install.install(r);
         await ready;
-        if (process.stderr.isTTY && !json) process.stderr.write("\r\x1b[K");
+        show.clear();
         if (end.signal.aborted) throw over();
         if (install.view().phase === "ready") {
             line({ event: "installing", latest: r.version });
             install.restart(); // the moves alone: nothing is started here
         }
         const { phase, why } = install.view();
-        if (phase === "failed") throw new Error(why);
+        if (phase === "failed") throw new Error(why === "terminated" ? "the connection to GitHub was cut: nothing was changed, so run it again" : why); // fetch's one word for it
         tidy(home, { version: r.version }); // the old version's files; on Windows this program's own Node.js stays till the next start here
     } finally {
         rig.release();

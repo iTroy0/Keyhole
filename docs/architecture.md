@@ -441,9 +441,9 @@ the model's calls.
 - **`chat.sh`** turns a mode's word into the engine's files and flags for the terminal (`bash chat.sh models`), takes the
   lock that keeps one engine running at a time (`.git/rig.lock`), and starts the engine: a context of 32,768 unless
   `KEYHOLE_CTX` says more, RAM by file (24 GB for Flash-Next), the vision part when serving.
-- **`keyhole-cli`** (`app/cli.mjs`) is the app's catalog, downloads, settings and starts without its window: the models
-  listed, for a person or as JSON, downloaded and served, and Keyhole itself updated ([other-tools.md](other-tools.md), "A
-  program that starts the engine itself").
+- **`keyhole-cli`** (`app/cli.mjs`, a file of `app/cli/` for each command) is the app's catalog, downloads, settings and
+  starts without its window: the models listed, for a person or as JSON, downloaded, served and deleted, what runs said and
+  stopped, and Keyhole itself updated ([other-tools.md](other-tools.md), "A program that starts the engine itself").
 - **`code.sh`** starts the server, then Claude Code with `--bare` (no plugins, hooks, memory or long system prompt), the
   tools Bash, Edit and Read, and `app/claude/tools-server.mjs`'s `mcp__files__write`, `mcp__web__search` and
   `mcp__web__fetch` (`code-mcp.json`), and with `KEYHOLE_MCP` the MCP servers it names, each through `app/mcp.mjs

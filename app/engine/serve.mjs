@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { keepLog } from "../logs.mjs";
+import { note } from "./running.mjs";
 
 const WATCH = path.join(path.dirname(fileURLToPath(import.meta.url)), "watch.mjs");
 let made = 0;
@@ -61,10 +62,12 @@ export async function ask(child, stop, ended, ms = ENDS) {
 /** Starts the engine: `program` is its command ([the exe] or a stand-in's [node, script]), `args` what follows
  *  `serve`. `rig`: the lock held for it ({ lock, line }), which the watcher frees if the app is gone. `first`: the
  *  app's own lines that open the log, before the engine's. With no `log` the engine's lines go where this process's own
- *  go, without the app's switches (app/cli.mjs). `ends`: how long it has once it is asked to stop, asked then, since the
- *  app may switch the chats kept on the drive while it runs. Gives the child process, `stop()` (asks, then ends; resolves
- *  once the process is gone) and `ended` (resolves to the exit code). */
-export function launch({ root, program, args, env, log = null, rig, first = "", ends = () => patience(env) }) {
+ *  go, or to `heard(text)` as they come, without the app's switches (app/cli.mjs). `ends`: how long it has once it is asked
+ *  to stop, asked then, since the app may switch the chats kept on the drive while it runs. `by`: who starts it, for the
+ *  record beside the lock (running.mjs). Gives the child process, `file` (its stop file), `stop()` (asks, then ends;
+ *  resolves once the process is gone), `ended` (resolves to the exit code), `stopped()`, whether it was asked to end by
+ *  then, by whomever, and `error()`, why it could not start. */
+export function launch({ root, program, args, env, log = null, rig, first = "", ends = () => patience(env), by = "app", heard = null }) {
     const folder = log ? path.dirname(log) : path.join(root, "results", "cache");
     fs.mkdirSync(folder, { recursive: true });
     if (log) {
@@ -72,20 +75,24 @@ export function launch({ root, program, args, env, log = null, rig, first = "", 
         fs.writeFileSync(log, first); // emptied before the engine starts: whoever reads it from now on reads this engine's lines
     }
     const file = stopFile(folder, "code");
-    const out = log ? fs.openSync(log, "a") : "inherit";
+    const out = log ? fs.openSync(log, "a") : heard ? "pipe" : "inherit";
     const child = spawn(program[0], [...program.slice(1), "serve", ...args], { cwd: root, env: { ...env, KEYHOLE_STOP: file, ...(log && { KEYHOLE_TURNS: "1", KEYHOLE_TIMES: "1" }) },
         stdio: ["ignore", out, out], windowsHide: true });
     if (log) fs.closeSync(out);
+    else if (heard) for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", heard);
+    note(rig, { by, pid: child.pid, stop: file, args, env });
+    let error = null, stopped = false;
     const ended = new Promise(resolve => {
-        child.on("error", () => resolve(-1));
+        child.on("error", e => { error ??= e; resolve(-1); });
         child.on("exit", code => {
+            stopped = fs.existsSync(file);
             // A log whose folder has gone takes no line: the host stays up and the end is still said to its waiters.
-            if (log) try { fs.appendFileSync(log, fs.existsSync(file) ? "the engine was stopped\n" : "error: the engine has ended\n"); } catch {}
+            if (log) try { fs.appendFileSync(log, stopped ? "the engine was stopped\n" : "error: the engine has ended\n"); } catch {}
             fs.rmSync(file, { force: true });
             resolve(code ?? -1);
         });
     });
     watched(child, file, rig, env.KEYHOLE_SAVED ? SAVES : ENDS);
     let stopping = null;
-    return { child, stop: () => (stopping ??= ask(child, file, ended, ends())), ended };
+    return { child, file, stop: () => (stopping ??= ask(child, file, ended, ends())), ended, stopped: () => stopped, error: () => error };
 }

@@ -61,7 +61,7 @@ export function httpGet(url, { headers = {}, signal, stall = STALL } = {}, hops 
             resolve({ ok: status >= 200 && status < 300, status, headers: res.headers, body: res });
         });
         req.on("timeout", () => {
-            const e = new Error(`no byte came for ${stall / 1000} s: start it again to go on from there`);
+            const e = Object.assign(new Error(`no byte came for ${stall / 1000} s: start it again to go on from there`), { passes: true });
             answer?.destroy(e); // the body's reader is given this error, not "aborted"
             req.destroy(e);
         });
@@ -113,8 +113,10 @@ const UNDER_WAY = ["starting", "downloading", "checking"];
  *  second while bytes come), `done(id, { updated })` hears of a file whose shards are all there (`updated`: it replaced
  *  an earlier release). `get` fetches and `catalog` is what can be downloaded (httpGet and ITEMS, or the checks'
  *  stand-ins). `running()`: whether the engine runs (no delete, update or reading of a file for its release then).
- *  `sums`: the file the SHA-256 read are kept in (none: they are kept while the app runs). */
-export function downloads({ folder, tell, done = () => {}, say = () => {}, get = httpGet, catalog = ITEMS, running = () => false, sums = null }) {
+ *  `sums`: the file the SHA-256 read are kept in (none: they are kept while the app runs). `failed(id, e)` hears of a
+ *  download or a check that failed with its error itself: its `code` where it is the system's, `answered` where the server
+ *  answered a status in place of the file, `passes` where the server only stopped sending. */
+export function downloads({ folder, tell, done = () => {}, say = () => {}, get = httpGet, catalog = ITEMS, running = () => false, sums = null, failed = () => {} }) {
     const jobs = new Map(); // an item's id: { kind, state, file, got, of, rate, error, abort }
     const queue = []; // the ids of the downloads that wait their turn, in the order asked
     let told = 0;
@@ -259,7 +261,7 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
         soon(true);
         if (have < shard.size) {
             const res = await get(url(item, shard), { headers: have ? { range: `bytes=${have}-` } : {}, signal: job.abort.signal });
-            if (!res.ok) throw new Error(`the server answered ${res.status} for ${shard.name}`);
+            if (!res.ok) throw Object.assign(new Error(`the server answered ${res.status} for ${shard.name}`), { answered: res.status });
             if (have && res.status !== 206) have = 0; // the server sent the whole file: it is written from its start
             else if (have && !String(res.headers?.["content-range"] ?? "").startsWith(`bytes ${have}-`)) {
                 // A part of the file from another byte than the one asked for: none of it is written, and the part is
@@ -297,7 +299,7 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
             fs.rmSync(part, { force: true });
             throw new Error(`${shard.name} came to more bytes than it has, so what came was deleted: start it again`);
         }
-        if (came !== shard.size) throw new Error(`${shard.name} came to ${came} bytes of ${shard.size}: start it again to go on from there`);
+        if (came !== shard.size) throw Object.assign(new Error(`${shard.name} came to ${came} bytes of ${shard.size}: start it again to go on from there`), { passes: true });
     }
 
     /** Runs `work` as the item's job of `kind` (a download or a check): its state told as it goes, its end said in the
@@ -317,7 +319,7 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
             if (!j.bad) done(id, { updated: !!j.updated });
         } catch (e) {
             if (j.abort.signal.aborted) Object.assign(j, { state: j.cancelled ? "cancelled" : "paused", rate: 0 });
-            else Object.assign(j, { state: "error", error: e.cause?.message ?? e.message, rate: 0 });
+            else { Object.assign(j, { state: "error", error: e.cause?.message ?? e.message, rate: 0 }); failed(id, e); }
             if (j.cancelled) {
                 jobs.delete(id);
                 try { drop(item); } catch (e) { Object.assign(j, { state: "error", error: e.message }); jobs.set(id, j); }

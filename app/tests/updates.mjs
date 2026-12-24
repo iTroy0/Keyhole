@@ -517,7 +517,7 @@ try {
     fs.writeFileSync(running, JSON.stringify({ pid: process.pid, since: Date.now() - 86400e3 })); // another process has that id now: the mark of a run the PC's end cut short
     const [cloned, wrong] = [await command([], { where: checkout }), await command(["--json"], { sha: "cd".repeat(32) })];
     assert.deepStrictEqual([held, opened, cloned, wrong].map(r => [r.code, r.err.trim()]).map(([code, err]) => [code, err.replace(/ \(its SHA-256.*$/, "")]), [
-        [1, "the rig is held (owner, since 10:00:00: serve): an update runs with the engine stopped and no other job running; stop it first, then update"],
+        [1, "the rig is held by an engine (since 10:00:00): an update runs with the engine stopped and no other job running; stop it first, then update"],
         [1, "Keyhole is open in its window: update it there, or close it first"], [1, "only a release's folder updates itself; a git checkout is updated by git"],
         [1, `the download is not the release's ${WINDOWS ? "zip" : ".tar.gz"}`]]);
     assert.deepStrictEqual([wrong.events.at(-1).event, wrong.events.at(-1).stopped, fs.existsSync(lock), cliState()], ["error", false, false, untouched]);

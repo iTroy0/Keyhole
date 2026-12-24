@@ -14,6 +14,36 @@
   kept part of it in memory there, at every token. How much faster it writes is not known, since nobody has measured it on such a card: `KEYHOLE_DELTA_FEW=0` is the form as it
   was, to compare ([results/cards.md](results/cards.md#the-delta-rule-for-chips-with-fewer-registers-2026-12-24), "The delta rule for chips with fewer registers").
 
+### The command line (`keyhole-cli`; [docs/other-tools.md](docs/other-tools.md#a-program-that-starts-the-engine-itself))
+
+- **Help, and a word on what was mistyped.** `keyhole-cli COMMAND --help` says what a command does, its flags and an example;
+  `keyhole-cli serve ... --prot 9000` is answered `serve has no flag --prot: did you mean --port?`, where it got the whole usage and no word
+  of what was wrong. `--version`, and `--port=9000` beside `--port 9000`. The exit status means the same on every command: 0 done, 1 failed,
+  refused or stopped, 2 a command line not understood; a flag without its value is 2 now, and help asked for is 0.
+- **Short names.** `keyhole-cli pull iq4xs`, `UD-IQ4_XS` or `Q5_K_M` name a file as `qwen4-35b-iq4xs` and the whole name do, and a name that is
+  nearly right is answered with the ones it is near.
+- **The list says what fits.** `keyhole-cli list` shows which files this PC's VRAM and RAM hold whole, each one's short name, and how much is here of a
+  file that came in part, and folds no row on a narrow terminal (`--json`: `bytes_here`). A models' folder on a drive that is not plugged in is
+  named as such by `list`, `serve` and `tune`, where they said that the files were not there and to download them.
+- **A download survives the network.** Where the connection drops in the middle of a `pull`, it tries again by itself for ten minutes and goes on from what
+  came, where it ended with `aborted`. It says first how much will come and refuses at once where the drive lacks room for all of it, not after
+  the first 32 GB; its line shows the whole pull's share and the time left, and fits the terminal. `--quiet` leaves the progress out. What the network
+  or the drive refuses is said in words ("huggingface.co was not found: is this PC online?"), on every command.
+- **It ends when it should.** A second Ctrl+C ends a command at once, and one whose reader is gone (`keyhole-cli pull NAME --json | head`) stops as if
+  asked, where it ended in a page of Node.js's own words. Ctrl+Break, by which a program on Windows asks one it started, is a stop too: it ended the
+  engine hard.
+- **A serve for programs.** `keyhole-cli serve NAME --json` says as JSON lines when it waits for another engine, when the model is loaded, and why
+  it ended ([docs/other-tools.md](docs/other-tools.md#a-serve-as-json-lines)). Without a name it serves the file the app would start. A port in use is said before the
+  model is read, by the name of the program that holds it, where the engine ended in Windows' own words; so are an engine's program that is missing and what holds
+  the rig.
+- **What runs, and stopping it.** `keyhole-cli status` says which model is served, where, whether it is loaded and who started it, the app or `keyhole-cli`,
+  and what is being downloaded; `keyhole-cli stop` ends, from any terminal, the engine that `keyhole-cli serve` runs. Both take `--json`.
+- **A model file deleted.** `keyhole-cli remove NAME` lists what goes, the file and what no other file here uses of what came with it, says what that frees,
+  and asks first (`--yes` for a script). It is refused while an engine runs.
+- **The Tab key** completes commands, flags and models' names in bash and PowerShell, by the script of `keyhole-cli completion bash` or `powershell`.
+- **From any folder.** `keyhole-cli` works through a link in a folder of the PATH on Linux, and in Windows' cmd by a name in quotes from the PATH, as some
+  programs start it; both ended in Node.js's own words.
+
 ## 0.1.26 (2026-12-24)
 
 ### The engine (`engine/`)

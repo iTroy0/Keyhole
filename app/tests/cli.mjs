@@ -12,11 +12,19 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import "./pc32.mjs";
 import { address } from "../engine/lan.mjs";
-import { began, holder } from "../engine/rig.mjs";
-import { PLUG_IN } from "../tune/power.mjs";
-import { choices, models, startOf } from "../cli.mjs";
+import { models } from "../cli/list.mjs";
+import { choices, startOf } from "../cli/plan.mjs";
 import { KEYHOLE, WINDOWS } from "../common.mjs";
 import { FILES, ITEMS } from "../models/catalog.mjs";
+import { VERSION } from "../version.mjs";
+import { completions } from "./cli/completion.mjs";
+import { line } from "./cli/line.mjs";
+import { lists } from "./cli/list.mjs";
+import { names } from "./cli/names.mjs";
+import { removals } from "./cli/remove.mjs";
+import { statuses } from "./cli/status.mjs";
+import { tunes } from "./cli/tune.mjs";
+import { words as errors } from "./cli/words.mjs";
 import { store } from "../settings.mjs";
 import { MODEL_FILES, removed, sparse } from "./scratch.mjs";
 
@@ -25,13 +33,20 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const IQ4 = "Qwen4-35B-A3B-UD-IQ4_XS", HEAD = "Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q8_0.gguf", VISION = "Qwen4-35B-A3B-GGUF/mmproj-F16.gguf";
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const until = async (test, what) => { for (let i = 0; i < 300; i++, await sleep(50)) if (await test()) return; throw new Error(`waited in vain for ${what}`); };
-/** The repository's stand-in, in the command's own process: every file answered 404; with GET_SIZE set, that many bytes of
- *  zeros from where a range asks, in 20 pieces over GET_MS ms, ended where the download is stopped. */
+/** The repository's stand-in, in the command's own process: every file answered 404 (or GET_STATUS); with GET_OFFLINE, no
+ *  network; with GET_SIZE set, that many bytes of zeros from where a range asks, in 20 pieces over GET_MS ms, ended where the
+ *  download is stopped, and in the first GET_CUTS answers cut after three pieces. */
 async function repository(url, { headers = {}, signal } = {}) {
-    if (!process.env.GET_SIZE) return { ok: false, status: 404, headers: {} };
+    if (process.env.GET_OFFLINE) throw Object.assign(new Error("getaddrinfo ENOTFOUND huggingface.co"), { code: "ENOTFOUND", syscall: "getaddrinfo", hostname: "huggingface.co" });
+    if (!process.env.GET_SIZE) return { ok: false, status: +(process.env.GET_STATUS ?? 404), headers: {} };
+    const cut = (globalThis.answers = (globalThis.answers ?? 0) + 1) <= +(process.env.GET_CUTS ?? 0);
     const { Readable } = await import("node:stream"), size = +process.env.GET_SIZE, from = +(/^bytes=(\d+)-$/.exec(headers.range ?? "")?.[1] ?? 0);
     const each = Math.max(1, Math.ceil((size - from) / 20)), body = Readable.from((async function* () {
-        for (let at = from; at < size; at += each) { await new Promise(resolve => setTimeout(resolve, +process.env.GET_MS / 20)); yield Buffer.alloc(Math.min(each, size - at)); }
+        for (let at = from, n = 0; at < size; at += each, n++) {
+            await new Promise(resolve => setTimeout(resolve, +process.env.GET_MS / 20));
+            if (cut && n === 3) throw Object.assign(new Error("aborted"), { code: "ECONNRESET" });
+            yield Buffer.alloc(Math.min(each, size - at));
+        }
     })());
     signal?.addEventListener("abort", () => body.destroy(new Error("aborted")), { once: true });
     return { ok: true, status: from ? 206 : 200, headers: from ? { "content-range": `bytes ${from}-${size - 1}/${size}` } : {}, body };
@@ -40,12 +55,19 @@ async function repository(url, { headers = {}, signal } = {}) {
 const lines = text => text.split("\n").slice(0, -1).map(line => JSON.parse(line));
 /** The events' names in their order, each run of one name once. */
 const phases = events => events.map(e => e.event).filter((e, i, all) => e !== all[i - 1]);
+const freePort = () => new Promise(resolve => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+const started = new Set(); // the commands' processes, ended with this one's end where a check failed in the middle
 try {
+    line(); // the command line as it is read, and the help
+    names(); // the names a model goes by
+    errors(); // the system's errors in words, and the line of progress
+    lists(fs.mkdtempSync(path.join(top, "list-")), sparse); // the list as a table, and what is said of a file not here
     sparse(folder, Object.fromEntries(Object.entries(MODEL_FILES).filter(([name]) => name.includes("IQ4_XS"))));
     // The settings the app would have written: a context and a port of its own.
-    const port = await new Promise(resolve => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+    const port = await freePort();
     fs.mkdirSync(path.join(top, "Keyhole"));
-    fs.writeFileSync(path.join(top, "Keyhole", "settings.json"), JSON.stringify({ v: 2, context: 65536, port, models: folder, switches: [{ name: "KEYHOLE_HEAD_SEEN", value: "0" }] }));
+    const kept0 = { v: 2, context: 65536, port, models: folder, switches: [{ name: "KEYHOLE_HEAD_SEEN", value: "0" }] };
+    fs.writeFileSync(path.join(top, "Keyhole", "settings.json"), JSON.stringify(kept0));
     const settings = store(path.join(top, "Keyhole", "settings.json")).get(), pc = { ram: 34e9, gpu: { name: "a card", bytes: 16 * 2 ** 30 } };
 
     // 1. A name: a start's word, or a file's name in its first mode, in any case of letters.
@@ -62,14 +84,17 @@ try {
     assert.deepEqual([fresh.KEYHOLE_CTX, fresh.KEYHOLE_MODELS, +fresh.KEYHOLE_RAM_GB >= 8], ["131072", path.join(KEYHOLE, "models"), true]);
     assert.equal(choices(startOf("qwen"), { settings: { ...settings, context: 524288 }, pc, env: {} }).vars.KEYHOLE_CTX, "131072", "a context the file does not take is not the setting's");
     for (const flags of [{ KEYHOLE_CTX: "1000" }, { KEYHOLE_CTX: "many" }, { KEYHOLE_CTX: "600000" }]) assert.throws(() => choices(start, { settings, pc, env: {}, flags }), /is a whole number of tokens from 4096 to 524288/);
-    assert.throws(() => choices(start, { settings, pc, env: {}, flags: { KEYHOLE_PORT: "80" } }), /the port is a whole number from 1024 to 65535/);
+    // A value refused is said with where it came from.
+    for (const [given, said] of [[{ flags: { KEYHOLE_PORT: "80" } }, "--port 80: the port is a whole number from 1024 to 65535"], [{ env: { KEYHOLE_PORT: "x" } }, "KEYHOLE_PORT=x: the port is a whole number from 1024 to 65535"],
+        [{ flags: { KEYHOLE_CTX: "600000" } }, `--ctx 600000: the context of ${IQ4} is a whole number of tokens from 4096 to 524288`]]) assert.throws(() => choices(start, { settings, pc, env: {}, ...given }), { message: said });
+    assert.throws(() => choices(start, { settings, pc, env: { KEYHOLE_RAM_GB: "4" } }), /^Error: KEYHOLE_RAM_GB=4: the RAM is a whole number from 8 to \d+$/);
 
     // 3. The list, as a program reads it: every file of the catalog once, with what is here.
     const list = models({ settings, pc, env: { KEYHOLE_CTX: "300000" } }); // a variable for one start is not the list's
     assert.deepEqual(list.models.map(m => m.name), FILES.map(f => f.id));
     assert.deepEqual(list.models.filter(m => m.installed).map(m => m.name), [IQ4]);
     const { ram_gb, quant, ...row } = list.models.find(m => m.name === IQ4);
-    assert.deepEqual(row, { name: IQ4, family: "Qwen4-35B-A3B", size: 32036540704, installed: true, url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF", made_from: null,
+    assert.deepEqual(row, { name: IQ4, family: "Qwen4-35B-A3B", size: 32036540704, installed: true, bytes_here: 32036540704, url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF", made_from: null,
         context: 65536, context_max: 524288, fits: true, modes: [{ word: "qwen4-35b-iq4xs", name: "Exact" }] });
     assert.deepEqual([list.folder, ram_gb >= 8], [folder, true]);
     const made = list.models.find(m => m.name === "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL");
@@ -77,40 +102,75 @@ try {
     assert.equal(models({ settings, pc: null, env: {} }).models[0].fits, null);
 
     // The command itself, with the scripted engine in the engine's place and no repository to download from: each run a
-    // process of its own, its settings the ones above. A line on its standard input is Ctrl+C in its terminal.
+    // process of its own, its settings the ones above. A line on its standard input is Ctrl+C in its terminal, one of "b"
+    // Ctrl+Break.
     const runner = path.join(top, "runner.mjs"), fake = path.join(import.meta.dirname, "fake.mjs");
-    fs.writeFileSync(runner, `import { main } from ${JSON.stringify(pathToFileURL(path.join(KEYHOLE, "app", "cli.mjs")).href)};\nprocess.stdin.on("data", () => process.emit("SIGINT")).unref();\n`
-        + `main(process.argv.slice(2), { engine: [process.execPath, ${JSON.stringify(fake)}], get: ${repository} }).then(code => (process.exitCode = code), e => { console.error(e.message); process.exitCode = 1; });\n`);
+    const starter = (file, root) => fs.writeFileSync(file, `import { main } from ${JSON.stringify(pathToFileURL(path.join(root, "app", "cli.mjs")).href)};\nprocess.stdin.on("data", typed => process.emit(String(typed).startsWith("b") ? "SIGBREAK" : "SIGINT")).unref();\n`
+        + `main(process.argv.slice(2), { engine: [process.execPath, ${JSON.stringify(fake)}], get: ${repository}, waits: [+(process.env.GET_WAIT ?? 0.2), 0.3], ...(process.env.ANSWER && { answer: async () => process.env.ANSWER }) }).then(code => (process.exitCode = code), e => { console.error(e.message); process.exitCode = 1; });\n`);
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("KEYHOLE_"))), HOME: top,
         ...(process.platform === "win32" ? { LOCALAPPDATA: top } : { XDG_DATA_HOME: top }), KEYHOLE_RIG_HELD: "1", FAKE_SEEN: seen, FAKE_LOAD_MS: "200" };
-    const run = (args, more = {}) => {
-        const child = spawn(process.execPath, [runner, ...args], { env: { ...env, ...more }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }), r = { child, out: "", err: "" };
+    const runs = (file, own) => (args, more = {}) => {
+        const child = spawn(process.execPath, [file, ...args], { env: { ...own, ...more }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }), r = { child, out: "", err: "" };
+        started.add(child);
         child.stdout.setEncoding("utf8").on("data", chunk => (r.out += chunk));
         child.stderr.setEncoding("utf8").on("data", chunk => (r.err += chunk));
-        r.ended = new Promise(resolve => child.on("close", resolve));
+        r.ended = new Promise(resolve => child.on("close", code => { started.delete(child); resolve(code); }));
         return r;
     };
-    const whole = async (args, more) => { const r = run(args, more); return [await r.ended, r.out, r.err]; };
+    const wholly = run => async (args, more) => { const r = run(args, more); return [await r.ended, r.out, r.err]; };
+    starter(runner, KEYHOLE);
+    const run = runs(runner, env), whole = wholly(run);
+    /** The app copied into a folder of its own, which is no git checkout: its rig, its logs and what its commands leave are
+     *  there, and beside them a data folder with settings like the ones above, a port and a models' folder with UD-IQ4_XS, so
+     *  that what is checked on it runs beside the rest. */
+    const copy = async name => {
+        const own = path.join(top, name), home = path.join(own, "Keyhole"), file = path.join(own, "runner.mjs"), folder = path.join(own, "models"), port = await freePort(), { KEYHOLE_RIG_HELD, ...free } = env;
+        await fs.promises.cp(path.join(KEYHOLE, "app"), path.join(home, "app"), { recursive: true, filter: f => !/[\\/]app[\\/](tests|native|release)([\\/]|$)/.test(f) });
+        sparse(folder, Object.fromEntries(Object.entries(MODEL_FILES).filter(([name]) => name.includes("IQ4_XS"))));
+        starter(file, home);
+        const seen = path.join(own, "seen.jsonl"), data = path.join(own, "data", "Keyhole"), its = { ...free, [WINDOWS ? "LOCALAPPDATA" : "XDG_DATA_HOME"]: path.dirname(data), FAKE_SEEN: seen }, run = runs(file, its);
+        fs.mkdirSync(data, { recursive: true });
+        fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ ...kept0, port, models: folder }));
+        return { home, run, whole: wholly(run), env: its, top: own, data, seen, port, folder, until, lines, phases, sparse, fake, IQ4 };
+    };
+    // Beside what follows: the Tab key; what runs, and a stop of it from another terminal; a file deleted; the tunes.
+    const beside = Promise.all([completions, statuses, removals, tunes].map(async part => part(await copy(part.name))));
+    beside.catch(() => {}); // heard at the end
     const answers = () => fetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.timeout(500) }).then(res => res.ok, () => false);
 
     let [code, out, err] = await whole(["list", "--json"]);
     assert.deepEqual([code, err, JSON.parse(out).models.filter(m => m.installed).map(m => m.name)], [0, "", [IQ4]]);
     [code, out] = await whole(["list"]);
-    assert.ok(code === 0 && new RegExp(`^${IQ4} +32\\.0 GB  yes   experts IQ4_XS`, "m").test(out) && out.trim().endsWith(`The models' folder: ${folder}`), out);
+    assert.ok(code === 0 && new RegExp(`^${IQ4} +32\\.0 GB  yes   (yes|no |-  )   qwen4-35b-iq4xs +experts IQ4_XS`, "m").test(out) && out.trim().endsWith(`The models' folder: ${folder}`), out);
     // The command a terminal finds in Keyhole's folder: keyhole-cli.cmd on Windows, which cmd runs, the shell script keyhole-cli elsewhere.
     const [program, before] = WINDOWS ? [process.env.ComSpec ?? "cmd.exe", ["/d", "/c", path.join(KEYHOLE, "keyhole-cli.cmd")]] : [path.join(KEYHOLE, "keyhole-cli"), []];
     const command = spawnSync(program, [...before, "list", "--json"], { encoding: "utf8", env: { ...env, KEYHOLE_MODELS: folder }, windowsHide: true });
     assert.equal(command.status, 0, command.stderr || String(command.error));
     assert.equal(command.stderr, "");
     assert.deepEqual(JSON.parse(command.stdout).models.filter(m => m.installed).map(m => m.name), [IQ4]);
+    // Found on the PATH from another folder: by a name in quotes in cmd, which then gives a file the wrong folder for its
+    // own; elsewhere by a link in a folder of the PATH.
+    {
+        const bin = path.join(top, "bin"), name = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH", on = dir => ({ cwd: top, encoding: "utf8", env: { ...env, [name]: `${dir}${path.delimiter}${env[name]}` }, windowsHide: true });
+        fs.mkdirSync(bin);
+        if (!WINDOWS) fs.symlinkSync(path.join(KEYHOLE, "keyhole-cli"), path.join(bin, "keyhole-cli"));
+        const found = WINDOWS ? spawnSync(program, ["/d", "/s", "/c", '"call "keyhole-cli" --version"'], { ...on(KEYHOLE), windowsVerbatimArguments: true }) : spawnSync("keyhole-cli", ["--version"], on(bin));
+        assert.deepEqual([found.status, found.stdout, found.stderr], [0, `keyhole-cli ${VERSION}\n`, ""]);
+    }
     if (!WINDOWS) {
         const xdg = path.join(top, "xdg-data"), common = pathToFileURL(path.join(KEYHOLE, "app", "common.mjs")).href;
         const data = spawnSync(process.execPath, ["--input-type=module", "-e", `import { DATA } from ${JSON.stringify(common)}; console.log(JSON.stringify(DATA));`],
             { encoding: "utf8", env: { ...env, HOME: top, XDG_DATA_HOME: xdg, LOCALAPPDATA: "" } });
         assert.equal(JSON.parse(data.stdout), path.join(xdg, "Keyhole"), "Linux app data follows XDG_DATA_HOME");
     }
-    for (const args of [[], ["--help"], ["list", "x"], ["serve", IQ4, "x"], ["make"], ["serve", IQ4, "--fast"], ["serve", IQ4, "--json"], ["list", "--lan"], ["update", IQ4], ["update", "--forget"], ["update", "--check", "--share"], ["update", "--lan"], ["update", "--unsigned"], ["update", "--key", "x"], ["pull", IQ4, "--check"]]) assert.deepEqual((await whole(args)).slice(0, 2), [2, ""], args.join(" "));
-    assert.deepEqual(await whole(["serve", IQ4, "--ctx"]), [1, "", "--ctx needs a value after it\n"]);
+    // Help and the version are results: on standard output, with status 0. A command line that is not understood: nothing on
+    // standard output, status 2, and on standard error the word at fault.
+    for (const [args, said] of [[["--help"], /^keyhole-cli [\d.]+: .*\n\nusage: keyhole-cli COMMAND/], [["serve", "-h"], /^usage: keyhole-cli serve /], [["--version"], new RegExp(`^keyhole-cli ${VERSION.replaceAll(".", "\\.")}\n$`)]]) {
+        [code, out, err] = await whole(args);
+        assert.ok(code === 0 && err === "" && said.test(out), `${args}: ${code} ${out}${err}`);
+    }
+    for (const args of [[], ["list", "x"], ["serve", IQ4, "x"], ["make"], ["serve", IQ4, "--fast"], ["list", "--lan"], ["update", IQ4], ["update", "--forget"], ["update", "--check", "--share"], ["update", "--lan"], ["update", "--unsigned"], ["update", "--key", "x"], ["pull", IQ4, "--check"]]) assert.deepEqual((await whole(args)).slice(0, 2), [2, ""], args.join(" "));
+    assert.deepEqual(await whole(["serve", IQ4, "--ctx"]), [2, "", "--ctx needs a value after it\nkeyhole-cli serve --help says how it is used\n"]);
     assert.deepEqual(await whole(["serve", "qwen4-35b-q5km"]), [1, "", `Qwen4-35B-A3B-UD-Q5_K_M is not in ${folder}: keyhole-cli pull Qwen4-35B-A3B-UD-Q5_K_M brings it\n`]);
 
     // 4. A serve: the app's start of the file, flag for flag, the engine's lines on the command's own output, without the
@@ -139,7 +199,7 @@ try {
     const file = path.join(top, "Keyhole", "settings.json"), lan = async more => {
         r = run(["serve", IQ4, "--lan"], more);
         await until(answers, "the engine's answer");
-        r.child.stdin.write("\n");
+        r.child.stdin.write("b\n");
         assert.equal(await r.ended, 0);
         const key = JSON.parse(fs.readFileSync(seen, "utf8").trim().split("\n").at(-1)).env.KEYHOLE_LAN_KEY;
         assert.ok(r.err.includes(`other devices on the network reach it at http://${await address()}:${port}/v1, with the API key ${key}\n`), r.err);
@@ -154,14 +214,44 @@ try {
     const pid = JSON.parse(fs.readFileSync(seen, "utf8").trim().split("\n").at(-1)).pid;
     r.child.kill("SIGKILL");
     await until(() => !alive(pid), "the engine's end after its caller's");
-    // An engine that ends by itself gives its status.
-    [code, out] = await whole(["serve", IQ4], { FAKE_END_MS: "100" });
-    assert.ok(code === 1 && out.includes("Error: the device was lost"), `${code}: ${out}`);
+    // An engine that ends by itself: status 1, and what to do after the engine's own words.
+    [code, out, err] = await whole(["serve", IQ4], { FAKE_END_MS: "100" });
+    assert.ok(code === 1 && out.includes("Error: the device was lost") && err.endsWith(`the engine ended by itself, with status 1: its last lines above say why, and "What can go wrong" in docs/setup.md what to do\n`), `${code}: ${out}${err}`);
+    // For a program (docs/other-tools.md, "A serve, as JSON lines"): its lines alone on standard output, the engine's on
+    // standard error; when the model is loaded; the key of --lan in them and nowhere else; its end as asked, here through
+    // the engine's stop file as `keyhole-cli stop` asks it, or by itself with the engine's words. Without a name, the file
+    // the app would start.
+    const stopFiles = () => fs.readdirSync(path.join(KEYHOLE, "results", "cache")).filter(f => new RegExp(`^code-${r.child.pid}-\\d+\\.stop$`).test(f));
+    r = run(["serve", "--json", "--lan"], { FAKE_DOOR: "1", FAKE_LOAD_MS: "900" });
+    await until(() => lines(r.out).some(e => e.event === "ready"), "the engine's readiness");
+    let told = lines(r.out);
+    const url = `http://127.0.0.1:${port}/v1`, enginePid = JSON.parse(fs.readFileSync(seen, "utf8").trim().split("\n").at(-1)).pid;
+    assert.deepEqual(told.map(({ ram_gb, ...e }) => e), [{ event: "start", version: VERSION, model: IQ4, mode: "qwen4-35b-iq4xs", url, port, context: 65536, lan: { url: `http://${await address()}:${port}/v1`, key }, without: ["mtp-Qwen4-35B-A3B-Q8_0", "mmproj-F16"] },
+        { event: "loading", pid: enginePid }, { event: "ready", model: IQ4, url, context: 65536 }]);
+    assert.ok(told[0].ram_gb >= 8 && r.err.startsWith(`${IQ4}: no name was given, so the file that the app would start\n`) && r.err.includes("serving ") && !r.err.includes(key), r.err);
+    assert.deepEqual(stopFiles(), []);
+    fs.writeFileSync(path.join(KEYHOLE, "results", "cache", `code-${r.child.pid}-1.stop`), "");
+    assert.deepEqual([await r.ended, lines(r.out).at(-1), alive(enginePid), stopFiles()], [0, { event: "done", model: IQ4, stopped: true, exit_code: 0 }, false, []]);
+    [code, out] = await whole(["serve", IQ4, "--json"], { FAKE_END_MS: "100" });
+    assert.deepEqual([code, lines(out).at(-1)], [1, { event: "error", message: "the device was lost", stopped: false, exit_code: 1 }]);
+    [code, out, err] = await whole(["serve", "q5km", "--json"]);
+    assert.deepEqual([code, lines(out).map(e => e.event), err], [1, ["error"], `Qwen4-35B-A3B-UD-Q5_K_M is not in ${folder}: keyhole-cli pull Qwen4-35B-A3B-UD-Q5_K_M brings it\n`]);
+    // A port another program listens on is said before the engine is started, by that program's name where the system says it.
+    const taken = net.createServer();
+    await new Promise(resolve => taken.listen(port, "127.0.0.1", resolve));
+    const starts = fs.readFileSync(seen, "utf8");
+    [code, out, err] = await whole(["serve", IQ4]);
+    taken.close();
+    assert.ok(code === 1 && new RegExp(`\\nport ${port} is in use( by \\S+ \\(process ${process.pid}\\))?: stop that program, or name another port with --port\\n$`).test(err), err);
+    if (WINDOWS) assert.ok(err.includes(`(process ${process.pid})`), err);
+    assert.equal(fs.readFileSync(seen, "utf8"), starts, "no engine was started");
+
 
     // 5. A pull: what is here is left, then the first part a start lacks is asked for; its failure is the command's.
     sparse(folder, { [HEAD]: 2006805984 });
     [code, out, err] = await whole(["pull", IQ4]);
-    assert.deepEqual([code, out, err.split("\n")[0], err.trim().split("\n").at(-1)], [1, "", `${IQ4} is here`, "the server answered 404 for mmproj-F16.gguf"]);
+    assert.deepEqual([code, out, err.split("\n").slice(0, 2), err.trim().split("\n").at(-1)], [1, "", [`the vision file of ${IQ4}: 0.9 GB to download into ${folder}`, `${IQ4} is here`],
+        "the server answered 404 for mmproj-F16.gguf: it may have moved, and a newer Keyhole may know where to (keyhole-cli update --check)"]);
     // With every part here, the head's 4-bit copy is made by the engine (this one makes nothing): a start does without it.
     sparse(folder, { [VISION]: 899283200 });
     [code, out, err] = await whole(["pull", "qwen4-35b-iq4xs"]);
@@ -206,6 +296,33 @@ try {
     assert.ok(checked.every(e => e.total === one.size && e.done <= e.total && e.unit === "bytes" && e.bytes_done === fromNothing[0] + one.size), JSON.stringify(checked));
     assert.ok(events.filter(e => e.event !== "error").every((e, i, a) => typeof e.files_done === "number" && e.files_done >= (a[i - 1]?.files_done ?? 0)), out); // never fewer
     assert.deepEqual([events.at(-1).stopped, events.at(-1).index, fs.existsSync(part)], [false, 1, false]);
+    // The network cut twice in the middle: each time tried again from what came, said as a line of the download with the wait
+    // and why, its bytes never fewer, and the file whole at the end (these zeros are not its bytes, so its check fails).
+    // Stopped while it waits before a new try: at once, not once the wait is over.
+    fs.rmSync(part, { force: true });
+    r = run(["pull", FLASH, "--json"], { GET_SIZE: String(one.size), GET_MS: "400", GET_CUTS: "9", GET_WAIT: "60" });
+    await until(() => lines(r.out).some(e => e.retry_in === 60), "the wait before a new try");
+    const asked = Date.now();
+    r.child.stdin.write("\n");
+    assert.deepEqual([await r.ended, lines(r.out).at(-1).stopped, Date.now() - asked < 5000], [1, true, true]);
+    // A program that reads the lines and goes away: the pull stops as if asked, and what came is kept.
+    fs.rmSync(part, { force: true });
+    r = run(["pull", FLASH, "--json"], { GET_SIZE: String(one.size), GET_MS: "8000" });
+    await until(() => lines(r.out).some(e => e.event === "downloading" && e.done > 0), "the download's first bytes");
+    r.child.stdout.destroy();
+    assert.deepEqual([await r.ended, r.err, fs.statSync(part).size > 0], [1, "stopped: the next pull goes on from what came\n", true]);
+    // No network at all: said at once, in words. A server that is busy: tried again twice.
+    fs.rmSync(part, { force: true });
+    const retried = await whole(["pull", FLASH, "--json"], { GET_SIZE: String(one.size), GET_MS: "400", GET_CUTS: "2" }), cuts = lines(retried[1]);
+    assert.deepEqual([retried[0], phases(cuts), cuts.filter(e => e.retry_in).map(e => [e.event, e.done, e.retry_in, e.why, e.rate])], [1, ["start", "downloading", "checking", "error"],
+        [1641837, 3037398].map(done => ["downloading", done, 0.2, "the connection to huggingface.co was cut", 0])], retried[1]); // three of 20 pieces, then three of the rest's 20
+    assert.ok(cuts.filter(e => e.event === "downloading").every((e, i, a) => !i || e.done >= a[i - 1].done), "the bytes only grow");
+    [code, out, err] = await whole(["pull", FLASH], { GET_SIZE: String(one.size), GET_MS: "400", GET_CUTS: "1" });
+    assert.ok(code === 1 && err.startsWith(`${FLASH}, with the drafting head and the vision file: 2.8 GB to download into ${folder}\n`) && err.includes("the connection to huggingface.co was cut: trying again in 0.2 s\n"), err);
+    assert.match(err, new RegExp(`^${one.name}: 0\\.0 GB of 0\\.0 GB(, \\d+ MB/s)?; 97% of all`, "m"));
+    assert.deepEqual((await whole(["pull", FLASH, "--quiet"], { GET_OFFLINE: "1" })).map(x => typeof x === "string" ? x.trim().split("\n").at(-1) : x), [1, "", "huggingface.co was not found: is this PC online?"]);
+    [code, out] = await whole(["pull", FLASH, "--json"], { GET_STATUS: "503" });
+    assert.deepEqual([code, lines(out).filter(e => e.retry_in).map(e => e.retry_in), lines(out).at(-1).message], [1, [0.2, 0.3], `the server answered 503 for ${one.name}: it is busy or down for now, so try again later`]);
     // UD-IQ4_XS with its head and vision file here (5. left them): each told as here, then the head's 4-bit copy made, in
     // the engine's steps, and checked; it is not the file (the scripted engine's), so the pull goes on without it, and ends
     // well.
@@ -266,123 +383,6 @@ try {
     assert.deepEqual([code, err, events[0].mode, events[0].files.map(f => [f.item, f.how]), events.filter(e => e.event === "file_done").map(e => e.how), ino(second(swift8)) === ino(second(q8))],
         [0, "", "qwen4-35b-swift-exact", [[swift8.id, "present"], [swift8.id, "link"], ["mtp-Qwen4-35B-A3B-Q8_0", "present"], ["mmproj-F16", "present"]], ["present", "linked", "present", "present"], true]);
 
-    // 7. A tune (app/tune/command.mjs): the start's file and flags at a context of 32,768 unless --ctx says another, no
-    // vision file; with --json the engine's lines passed through as they are, without it short lines on standard error;
-    // a report to share with --share; --check and --forget; a stop that changes nothing; refused while an engine answers,
-    // on the battery, and where the file is not one a tune covers; without a name, the app's own start. A serve passes the
-    // engine's tune line through as it is.
-    {
-        const tunes = path.join(top, "tune.json"), T = { FAKE_TUNE: tunes, FAKE_TUNE_MS: "300", KEYHOLE_TEST_BATTERY: "0" }, tuneKept = () => JSON.parse(fs.readFileSync(tunes, "utf8"));
-        const lastSeen = () => JSON.parse(fs.readFileSync(seen, "utf8").trim().split("\n").at(-1));
-        fs.writeFileSync(tunes, JSON.stringify({ untuned: "none", driver: "D2" }));
-        for (const args of [["tune", IQ4, "--check", "--forget"], ["tune", IQ4, "--share", "--json"], ["tune", IQ4, "--forget", "--share"], ["serve", IQ4, "--check"], ["list", "--share"], ["tune", IQ4, "x"]])
-            assert.deepEqual((await whole(args, T)).slice(0, 2), [2, ""], args.join(" "));
-        [code, out, err] = await whole(["tune", IQ4, "--json"], T);
-        events = lines(out);
-        assert.deepEqual([code, phases(events), err], [0, ["start", "searching", "deciding", "verdict", "done"], ""]);
-        assert.equal(out, events.map(e => JSON.stringify(e) + "\n").join(""), "the engine's lines, as they are");
-        assert.deepEqual([events[0].card.name, events[0].card.driver, events.at(-2).state, tuneKept().entry.state], ["AMD Radeon RX 7900 GRE", "D2", "tuned", "tuned"]);
-        let asked = lastSeen(), arg = name => asked.tune[asked.tune.indexOf(name) + 1];
-        assert.deepEqual([asked.tune[0], asked.tune[1], arg("--ctx"), asked.tune.at(-1), asked.tune.includes("--vision"), asked.env.KEYHOLE_SAMPLING, asked.env.KEYHOLE_HEAD_SEEN, !!asked.env.KEYHOLE_STOP],
-            [path.join(folder, "Qwen4-35B-A3B-UD-GGUF", `${IQ4}-00001-of-00002.gguf`), "--warm", "32768", "--json", false, "model", "0", true]);
-        assert.ok(fs.existsSync(path.resolve(KEYHOLE, arg("--warm"))), arg("--warm"));
-        // Without --json: the start's sentence, the progress, the verdict's sentence, on standard error; --ctx as asked.
-        [code, out, err] = await whole(["tune", IQ4, "--ctx", "8192"], { ...T, FAKE_TUNE_VERDICT: "checked" });
-        asked = lastSeen();
-        assert.deepEqual([code, out, arg("--ctx")], [0, "", "8192"]);
-        assert.ok(err.startsWith(`tune: ${IQ4} (AMD Radeon RX 7900 GRE, driver D2) searches this card's kernel shapes`) && err.includes("tune: searching: kernel 0 of 106\n")
-            && err.includes("tune: deciding: tokens 0 of 14,070\n") && err.endsWith("tune: the defaults are best here: writing -0.1% (noise 0.3%), reading -1.4% (noise 0.4%) of the GPU's time saved\n"), err);
-        // --share: the report and its link, after the tune; no path and no name of the person's.
-        [code, out, err] = await whole(["tune", IQ4, "--share"], T);
-        const link = out.trim().split("\n").at(-1), form = new URL(link);
-        assert.ok(code === 0 && out.startsWith(`# Tune result: AMD Radeon RX 7900 GRE, IQ4_XS, Keyhole `) && out.includes("| Writing | **+3.10%** | 0.29% | 134 | yes | yes |"), out);
-        assert.deepEqual([form.origin + form.pathname, form.searchParams.get("template"), form.searchParams.get("body").includes("`keyhole-cli tune`")], ["https://github.com/iTroy0/Keyhole/issues/new", "results/tune.md", true]);
-        for (const own of [os.homedir(), os.userInfo().username, top]) assert.ok(!out.slice(0, out.indexOf(link)).includes(own) && !decodeURIComponent(link).includes(own), own);
-        // The verdict by intervals: a part undecided keeps its defaults while the other is kept, after the session went on (a
-        // total that grew); the report says each part's decision and the rounds more. Could not tell: the engine's sentence as
-        // it is, nothing written.
-        [code, out] = await whole(["tune", IQ4, "--share"], { ...T, FAKE_TUNE_VERDICT: "tuned-one", FAKE_TUNE_GROW: "1" });
-        assert.ok(code === 0 && out.includes("| Reading | **+0.60%** | 0.43% | 18 | no | no |") && out.includes("| Writing | **+3.10%** | 0.29% | 134 | yes | yes |")
-            && out.includes("; the session went on for 1 round more, a part being undecided") && out.includes("reading could not be told from 2% and keeps its defaults") && out.includes('"extensions":1'), out);
-        const beforeNone = fs.readFileSync(tunes, "utf8");
-        [code, out, err] = await whole(["tune", IQ4], { ...T, FAKE_TUNE_VERDICT: "none" });
-        assert.ok(code === 0 && err.endsWith("tune: could not tell: writing -0.1% \u00b1 5.2%, reading -1.4% \u00b1 6.1% of the GPU's time saved: the interval spans 2%; nothing changed. Other programs at work make it wider: close them and tune again\n"), err);
-        assert.equal(fs.readFileSync(tunes, "utf8"), beforeNone);
-        // Judged twice (one part lost, another gained): a step more, its lines marked, one verdict with the first judging in it;
-        // without --json its progress in words of its own.
-        [code, out] = await whole(["tune", IQ4, "--json"], { ...T, FAKE_TUNE_VERDICT: "again" });
-        events = lines(out);
-        const deciding = events.filter(e => e.event === "deciding");
-        assert.deepEqual([code, phases(events), [...new Set(deciding.map(e => `${e.step} of ${e.steps}${e.again ? ", again" : ""}`))], deciding.filter(e => e.done === 0).length, events.at(-2).first.reads.kept],
-            [0, ["start", "searching", "deciding", "verdict", "done"], ["2 of 2", "3 of 3, again"], 2, true]);
-        [code, out, err] = await whole(["tune", IQ4], { ...T, FAKE_TUNE_VERDICT: "again" });
-        assert.ok(code === 0 && err.includes("tune: deciding: tokens 0 of 14,070\n") && err.includes("tune: deciding once more: tokens 0 of 14,070\n") && err.includes("tune: kept: the shapes of reading alone, judged again: "), err);
-        // --check judges the saved tune again: one step, no search; --forget takes it out; a check then has nothing to judge.
-        [code, out] = await whole(["tune", IQ4, "--check", "--json"], T);
-        events = lines(out);
-        assert.deepEqual([code, phases(events), events[0].mode, events[0].steps, events.at(-2).searched, lastSeen().tune.includes("--check")], [0, ["start", "deciding", "verdict", "done"], "check", 1, null, true]);
-        [code, out, err] = await whole(["tune", IQ4, "--forget"], T);
-        assert.deepEqual([code, out, err, tuneKept().entry, lastSeen().tune.slice(1)], [0, "", `tune: this card's tune of ${IQ4} is forgotten: the defaults run\n`, null, ["--forget", "--json"]]);
-        [code, out, err] = await whole(["tune", IQ4, "--check", "--json"], T);
-        assert.deepEqual([code, lines(out).map(e => e.event), err], [1, ["error"], "this card has no tune of this model to check: keyhole-cli tune makes one\n"]);
-        // Stopped (Ctrl+C) in its search: the tune ends as the engine's does, an error that says so, the tune file as it was.
-        const before = fs.readFileSync(tunes, "utf8");
-        r = run(["tune", IQ4, "--json"], { ...T, FAKE_TUNE_MS: "20000" });
-        await until(() => lines(r.out).some(e => e.event === "searching"), "the tune's search");
-        r.child.stdin.write("\n");
-        assert.equal(await r.ended, 1);
-        assert.deepEqual([lines(r.out).at(-1), r.err, fs.readFileSync(tunes, "utf8")], [{ event: "error", message: "stopped during the search: nothing changed", stopped: true, exit_code: 1 }, "stopped during the search: nothing changed\n", before]);
-        // Refused: on the battery, and while an engine answers on the app's port (the tune would time the GPU under it).
-        assert.deepEqual(await whole(["tune", IQ4], { ...T, KEYHOLE_TEST_BATTERY: "1" }), [1, "", "this PC runs on its battery: plug it in first, then tune (on the battery the GPU's clocks are not those it runs at plugged in)\n"]);
-        r = run(["serve", IQ4], T);
-        await until(answers, "the engine's answer before a tune");
-        assert.ok(r.out.split(/\r?\n/).includes("tune: this card (AMD Radeon RX 7900 GRE, driver D2) has no tuned kernel shapes for this model; keyhole-cli tune (a few minutes) may make it faster"), r.out);
-        assert.deepEqual(await whole(["tune", IQ4], T), [1, "", `an engine answers on port ${port}: a tune runs with the engine stopped; stop it first, then tune\n`]);
-        const failed = message => [{ event: "error", message, stopped: false, exit_code: 1 }];
-        [code, out] = await whole(["tune", IQ4, "--json"], T);
-        assert.deepEqual([code, lines(out)], [1, failed(`an engine answers on port ${port}: a tune runs with the engine stopped; stop it first, then tune`)]);
-        r.child.stdin.write("\n");
-        assert.equal(await r.ended, 0);
-        // Without a name: the file the app would start (its settings' mode); a name the catalog has not is refused.
-        const file7 = path.join(top, "Keyhole", "settings.json"), was7 = fs.readFileSync(file7, "utf8");
-        fs.writeFileSync(file7, JSON.stringify({ ...JSON.parse(was7), mode: "qwen4-35b-iq4xs" }));
-        [code, out] = await whole(["tune", "--json"], T);
-        assert.deepEqual([code, lines(out)[0].model], [0, IQ4]);
-        fs.writeFileSync(file7, was7);
-        assert.deepEqual(await whole(["tune", "gpt"], T), [1, "", "there is no model gpt: keyhole-cli list names them\n"]);
-        // With --json every failure is a JSON line on standard output as well, the command's own as the engine's: on the
-        // battery, a name the catalog has not, a file that is not here, an engine that ends without its error line.
-        for (const [args, more, message] of [[["tune", IQ4, "--json"], { KEYHOLE_TEST_BATTERY: "1" }, PLUG_IN], [["tune", "gpt", "--json"], {}, "there is no model gpt: keyhole-cli list names them"],
-            [["tune", "qwen4-35b-q5km", "--json"], {}, `Qwen4-35B-A3B-UD-Q5_K_M is not in ${folder}: keyhole-cli pull Qwen4-35B-A3B-UD-Q5_K_M brings it`]]) {
-            [code, out, err] = await whole(args, { ...T, ...more });
-            assert.deepEqual([code, lines(out), err], [1, failed(message), `${message}\n`], args.join(" "));
-        }
-        [code, out, err] = await whole(["tune", IQ4, "--json"], { ...T, FAKE_TUNE_CRASH: "1" });
-        assert.deepEqual([code, phases(lines(out)), lines(out).at(-1), err], [1, ["start", "searching", "error"], failed("the engine's tune ended with status 3 without saying why")[0], "the engine's tune ended with status 3 without saying why\n"]);
-        // The engine's lines pass through as they are, a blank one and one that is not JSON among them, and a last line
-        // without its newline; a total that grows comes as it is.
-        [code, out] = await whole(["tune", IQ4, "--json"], { ...T, FAKE_TUNE_RAW: "1", FAKE_TUNE_GROW: "1" });
-        const rawLines = out.split("\n");
-        assert.deepEqual([code, rawLines.includes(""), rawLines.includes("not a JSON line"), JSON.parse(rawLines.at(-2)).event, rawLines.at(-1)], [0, true, true, "done", ""]);
-        assert.deepEqual([...new Set(rawLines.filter(l => l.startsWith("{")).map(l => JSON.parse(l)).filter(e => e.event === "deciding").map(e => e.total))], [14070, 20000]);
-        // The stop files of commands that ended hard are swept at a tune's start; a live process's stays.
-        const stops = path.join(top, "Keyhole"), deadStop = path.join(stops, `tune-${spawnSync(process.execPath, ["-e", ""]).pid}-1.stop`), liveStop = path.join(stops, `tune-${process.pid}-7.stop`);
-        for (const f of [deadStop, liveStop]) fs.writeFileSync(f, "");
-        assert.equal((await whole(["tune", IQ4], { ...T, FAKE_TUNE_VERDICT: "checked" }))[0], 0);
-        assert.deepEqual([fs.existsSync(deadStop), fs.existsSync(liveStop)], [false, true]);
-        fs.rmSync(liveStop);
-        // Who holds the rig, without waiting (engine/rig.mjs, `holder`), which the tune is refused by: nobody, a holder that
-        // runs (said without when its process began), and none where its process has ended.
-        const rigRoot = path.join(top, "rig-root"), lock = path.join(rigRoot, "results", "cache", "rig.lock");
-        assert.equal(await holder(rigRoot), "");
-        fs.mkdirSync(lock, { recursive: true });
-        fs.writeFileSync(path.join(lock, "who"), `owner, since 10:00:00: serve (process ${process.pid}, began ${await began(process.pid)})\n`);
-        assert.equal(await holder(rigRoot), `owner, since 10:00:00: serve (process ${process.pid})`);
-        const ended = spawnSync(process.execPath, ["-e", ""]).pid;
-        fs.writeFileSync(path.join(lock, "who"), `owner, since 10:00:00: serve (process ${ended})\n`);
-        assert.equal(await holder(rigRoot), "");
-
-    }
     // The command as a person types it, in Windows' own shell.
     if (process.platform === "win32") {
         const typed = spawnSync("cmd.exe", ["/d", "/c", path.join(KEYHOLE, "keyhole-cli.cmd"), "list", "--json", "--models", folder], { env, encoding: "utf8", windowsHide: true });
@@ -390,7 +390,9 @@ try {
         const wrong = spawnSync("cmd.exe", ["/d", "/c", path.join(KEYHOLE, "keyhole-cli.cmd"), "serve", "nothing"], { env, encoding: "utf8", windowsHide: true });
         assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr.trim()], [1, "", "there is no model nothing: keyhole-cli list names them"]);
     }
+    await beside;
     console.log("ok: the list, names, a start's choices, a serve stopped, its caller ended, its engine's own end, a pull, a pull's JSON lines, a part linked both ways, a tune and its refusals");
 } finally {
+    for (const child of started) child.kill("SIGKILL"); // of a check that failed: their engines' watchers end the engines
     await removed(top);
 }

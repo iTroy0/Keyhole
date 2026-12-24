@@ -19,14 +19,19 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  *  `shed`, set to { mark, to }, is the engine started with `--shed MARK`: a prompt that holds `mark` tokens or
  *  more, and a quarter of `mark` more than the last shed left, is taken as the share `to` of its tokens from
  *  then on, and the count and the reply's usage say so (`keyhole_shed`: steps, from, to). A count changes
- *  nothing; a request that is served does. */
-export async function engine(at = 0) {
+ *  nothing; a request that is served does. `loads`: its model's load, until whose end GET /health says 503 and "loading"
+ *  and GET /v1/models waits, as the engine's door has it (engine/src/server/door.rs). */
+export async function engine(at = 0, loads = null) {
+    let loading = !!loads;
+    loads?.then(() => (loading = false));
     const script = [], seen = [], says = { context: 32768, pictures: false };
     let edge = { head: "", cut: 0, left: 0 }; // of the conversation last served: how many tokens its sheds took, and what the last one left
     const server = http.createServer((req, res) => {
         let raw = "";
         req.on("data", chunk => (raw += chunk)).on("end", async () => {
             if (req.headers.origin || req.headers.host !== `127.0.0.1:${server.address().port}`) return res.writeHead(403).end();
+            if (req.url === "/health") return res.writeHead(loading ? 503 : 200).end(JSON.stringify(loading ? { status: "loading" } : { status: "ok", busy: false }));
+            if (req.url === "/v1/models") await loads;
             if (req.url === "/v1/models") return res.end(JSON.stringify({ object: "list", data: [{ id: "scripted", object: "model", created: 0, owned_by: "keyhole", keyhole: says }] }));
             // The network's other devices let in or shut out while it runs (engine/src/server/door.rs, POST /keyhole/lan): the
             // key is kept, and said in the log as the engine says it, without the key. Each such request is a JSON line of
@@ -182,14 +187,15 @@ function tuneLine(t, covers) {
 // load to its standard output, answers on --port with a context of --ctx, and keeps the arguments and the
 // environment's KEYHOLE_ switches it was started with in the file FAKE_SEEN names, one JSON line a start, for the
 // check to read. FAKE_LOAD_MS: how long its load takes (300); FAKE_END_MS: it ends by itself that long after it
-// answers, with an error line, as an engine that fails does.
+// answers, with an error line, as an engine that fails does; FAKE_DOOR: it answers from its start, while it loads too.
 if (process.argv[2] === "serve") {
     const args = process.argv.slice(3), flag = (name, otherwise) => (args.includes(name) ? args[args.indexOf(name) + 1] : otherwise);
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("KEYHOLE_")));
     if (process.env.FAKE_SEEN) (await import("node:fs")).appendFileSync(process.env.FAKE_SEEN, JSON.stringify({ args, env, pid: process.pid }) + "\n");
-    const load = +(process.env.FAKE_LOAD_MS ?? 300);
-    await sleep(load);
-    const api = await engine(+flag("--port", 8080));
+    const load = +(process.env.FAKE_LOAD_MS ?? 300), loads = sleep(load);
+    if (!process.env.FAKE_DOOR) await loads;
+    const api = await engine(+flag("--port", 8080), process.env.FAKE_DOOR ? loads : null);
+    await loads;
     api.says.context = +flag("--ctx", 4096);
     // FAKE_STORY: a file whose text is the reply to every message, streamed in pieces of 12 characters, 5 ms apart.
     if (process.env.FAKE_STORY) for (let i = 0; i < 50; i++) api.script.push({ slow: 40, blocks: [{ text: (await import("node:fs")).readFileSync(process.env.FAKE_STORY, "utf8") }] });

@@ -57,7 +57,7 @@ export function maker({ folder, root, engine, tell, running, done = () => {}, sa
         let rig = null;
         const target = at(item, first), part = target + ".part";
         try {
-            rig = await take(root, { signal: abort.signal });
+            rig = await take(root, { signal: abort.signal, what: "make a model file" });
             if (!rig) throw new Error("stopped");
             fs.mkdirSync(path.dirname(target), { recursive: true });
             fs.rmSync(part, { force: true });

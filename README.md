@@ -128,7 +128,7 @@ token through the code.
   to work in.
 - **OpenAI and Anthropic clients**: `keyhole-cli serve qwen4-35b-iq4xs` serves both APIs at `http://127.0.0.1:8080/v1`,
   with streaming, tool calls and pictures; `--lan` opens it to other devices, with a key. Each tool's settings, and
-  OpenCode in one click: [docs/other-tools.md](docs/other-tools.md).
+  OpenCode in one click: [docs/other-tools.md](docs/other-tools.md). `keyhole-cli --help` lists what else a terminal can do.
 
 ## Limits
 

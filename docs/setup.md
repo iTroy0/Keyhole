@@ -26,7 +26,8 @@ Words used below:
   `chat.sh`'s word (`app/engine/modes.mjs`), and runs `code.sh` for Claude Code.
 - **The rig lock**: while an engine runs, the app or the script that started it holds a lock (`rig.lock` in the
   clone's `.git`, or in `results/cache` in a folder that is not a git checkout), because two engines do not fit in
-  memory. A second start waits until the first ends.
+  memory. A second start waits until the first ends. Beside it `rig.engine.json` says which model the app or
+  `keyhole-cli` started last, and where (no key), for `keyhole-cli status`.
 
 Run every command in Git Bash, in the clone's folder.
 
@@ -293,7 +294,8 @@ From a terminal instead: `bash chat.sh WORD` (a chat), `bash serve.sh WORD` (Ope
 folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises. Without
 Git, and in a release too: `keyhole-cli list`, `keyhole-cli pull NAME` and `keyhole-cli serve NAME` list, download and
 serve the models with the app's settings ([other-tools.md](other-tools.md), "A program that starts the engine itself";
-`pull --json` gives a download's progress as JSON lines, "The progress of a pull, as JSON lines" there), and
+`pull --json` gives a download's progress as JSON lines, "The progress of a pull, as JSON lines" there);
+`keyhole-cli status` says what runs, `keyhole-cli stop` ends a `serve`, `keyhole-cli remove NAME` deletes a file; and
 `keyhole-cli update` puts a newer release in place of the one in its folder, once its signature is found good. A
 client that sizes its conversation by the model's window (an editor's gateway to an OpenAI-compatible server) reads it
 from `GET /v1/models`: `context_length`, `context_window` and `max_model_len` all give the context's tokens.
@@ -534,6 +536,7 @@ app or `keyhole-cli` names its process, and the next of their starts clears it o
 (this PC was switched off under it, or it was ended with everything it had started). See who holds it:
 
 ```
+node app/cli.mjs status      # in a release keyhole-cli status: the model served and who started it, or the job that runs
 cat .git/rig.lock/who        # owner, since HH:MM:SS: serve (process N)
 ```
 
