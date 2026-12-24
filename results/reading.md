@@ -8,7 +8,7 @@ Where a section further down says otherwise, this list is the later word. What w
 
 - A prompt goes in pieces of up to 2,048 positions; two pieces of 512 or more go through the layers as a pair ([why](#two-pieces-a-layer-at-a-time-2026-12-04); `KEYHOLE_PAIRS=0` turns it off).
 - In a long piece RDNA3's and RDNA4's cards compute most products in 32-bit floats, off the matrix units; other AMD cards keep them on the units, and so do NVIDIA's where the load's own check passes ([f32](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22), [NVIDIA](cards.md#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18)).
-- On the RX 7700 XT to the RX 7900 XTX most of those products decode a weight once for 64 positions, the same bits ([the form](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24); `KEYHOLE_SHARED=0`: again for every 16).
+- On the RX 7700 XT to the RX 7900 XTX most of those products decode a weight once for 64 positions, the same bits ([the form](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24); `KEYHOLE_SHARED=0`: again for every 16); Q5_K's there take their subgroup's number from the card ([how](#a-reads-ten-largest-kernels-and-q5_ks-products-by-the-subgroups-number-2026-12-25); `KEYHOLE_SHARED_NUMBER=0`).
 - UD-IQ4_XS on an RX 7900 GRE as the app starts the engine reads 100,000 tokens at 2,258.77 and 2,287.24 tok/s, and a chat's reads of 43 to 3,000 tokens in 68 to 1,351 ms ([the last gain](#a-long-reads-attention-with-keys-in-16-bits-2026-12-24)).
 - Past a context of 131,072 a long piece's attention has a kernel of its own on the RX 7700 XT to the RX 7900 XTX on Windows, the same bits in 54% of the time ([the kernel](#a-long-reads-attention-with-keys-in-16-bits-2026-12-24); `KEYHOLE_ATTEND16=0`).
 - Past 81,920 positions, where old positions' keys are in RAM, four parts of a piece's attention go as one where the blocks they read fit the cache together: a layer of a pair 2.2% shorter ([how](#past-the-cache-of-old-positions-four-parts-of-a-pieces-attention-as-one-2026-12-24); `KEYHOLE_KVRAM_BIG=1`).
@@ -3250,6 +3250,71 @@ before, after, and with `KEYHOLE_HEAD_LONG=0`.
 **Which cards:** the head's kernels on the RX 7700 XT to the RX 7900 XTX, whose compute units hold two such workgroups; the experts' on every AMD card that takes `kquant_many`; no output on all.
 
 **Not checked:** any card but the RX 7900 GRE; Linux; the 8-bit head, whose long pieces keep the batch's kernel; the other files' whole reads. What lost on the way is in `docs/negative-results.md`, "Prompts".
+
+### A read's ten largest kernels, and Q5_K's products by the subgroup's number (2026-12-25)
+
+**Status:** On by default, the same bits. A pair of pieces of a long read takes 0.6% less time on an RX 7900 GRE: 4.9 ms (±0.6) and 5.4 (±0.8) of 820 in two reads.
+
+UD-IQ4_XS with the 4-bit head as the app starts the engine, `ENV` as in "A weight decoded once for 64 positions". "Before" is the section above.
+
+```
+KBENCH_KIND=q5k@2048 $K mma forms $MUX 60 16x1x512/w8:y                                                          # Q5_K's products, today's form and the new one
+env $ENV $E run $MUX $C4/warm-wiki-1200.bin p100k.bin --tokens 2 --ctx 262144 --batch 1024 --ram-gb 14 --head $HEAD4Q --draft 8   # KEYHOLE_SHARED_NUMBER=0: without
+```
+
+**The ten largest.** AMD's Radeon GPU Profiler over seven layers of a piece of 1,024 positions (76.6 ms; it slows a kernel, so these are shares and causes, not speeds). It names a kernel by its hash:
+the four with a star are told by their sizes and registers.
+
+| | kernel | share | registers a thread |
+|---|---|---:|---:|
+| 1 | the linear layers' input product, Q5_K, 12,288 x 2,048 | 14.7% | 92 |
+| 2 | the output products on the matrix units, Q8_0, 2,048 x 4,096 | 11.8% | 121 |
+| 3 | the experts' gate* | 9.1% | |
+| 4 | the experts' up* | 8.5% | |
+| 5 | the mixers' down products on the units | 8.0% | 153 |
+| 6 | the experts' down | 7.9% | |
+| 7 | the attention over 16-bit keys | 5.8% | 191 |
+| 8 | the attention layers' input product, Q5_K, 9,216 x 2,048 | 4.6% | 92 |
+| 9 | h′ to the CPU*, beside other kernels | 4.0% | 8 |
+| 10 | a mixer's up product with its output* | 3.9% | |
+
+**What three of them wait for**, by instruction timing and the cache counters:
+
+- **Q5_K's input products** (19.3% together). A thread's input is shared by its subgroup, a compute unit holds two workgroups, and the counters show the memory unit hardly stalled. The vector units are busy
+  72% of the time, 16,384 of a subgroup's 19,857 vector operations being the multiply-adds. The rest is in the form: of a step's some 7,600 clocks 17% go to its barrier, 11% to a loop in which eight subgroups
+  look for their turn, and 7% to the next step's codes, asked for where they are needed.
+- **The matrix units' Q8_0.** Bound by the units' own instructions, 3,712 a subgroup, with the vector units at 20%. Its last quarter runs with few subgroups. Nothing cheap was seen.
+- **The attention.** The queries are shared by the subgroup, a thread uses a whole cache line of its key before the next, and a 16-bit key becomes a float inside the multiply-add. A compute unit holds two workgroups, and
+  the vector units are busy 43% of the time. The longest single wait found is the barrier after the scores, 1.55% of a subgroup's time; the one seen between two portions of values takes 0.5%. Without the first
+  a read would be 0.1% shorter. Only parts of its 15,000 instructions were looked at.
+
+**What was built** (`kquant_shared::dense_numbered`). The kernel takes its subgroup's number from the card, so there are no turns, and which words and which scale a subgroup needs is worked out in scalar
+registers, once for its 64 threads. The number alone lost 4%. With it, the codes of the step after the next are asked for in the middle of a step, where half of the step's weights have left their registers: the
+wait for them falls from 564 clocks to 3, at 96 registers, the most that leaves two workgroups a compute unit. A subgroup does 18,443 vector operations for 19,857.
+
+ms a piece of 512, 1,024 and 2,048 positions, 12,288 rows, 60 rounds (with 7 the two could not be told apart):
+
+| form | 512 | 1,024 | 2,048 |
+|---|---:|---:|---:|
+| before | 1.079 | 2.092 | 4.171 |
+| by the subgroup's number | 1.028 | 2.015 | 4.003 |
+
+wgpu offers a shader its subgroup's number only with its subgroup operations on, which the engine leaves off on AMD's cards. So this kernel is compiled to SPIR-V in the engine and given to the driver as
+the matrix units' kernels are, in subgroups of 64. The load runs both forms on numbers made there, and takes the new one only where every word is the same. That adds some 13 ms
+to a start: `keyhole-engine gpu`, which opens the card as a load does, took 218 ms for 204 with `KEYHOLE_SHARED_NUMBER=0` (six each way, in turn); four loads each way did not show it (11.4 to 11.6 s for
+11.4 to 12.0, the first of each left out).
+
+**How it was judged.** As in the section above: a build made for the measurement had the form before in every other pair of one read of 100,000 tokens, 45 pairs, in two reads.
+
+**The bits.** `cargo test` holds every word to the form before, on the turned matrix and the plain one, for runs and rows that end inside a tile. The numbers saved are as before: `93fe42b7b601510f` from
+90,000 tokens at the app's settings; `8513aef91ee7e1dc` and `8decd1a4b93a7657` from 8,830 in pieces of 1,024 and 2,048, with `KEYHOLE_SHARED_NUMBER=0` too; UD-Q5_K_M `f882e57fa85ad7f2` and `baeb86872bb66705`.
+
+**Other files.** UD-Q5_K_M has no fixed product of this kind and gains nothing. The 8-bit head's long products in the model's own shape for such rows gained nothing either: 40,000 tokens at 2,199.88 and
+2,112.45 tok/s before, 2,202.87 and 2,106.16 with it. That is not kept.
+
+**Which cards:** the RX 7700 XT to the RX 7900 XTX, as the form it stands for.
+
+**Not checked:** any card but the RX 7900 GRE; Linux; a chat's short reads by themselves. What lost is in `docs/negative-results.md`, "Prompts".
 
 ## Qwen4-35B-A3B on the engine: the gate and the first speeds
 

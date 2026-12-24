@@ -260,6 +260,9 @@ pub fn turn(kq: Kq, rows: usize, cols: usize, src: &[u8]) -> Vec<u8> {
 /// A kernel's `source` for its matrix turned (`turn`): its `unit` finds a block's vec4 there.
 pub fn turned(kq: Kq, source: String) -> String {
     assert!(kq == Kq::Q5k, "a packing whose matrices do not turn");
+    if source.contains(crate::kquant_shared::CELL) {
+        return swap(&source, crate::kquant_shared::CELL, "return (r / 64u * BLOCKS + b) * 704u + r % 64u + e * 64u; // turned");
+    }
     let swaps = [("let at = m + (r * blocks + u / 8u) * 11u;", "let at = m + (r / 64u * blocks + u / 8u) * 704u + r % 64u; // turned"), ("w[at + 3u + a]", "w[at + (3u + a) * 64u]"), ("w[at + 1u + a % 2u]", "w[at + (1u + a % 2u) * 64u]")];
     swaps.iter().fold(source, |source, (from, to)| swap(&source, from, to))
 }

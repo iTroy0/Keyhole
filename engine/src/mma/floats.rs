@@ -75,7 +75,8 @@ pub fn rule(codes: Codes, cols: usize) -> Option<(Many, Way)> {
 /// faster, the same bits; else where `rule` has a form for it.
 pub fn product(codes: Codes, rows: usize, cols: usize, row: usize, at: usize) -> Option<Kernel> {
     if super::way().shared && shared::faster(codes, cols) {
-        return Some(((shared::dense(codes, cols, row, at), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)]), shared::grid(rows)));
+        let source = if super::way().numbered && codes == Codes::Q5k { shared::dense_numbered(cols, row, at) } else { shared::dense(codes, cols, row, at) };
+        return Some(((source, vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)]), shared::grid(rows)));
     }
     let (shape, way) = rule(codes, cols)?;
     let source = match codes.kq() {
@@ -138,7 +139,7 @@ mod tests {
         };
         let run = |kernel: &ComputePipeline, on: &[&Buffer], grid: (u32, u32, u32), out: &Buffer, words: usize| read_back(&gpu, &[(kernel, &gpu.bind(kernel, on), grid)], out, words);
         let over = |[t, y, z]: [u32; 3], count: usize| (count.div_ceil(t as usize) as u32, y, z);
-        let kernel = |((source, constants), _): &Kernel| gpu.kernel_as(source, constants, false);
+        let kernel = |((source, constants), _): &Kernel| shared::kernel(&gpu, source, constants);
         let (rows, count) = (1037usize, 37usize);
         let mut other: Vec<String> = vec![];
         for (kq, cols) in [(Kq::Q5k, 2048usize), (Kq::Q6k, 2048), (Kq::Q4k, 2048), (Kq::Iq4xs, 2048), (Kq::Q6k, 4096), (Kq::Iq4xs, 4096), (Kq::Q5k, 512), (Kq::Q6k, 256), (Kq::Q4k, 256)] {

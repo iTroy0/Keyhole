@@ -838,6 +838,10 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
     for (seed, p) in st.products.iter().enumerate() {
         let (codes, kind) = codes_of(p);
         let (rows, cols) = (p.rows, p.cols);
+        // KBENCH_KIND=q5k@2048,...: the products of that packing and row alone.
+        if std::env::var("KBENCH_KIND").is_ok_and(|kinds| !kinds.split(',').any(|k| k == format!("{kind}@{cols}"))) {
+            continue;
+        }
         let packed = st.model.packed(&p.tensor);
         let x = emulate::inputs(most, cols, 300 + seed as u64);
         let (wb, xb) = (buffer(gpu, &emulate::words(&packed)), floats(gpu, &x));
@@ -853,7 +857,7 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
         let wt = if turned { buffer(gpu, &emulate::words(&kk::turn(p.kind.unwrap(), rows, cols, &packed))) } else { wb.clone() };
         let lies = |source: String| if turned { kk::turned(p.kind.unwrap(), source) } else { source };
         let mut form = |name: String, slot: usize, source: String, wave: u32, [positions, gy, gz]: [u32; 3]| {
-            let kernel = keyhole_engine::reel::in_subgroups_of(wave, || gpu.kernel_as(&lies(source), &[("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)], false));
+            let kernel = keyhole_engine::reel::in_subgroups_of(wave, || keyhole_engine::kquant_shared::kernel(&gpu, &lies(source), &[("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)]));
             let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&params[n], &wt, &xb, &y]), (COUNTS[n].div_ceil(positions as usize) as u32, gy, gz))).collect();
             all.push(Timed { name: format!("{name}{}", if turned { ", turned" } else { "" }), kernel, runs, pre: None });
             slots.push(slot);
@@ -861,6 +865,10 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
         // Each weight decoded once for 64 positions (kquant_shared), in the last place of a layer's sums.
         if cols % 2048 == 0 && codes != mma::Codes::Iq4 {
             form("shared".to_string(), shapes.len() + 1, keyhole_engine::kquant_shared::dense(codes, cols, rows, 0), 0, keyhole_engine::kquant_shared::grid(rows));
+            // Q5_K's by the subgroups' own numbers, in no layer's sum.
+            if mma::way().numbered && codes == mma::Codes::Q5k {
+                form("numbered".to_string(), usize::MAX, keyhole_engine::kquant_shared::dense_numbered(cols, rows, 0), 0, keyhole_engine::kquant_shared::grid(rows));
+            }
         }
         for (k, (s, way, name, wave)) in shapes.iter().enumerate() {
             if (cols / 32).min(32) % s.parts != 0 || !s.runs_on(&gpu.device.limits()) {
@@ -897,7 +905,9 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
             println!("    {:<24}{}   {}", timed.name, line.join(" "), errors[c]);
             for n in 0..4 {
                 let us = t[c][n] * p.share / (rows * cols) as f64 / st.layers / COUNTS[n] as f64 * 1e6;
-                layer[slots[c]][n] += us;
+                if let Some(sum) = layer.get_mut(slots[c]) {
+                    sum[n] += us;
+                }
                 best[n] = best[n].min(us);
             }
         }

@@ -1079,6 +1079,7 @@ pub fn as_written(gpu: &crate::gpu::Gpu) -> bool {
         way.placed = placed::wanted() && (0..64usize).all(|t| (0..4usize).all(|j| got[768 + 4 * t + j] == (16 * (4 * j + t / 16) + t % 16) as f32));
         way.floats = floats::wanted(gpu.vendor, gpu.device_id);
         way.shared = way.floats && crate::kquant_shared::wanted(gpu.vendor, gpu.device_id);
+        way.numbered = way.shared && got[1025] == 64.0 && crate::kquant_shared::numbered(gpu);
         let floats = if way.floats { "; those the shader computes faster in f32, and K-quant experts, off them (KEYHOLE_MMA_FLOATS=0: on them)" } else { "" };
         if way.placed {
             let wanted = held::wanted(gpu.vendor, gpu.device_id);
@@ -1186,6 +1187,8 @@ pub struct Way {
     pub floats: bool,
     /// Whether those of them whose weights go faster decoded once for 64 positions go so (crate::kquant_shared).
     pub shared: bool,
+    /// Whether Q5_K's of those take the kernel that has its subgroup's number from the card (kquant_shared::numbered).
+    pub numbered: bool,
     /// Whether a long piece's Q8_0 products of few rows take the kernels whose subgroups each work by themselves (`held`)
     /// where no tune says: where `placed`, on RDNA3's cards whose threads hold what they are written for (held::holds).
     pub held: bool,
@@ -1196,7 +1199,7 @@ static WAY: OnceLock<Way> = OnceLock::new();
 /// This process's `Way`: that of the device's units once `as_written` found them; AMD's units in the
 /// engine's SHAPE and MANY where it did not (or before).
 pub fn way() -> Way {
-    *WAY.get_or_init(|| Way { units: AMD, dense: SHAPE, many: MANY, placed: false, floats: false, shared: false, held: false })
+    *WAY.get_or_init(|| Way { units: AMD, dense: SHAPE, many: MANY, placed: false, floats: false, shared: false, numbered: false, held: false })
 }
 
 /// The `Way` of units `units`: their shapes (subgroups of 64 threads AMD's, of 32 `WIDE`'s), or KEYHOLE_MMA_SHAPE's
@@ -1214,7 +1217,7 @@ pub fn choose(units: Units) -> Way {
         }
         Err(_) => default,
     };
-    Way { units, dense: asked("KEYHOLE_MMA_SHAPE", dense), many: asked("KEYHOLE_MMA_MANY", many), placed: false, floats: false, shared: false, held: false }
+    Way { units, dense: asked("KEYHOLE_MMA_SHAPE", dense), many: asked("KEYHOLE_MMA_MANY", many), placed: false, floats: false, shared: false, numbered: false, held: false }
 }
 
 /// Whether a long piece's experts by expert take the units also where the experts' row kernel would read them

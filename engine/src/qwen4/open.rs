@@ -369,6 +369,7 @@ impl Qwen4 {
             let pipe = match crate::mma::from_marker(&source) {
                 Some((words, Some(like))) => gpu.spirv_kernel_on(&words, &pipes[like].get_bind_group_layout(0)),
                 Some((words, None)) => gpu.spirv_kernel(&words, crate::mma::uniforms(&source)),
+                None if source.starts_with(crate::kquant_shared::BY_SUBGROUP) => crate::kquant_shared::kernel(&gpu, &source, &constants),
                 None if crate::kquant_reads::uncleared(&source) => gpu.kernel_as(&source, &constants, false),
                 None => gpu.kernel(&source, &constants),
             };

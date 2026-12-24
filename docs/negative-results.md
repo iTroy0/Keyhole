@@ -273,6 +273,10 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | That form's decode written for eight weights at a time, its shifts in scalar registers | measured | no gain | 10.2 T for 10.4 to 10.5 | 2026-12-24 |
 | A pass before a product that lays its codes out as the sums walk them, 96 bytes a step | measured | not built | 0.06 ms for 25 million weights; Q5_K 12.4 T for 12.2 on the turned matrix, Q8_0's rows of 2,048 12.5 for 12.1, of 4,096 11.8 for 10.5 | 2026-12-24 |
 | IQ4_XS's levels by a polynomial in the experts' kernels, where their table fits | measured | lost | gate and up 8.6 T for 9.7 in pieces of 1,024 | 2026-12-24 |
+| Q5_K's long products by the subgroup's number alone, without its codes asked for earlier | measured | lost; with both kept | 2.198 ms for 2.114 in a piece of 1,024; with both 2.015 for 2.092 | 2026-12-25 |
+| That kernel with two steps written out, or for Q8_0's rows of 2,048 | measured | lost; no gain | 3.630 ms for 2.127 at 117 registers; 1.393 for 1.408, and 2.809 for 2.770 in pieces of 2,048 | 2026-12-25 |
+| The 8-bit head's long products in the model's shape for Q8_0 | built, measured, taken out | no gain | 40,000 tokens at 2,202.87 and 2,106.16 tok/s for 2,199.88 and 2,112.45 | 2026-12-25 |
+| Fewer waits in a long read's attention over 16-bit keys | priced | not built | its longest wait found is 1.55% of a kernel that is 5.8% of a read | 2026-12-25 |
 | A pass's attention with its queries in scalar registers and its values asked for in a stream | measured | too small | the kernels 4 to 28% shorter, the same four texts +0.8, -0.2, -0.9 and 0.0% | 2026-12-24 |
 
 ### A step's commands and a prompt's trades
@@ -2111,6 +2115,11 @@ kept"):
 - **IQ4_XS's levels by arithmetic in the experts' kernels** (measured, 2026-12-24, `kbench xmany`, a build not kept): a polynomial of
   the fourth degree and a rounding for a read of the table in workgroup memory, every word the same: gate and up 3.25, 5.33, 7.80 and 8.60 T
   in pieces of 48, 150, 512 and 1,024 for 4.10, 6.41, 8.95 and 9.73.
+- **Q5_K's long products by the subgroup's number, the forms that lost** (measured, 2026-12-25, `kbench mma forms` with 60 rounds, builds not
+  kept; the record is `results/reading.md`, "A read's ten largest kernels"). The number alone does away with the loop of turns and lost 4%
+  (1.117, 2.198 and 4.380 ms in pieces of 512, 1,024 and 2,048 for 1.092, 2.114 and 4.224): the subgroups still need the next codes at once. Two steps written
+  out one after the other take 117 registers a thread, past the 96 that let two workgroups into a compute unit: 1.810, 3.630 and 6.686 for 1.099, 2.127 and
+  4.241. Q8_0's rows of 2,048 in the kept form: 0.752, 1.393 and 2.809 for 0.744, 1.408 and 2.770.
 
 - **A pass's attention with its queries in scalar registers and its values asked for in a stream** (measured, 2026-12-24, `kbench writes MODEL 9
   only=scores,class all`, `KBENCH_KV16=1` for 16-bit keys; every word the same). As the long read's attention gained by (`results/reading.md`, "A

@@ -17,6 +17,8 @@
   a prompt the head goes over it too, and its largest matrices now take two thirds of the time there, on the RX 7700 XT to the RX 7900 XTX. On every card a prompt's pieces no longer
   compute the next word's scores where more of the prompt follows; and on AMD's cards the experts add up their sums in fewer operations
   ([results/reading.md](results/reading.md#the-drafting-heads-part-of-a-read-an-output-nobody-reads-and-the-experts-additions-2026-12-24), "The drafting head's part of a read").
+- **Long prompts are read another 0.6% faster with UD-IQ4_XS** (on an RX 7900 GRE, the same bits): the largest matrices, in Q5_K, wait less for their next numbers. On the
+  RX 7700 XT to the RX 7900 XTX ([results/reading.md](results/reading.md#a-reads-ten-largest-kernels-and-q5_ks-products-by-the-subgroups-number-2026-12-25), "A read's ten largest kernels"; `KEYHOLE_SHARED_NUMBER=0`: as before).
 - **The RX 7600 and the Radeon 740M to 890M on Windows take the linear attention's delta rule in a form that fits their registers**, with the same bits. AMD's compiler
   kept part of it in memory there, at every token. How much faster it writes is not known, since nobody has measured it on such a card: `KEYHOLE_DELTA_FEW=0` is the form as it
   was, to compare ([results/cards.md](results/cards.md#the-delta-rule-for-chips-with-fewer-registers-2026-12-24), "The delta rule for chips with fewer registers").

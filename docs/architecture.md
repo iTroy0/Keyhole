@@ -271,7 +271,8 @@ a thread a row, a row's 32 sums in eight subgroups (or four), each position's in
 (`engine/src/kquant_many.rs`; `KEYHOLE_KQ_MANY=0`: the experts' kernels before it). Most of a long piece's fixed products go in another
 form on RDNA3's cards from the RX 7700 XT on: eight subgroups over the same 64 rows decode each weight once for the 64 positions they
 have together, through workgroup memory, with the same bits (`engine/src/kquant_shared.rs`; `KEYHOLE_SHARED=0`: as before; `=1`: on any AMD card
-whose long pieces go in f32). On AMD's other cards the form of a subgroup's own positions takes the
+whose long pieces go in f32). Q5_K's rows there take a kernel that has its subgroup's number from the card, compiled to SPIR-V in the engine
+(`kquant_shared::dense_numbered`; `KEYHOLE_SHARED_NUMBER=0`). On AMD's other cards the form of a subgroup's own positions takes the
 K-quants' experts by expert where the units do not; elsewhere UD-IQ4_XS's take a thread a row with the sums in one
 (`engine/src/kquant_rows.rs`, `KEYHOLE_KQ_ROWS=0`). A mixer's up product has the mixer's output in the same kernel
 (`KEYHOLE_UP_FUSED=0`). Flash-Next is started with `KEYHOLE_MMA=0`. Its delta rule goes by
