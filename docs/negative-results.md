@@ -176,6 +176,8 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | A piece's layer's mark written by the next layer's submission, not one of its own | measured | too small | 52.03 and 52.07 ms a pair's layer for 52.10 and 52.17 | 2026-12-20 |
 | The large Q5_K product's limbs made once, on release 0.1.21's kernels | measured | too small | 6.490 ms a layer for 6.629 | 2026-12-20 |
 | A long piece's attention's scores by a thread a key, into a buffer | measured | lost | 6.6 to 49 ms for the 4.33 inside the kernel | 2026-12-20 |
+| A long read's attention with 16-bit keys in three kernels through a buffer, and in one by other shapes | measured | lost to one kernel | 2.09 ms with 21 MB, 1.90 to 3.55 without, for 1.86 | 2026-12-24 |
+| A short piece's h′ to the CPU by a kernel beside others | measured | no gain; not kept | reads of 43 to 330 tokens within 1% | 2026-12-24 |
 | The short runs' fused kernel (low-rank step, up product, output) for a long piece's mixers, in the shape of runs of eight | measured | lost | the up products 147.30 us a position for the units' 26.25 | 2026-12-20 |
 | The experts that stay where the keys' room grows, moved by one copy within their buffer | measured | no gain | 19.3, 17.4 and 16.7 ms for 19.2, 18.5 and 16.3: the line's time is the queue's earlier work | 2026-12-20 |
 | A mixer's up product and output in one kernel with all four rows of an element to a thread | measured | lost | 0.824 to 1.338 ms a piece for the two kernels' 0.803, and for 0.480 with two rows a thread | 2026-12-20 |
@@ -1921,7 +1923,24 @@ kept"):
   were more than the scalar registers hold and the driver kept them in the lanes of a vector register (135 writes and
   135 reads of a lane for 256 multiply-adds); asked for where they are used, the code was as wanted (four waits for
   64 loads) and no faster. A position's two key heads read 4 MB of keys, 7 GB a layer of the piece: what holds the
-  scores is how many of those bytes the card's caches still have, and more workgroups at once leave them fewer.
+  scores is how many of those bytes the card's caches still have, and more workgroups at once leave them fewer. (Overturned in part
+  on 2026-12-24, the next entry: with a cache line of a 16-bit key at a time and the two key heads in turn that kernel took 0.96 ms.)
+- **A long read's attention with 16-bit keys in other forms** (measured, 2026-12-24, `kbench attnparts DIR 5 FORMS`, every word the same;
+  `results/reading.md`, "A long read's attention with keys in 16 bits"). A layer of 1,024 positions, for `attend_group`'s 3.46 to 3.55 ms and 1.86 kept. In three
+  kernels, a round of positions at a time through a buffer (the scores by a thread a key, 43 registers; then the maxima, exponentials
+  and sums; then the values, a subgroup a class, with scalar numerators): 2.76 ms in rounds of 128, of which the scores 1.48. A
+  subgroup's 64 keys lie 1,024 bytes apart, so that a step's lines all fall on a quarter of the second-level cache's channels: the two key heads'
+  workgroups in turn, not one's after the other's (`i`), took the scores to 0.99 and the whole to 2.17, 2.09 in rounds of 160 positions
+  (320 workgroups for 80 compute units) with 21 MB of VRAM, which the one kernel does without. One kernel with less of a key asked for at once: 64 bytes 2.16 to
+  2.39, 32 bytes 3.07; with 256 bytes 6.87 (the queries no longer fit the scalar registers). With the queries laid out by dimension
+  2.35 to 2.38; the next 128 bytes asked for before the sums of those at hand 2.03; 2, 4, 6 or 16 values asked for at once for 8: 2.20, 2.03, 1.92 and
+  3.55; the numerators taken into scalar registers (`subgroupBroadcastFirst`) 1.87. With 32-bit keys: 4.19 to 6.04 for `attend_group`'s
+  4.21. Four neighbouring positions a workgroup over the union of their blocks (1,050 of 2,048 apart) was not built: twice the
+  multiply-adds for half the bytes, where the scores took 0.57 ms with one key for all.
+- **A short piece's h′ to the CPU by a kernel beside others** (measured, 2026-12-24; `results/reading.md`, "A piece's h′ to the CPU beside
+  other kernels"). As a long piece's: reads of 43, 96, 330 and 2,048 tokens in a chat within 1% of the queue's copy, 700 tokens 3.2%
+  sooner, and reads alone of 56 to 700 tokens 78, 96, 124, 188, 224, 319 and 389 ms for 78, 95, 131, 186, 235, 321 and 395. A short piece of a file
+  whose experts do not go in the submission beside the CPU's work would send its own for nothing. Pieces of 512 on send so.
 - **A piece's layer's mark in the next layer's submission** (measured, 2026-12-20; the same section). A read of 16,384
   tokens makes 1,941 submissions, six a piece's layer (`KEYHOLE_SUBMITS=1`); one of them is the word the queue writes
   after a layer's experts, which the copy engine's moves wait for. Written at the start of the next layer's

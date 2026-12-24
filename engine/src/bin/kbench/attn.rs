@@ -10,7 +10,7 @@ use std::path::Path;
 use wgpu::{Buffer, BufferUsages};
 
 /// Words of the first `n` of a buffer, read back.
-fn words(gpu: &Gpu, buffer: &Buffer, n: usize) -> Vec<u32> {
+pub fn words(gpu: &Gpu, buffer: &Buffer, n: usize) -> Vec<u32> {
     let bytes = (n * 4) as u64;
     let staging = gpu.staging(bytes);
     let mut enc = gpu.device.create_command_encoder(&Default::default());
@@ -45,6 +45,8 @@ fn form(name: &str, g: usize, most: usize, kv: usize, count: usize) -> Option<(S
     let by_group = [kv as u32, count as u32, 1];
     match name {
         "group" => Some((group, by_group)),
+        // The kernel of keys in 16 bits alone (attend16~16).
+        "attend16" => Some((k::attend16(), by_group)),
         // The queries read from their buffer at an address the same in every thread, not through workgroup memory.
         "sq" => {
             let source = group.replace("    let kv = g * D4; // the heads' key and value at position 0\n", "    let kv = g * D4; // the heads' key and value at position 0\n    let qb = (at * HEADS + g * G) * D4;\n").replace("dot(qs[", "dot(q[qb + ");
@@ -150,7 +152,7 @@ pub fn attn(dir: &Path, rounds: usize, forms: &[String]) {
             println!("  {name}: no such form");
             continue;
         };
-        let source = if kv16 { k::kv16(source) } else { source };
+        let source = if kv16 && name != "attend16" { k::kv16(source) } else { source };
         if let Some(dir) = std::env::var_os("KBENCH_SOURCE") {
             std::fs::write(Path::new(&dir).join(format!("{name}{}.wgsl", if kv16 { "-16" } else { "" })), &source).expect("writing the source");
         }
@@ -175,7 +177,7 @@ pub fn attn(dir: &Path, rounds: usize, forms: &[String]) {
 }
 
 /// An f32 as the nearest f16's bits (ties to even), for timing alone; subnormals flushed to zero.
-fn f16(x: f32) -> u16 {
+pub fn f16(x: f32) -> u16 {
     let b = x.to_bits();
     let sign = ((b >> 16) & 0x8000) as u16;
     let e = ((b >> 23) & 0xff) as i32 - 127 + 15;

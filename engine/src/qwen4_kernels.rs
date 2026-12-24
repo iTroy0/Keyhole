@@ -21,6 +21,7 @@ mod mixer; // write-backs, norms, the head's inputs, the mixer's steps
 mod delta; // the linear attention
 mod delta_chunk; // the linear attention's delta rule of a long run, by chunks
 mod attention; // the attention
+mod attend16; // a long run's with keys and values in 16 bits
 mod indexer; // the indexer
 mod long_scores; // the indexer's scores for a long run
 mod router; // the router's picks
@@ -37,6 +38,7 @@ pub use mixer::{after_moe, after_mixer, after_moe_at, after_mixer_at, back_from,
 pub use delta::{conv, conv_long, conv_ring, delta, delta_held, delta_runs, delta_pieces, delta_chunks, delta_relay, delta_relay_each, delta_relay_hoisted, delta_relay_conv, delta_relay_once, delta_replay};
 pub use delta_chunk::{DELTA_CHUNK, DELTA_BLOCK, delta_chunk_room, delta_chunk_prep, delta_chunk_prep_staged, delta_chunk_walk, delta_chunk_walk_mixed, delta_chunk_norm};
 pub use attention::{prep, attend, attend_scores, attend_groups, attend_group, attend_class, attend_join, kv16};
+pub use attend16::{attend16, attend16_fits, attend16_wanted};
 pub use indexer::{IDX_TILE, idx_prep, idx_pool, raw_ring, idx_scores, idx_select, idx_select_rows, SELECT_POOL, score_row};
 pub use long_scores::{LONG_WG, LONG_PER, idx_scores_long, idx_scores_short};
 pub use router::{pick, pick_host, pick_size, rule, send};

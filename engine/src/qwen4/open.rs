@@ -602,7 +602,13 @@ impl Qwen4 {
         // 8,192 from 817 and 820 ms to 662 and 662 up to its picks. KEYHOLE_GROUP=0: ATTEND for every
         // run, as before.
         let grouped = std::env::var_os("KEYHOLE_GROUP").is_none_or(|v| v != "0");
-        let group_source = (kv_form(k::attend_group(heads / kv, 4 * blocks + 3)), vec![("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(blocks))]);
+        // With keys and values in 16 bits an RX 7900's kernel of its own, the same words in some half of the time (k::attend16;
+        // KEYHOLE_ATTEND16=0: not).
+        let group_text = match kv16 && k::attend16_fits(heads / kv, blocks) && k::attend16_wanted(gpu.vendor, gpu.device_id) {
+            true => k::attend16(),
+            false => kv_form(k::attend_group(heads / kv, 4 * blocks + 3)),
+        };
+        let group_source = (group_text, vec![("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(blocks))]);
         let attend_group = make("attention", group_source.clone());
         // A step's and a short run's attention by four workgroups a head and position, one a class
         // of ATTEND's threads (k::attend_class), then their sums joined (k::attend_join): every word

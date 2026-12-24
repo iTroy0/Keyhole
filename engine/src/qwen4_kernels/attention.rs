@@ -183,7 +183,7 @@ pub fn attend() -> String {
 
 /// A score of the attention, as ATTEND and ATT_SCORES both compute it by this text: the same
 /// sum in the same order, whichever of them a run's scores come from.
-const ATT_SCORE: &str = r#"
+pub(super) const ATT_SCORE: &str = r#"
 // The context position of the i-th position the query reads: i itself while dense; past the
 // budget, the chosen blocks' positions and then those of the tail, which starts at 4 blocks.
 fn place(at: u32, i: u32, sparse: bool, blocks: u32) -> u32 {

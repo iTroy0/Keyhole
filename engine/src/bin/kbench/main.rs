@@ -84,6 +84,7 @@
 //!   kbench fma [CASE ...]               the cycles a SIMD spends on each operation of a product's inner loop (fma.rs)
 //!   kbench xmany MODEL [ROUNDS] [SHAPE ...]   a layer's experts by expert in kquant_many's kernels against the read's (xmany.rs)
 //!   kbench attn DIR [ROUNDS] [FORMS...]   a long piece's attention on a real read's numbers (engine run with KEYHOLE_DUMP_ATTN=DIR), by form (attn.rs)
+//!   kbench attnparts DIR [ROUNDS] [FORMS...]   that attention in three kernels, a round of positions at a time (attnparts.rs)
 //!   kbench attnscores DIR [ROUNDS] [FORMS...]   that attention's scores alone, into a buffer, by form: each, keyUxW (attn.rs)
 //!   kbench kqturned MODEL TRACE [LAYER] [ROUNDS] [IN+DOWN ...]   a short run's VRAM experts with their rows turned, each read once (turned.rs)
 //!   kbench uplong MODEL [ROUNDS] [SHAPE ...]   a long piece's up product of a mixer and its output in one kernel against the two it stands for (uplong.rs)
@@ -172,6 +173,7 @@ use keyhole_engine::gpu::Gpu;
 
 #[cfg(windows)]
 mod attn;
+mod attnparts;
 #[cfg(windows)]
 mod walk;
 #[cfg(windows)]
@@ -359,6 +361,7 @@ fn main() {
         Some("mma") if args.get(1).is_some_and(|a| a == "held") => units::held(std::path::Path::new(&args[2]), num(3, 5), args.get(4..).unwrap_or(&[])),
         Some("walk") => walk::walk(num(1, 2048), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("attn") => attn::attn(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("attnparts") => attnparts::attnparts(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("attnscores") => attn::scores(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("uplong") => uplong::uplong(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("deltat") => deltat::run(num(1, 7), args.get(2..).unwrap_or(&[])),

@@ -9,7 +9,8 @@ Where a section further down says otherwise, this list is the later word. What w
 - A prompt goes in pieces of up to 2,048 positions; two pieces of 512 or more go through the layers as a pair ([why](#two-pieces-a-layer-at-a-time-2026-12-04); `KEYHOLE_PAIRS=0` turns it off).
 - In a long piece RDNA3's and RDNA4's cards compute most products in 32-bit floats, off the matrix units; other AMD cards keep them on the units, and so do NVIDIA's where the load's own check passes ([f32](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22), [NVIDIA](cards.md#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18)).
 - On the RX 7700 XT to the RX 7900 XTX most of those products decode a weight once for 64 positions, the same bits ([the form](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24); `KEYHOLE_SHARED=0`: again for every 16).
-- UD-IQ4_XS on an RX 7900 GRE as the app starts the engine reads 100,000 tokens at 2,200.57 and 2,176.81 tok/s, and a chat's reads of 43 to 3,000 tokens in 68 to 1,405 ms ([the last gain](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
+- UD-IQ4_XS on an RX 7900 GRE as the app starts the engine reads 100,000 tokens at 2,258.77 and 2,287.24 tok/s, and a chat's reads of 43 to 3,000 tokens in 68 to 1,351 ms ([the last gain](#a-long-reads-attention-with-keys-in-16-bits-2026-12-24)).
+- Past a context of 131,072 a long piece's attention has a kernel of its own on the RX 7700 XT to the RX 7900 XTX on Windows, the same bits in 54% of the time ([the kernel](#a-long-reads-attention-with-keys-in-16-bits-2026-12-24); `KEYHOLE_ATTEND16=0`).
 - A long piece's h′ goes to the CPU by a kernel beside others, not by a copy that idles the shader cores ([how](#a-pieces-h-to-the-cpu-beside-other-kernels-2026-12-24); `KEYHOLE_SEND=0`).
 - The card is at its power limit while it reads: an operation less is worth its cycle and some clock ([measured](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
 - A long read's last bits are not a step's: in a long piece the CPU takes some of VRAM's experts that RAM holds ([the balance](#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)). Its picks are the reference's.
@@ -3089,6 +3090,49 @@ cores stood still meanwhile: on the GPU's clock 0.33 ms of each layer of a piece
   gates (`node check.mjs gates`) print their hashes of record; Flash-Next's and the 8-bit file's pieces go this way too.
 - **Switches**: `KEYHOLE_SEND=0` (the queue's copy), `=N` (so many workgroups); `KEYHOLE_SEND_LATER=0` (beside the router in a pair too).
 - **Not checked**: any card but the RX 7900 GRE, though every card's pieces send so now; the other files' reads, and Linux.
+
+### A long read's attention with keys in 16 bits (2026-12-24)
+
+Past a context of 131,072 tokens the keys and values are held in 16 bits (`KEYHOLE_KV16=1`). `attend_group` took 39.4 µs of a position's
+some 416 on the GPU there: a layer of 1,024 positions 3.46 ms, for the 4.17 of 32-bit keys, although it reads half the bytes. Its workgroup (a position and
+the eight query heads of a key head) has 200 registers a thread and 29.7 KB of workgroup memory, so that a compute unit holds one, two
+subgroups a SIMD, and both wait while a key comes.
+
+`k::attend16` (`qwen4_kernels/attend16.rs`) is the same workgroup and the same sums in the same order:
+
+- a thread asks for 128 bytes of its key at once, a line of the card's caches, and uses all of them before it asks for more;
+- the queries are read at addresses the same in all of a subgroup's threads, so they are in scalar registers, and a multiply-add takes one
+  cycle (`kbench fma`); they came out of workgroup memory;
+- a thread has eight keys, not nine: the three past the 2,048th that a position reads at most are computed by a thread a key and head;
+- a key's eight numerators lie side by side, in the memory the folds used before: 12.8 KB in all, and 191 registers: two workgroups a compute unit.
+
+On the numbers of a real read's last piece (the engine with `KEYHOLE_DUMP_ATTN=DIR`: 1,024 positions from 39,936, layer 39; `kbench attn DIR 5
+group~16 attend16~16`, `KBENCH_COUNT=N kbench attnparts DIR 15 one,u16,16` for its first N positions), the best run, ms:
+
+| positions | 9 | 39 | 64 | 160 | 330 | 700 | 1,024 |
+|---|---|---|---|---|---|---|---|
+| `attend_group` | 0.130 | 0.131 | 0.265 | 0.531 | 1.201 | 2.405 | 3.46 |
+| `attend16` | 0.119 | 0.122 | 0.142 | 0.302 | 0.697 | 1.300 | 1.86 |
+
+- **A read** (UD-IQ4_XS on the RX 7900 GRE as the app starts the engine, `KEYHOLE_ATTEND16=0` and without it in turn): 40,960 tokens at 2,165.16,
+  2,193.10 and 2,148.81 tok/s for 2,266.08, 2,304.73 and 2,254.91 (+4.9%), a pair's layer 21.78, 21.66 and 21.91 ms for 20.86, 20.83 and 20.93;
+  100,000 tokens at 2,219.73 and 2,211.26 for 2,258.77 and 2,287.24 (+2.6%). Past 81,920 positions, where old positions' keys are in RAM, a
+  piece attends in parts of 39 positions: 78 workgroups for 80 compute units, where only the shorter workgroup counts.
+- **A chat's reads** (`lab/readcycle.py`'s cycle, three runs each way): 40,000 tokens in 17.72 s for 18.68, 3,000 in 1,351 ms for 1,428, 2,048 in 906 for
+  937, 700 in 380 for 397, 330 in 226 for 235, 96 in 96.1 for 99.1 and 43 in 68.5 for 69.3; the reads together 4.7% shorter, the
+  replies as fast. Release 0.1.25 and this build, with everything between them, two runs each way: 40,000 tokens in 18.97 and 17.49 s, 3,000 in
+  1,433.5 and 1,322.7 ms, 2,048 in 943.9 and 865.0, 700 in 397.5 and 368.0, 330 in 236.7 and 225.3, 96 in 105.0 and 95.0, 43 in 74.3 and
+  67.8; the reads 7.8% shorter and the replies 3.9%.
+- **The bits**: the kernel's test (`cargo test attend16`) holds every word against `attend_group`'s for runs whose positions read all before
+  them, across the 2,048th, and by the indexer's choice, and for a part of a run through the table of the keys in RAM. In the engine the
+  numbers saved from 8,830 tokens read and 16 written, with `KEYHOLE_KV16=1`, are the same in pieces of 1,024 and 2,048 (`b3dac7c1cf8113d1`,
+  `9a84e7124ff65c42`), and so are those of 90,000 tokens with the old positions in RAM (`93fe42b7b601510f`).
+- **Which cards**: the RX 7700 XT to the RX 7900 XTX (Navi 31 and 32) on Windows, whose compute units hold 768 registers a SIMD; measured on
+  the RX 7900 GRE alone. The kernel writes out the order in which AMD's driver there adds up `attend_group`'s `dot`; another driver may make another
+  order of it, and a long read's last bits would then move. `KEYHOLE_ATTEND16=1`: any card and system; `=0`: none.
+- **With 32-bit keys** (contexts up to 131,072) the same form takes `attend_group`'s time: 4.19 ms for 4.21. What lost beside it is in
+  `docs/negative-results.md`, "A long read's attention with 16-bit keys in other forms".
+- **Not checked**: other cards, Linux, and Flash-Next, whose twelve query heads a key head this kernel is not written for.
 
 ## Qwen4-35B-A3B on the engine: the gate and the first speeds
 
