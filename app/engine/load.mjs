@@ -1,6 +1,14 @@
 // What the engine says of its load, read from its log's lines (counts and seconds, as engine/src/qwen4/commands.rs and
 // engine/src/store.rs write them). One reading for the app (app.mjs: the start screen's figures and loads.json) and for
 // the page's status (host/status.mjs), which shows the load the moment it is there, before any reply.
+import fs from "node:fs";
+import path from "node:path";
+
+/** The file the app keeps this PC's loads in, beside its settings `settings`; and what it holds: the last load (`loadOf`, with
+ *  its time, `when`) of each start's word and context, as { "WORD CONTEXT": load }, by which a start's RAM is reckoned
+ *  (fit.mjs, `fitHere`). {} where there is none yet. */
+export const loadsFile = settings => path.join(path.dirname(settings), "loads.json");
+export const loadsKept = settings => { try { return JSON.parse(fs.readFileSync(loadsFile(settings), "utf8")) ?? {}; } catch { return {}; } };
 
 /** What the drive gave a load, from the line store.rs writes in every load (before "loaded in"), or null. */
 export function driveOf(lines) {

@@ -21,6 +21,7 @@ import { DATA, KEYHOLE } from "./common.mjs";
 import { documents } from "./host/folder.mjs";
 import { linkShell, shellDialog } from "./host/shell.mjs";
 import { start } from "./host/start.mjs";
+import { fetched } from "./host/updates.mjs";
 import { show } from "./host/window.mjs";
 import { store } from "./settings.mjs";
 import { gitBash } from "./tools/run.mjs";
@@ -64,7 +65,7 @@ if (args.includes("--app")) {
     // `fetch`: the app may ask GitHub for its latest release (app/host/updates.mjs), while its setting says so.
     // The last run that did not close (its host ended on a failure, the PC lost power): the Start page says so, with its log.
     const crashed = lastRun(running, keptLog);
-    more = { app: { repo: KEYHOLE, bash, settings, fetch, crashed, ...(shell && { dialog: shellDialog }) }, engine: `http://127.0.0.1:${was.port}`, log: path.join(KEYHOLE, "results", "cache", "code.log"), effort: was.effort };
+    more = { app: { repo: KEYHOLE, bash, settings, fetch: fetched, crashed, ...(shell && { dialog: shellDialog }) }, engine: `http://127.0.0.1:${was.port}`, log: path.join(KEYHOLE, "results", "cache", "code.log"), effort: was.effort };
 }
 const host = await start({ engine: value("--engine", "http://127.0.0.1:8080"), ctx, effort, log: value("--log", ""), bash,
     chats: value("--chats", path.join(DATA, "chats")), window: windowed || shell, ...more });

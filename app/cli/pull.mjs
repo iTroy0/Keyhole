@@ -10,7 +10,7 @@ import { downloads, free } from "../models/download.mjs";
 import { maker } from "../models/make.mjs";
 import { SIGNS, gb, progress, say, span } from "../terminal.mjs";
 import { VERSION } from "../version.mjs";
-import { choices, here, misplaced, notThere, startOf } from "./plan.mjs";
+import { choices, here, listed, misplaced, notThere } from "./plan.mjs";
 import { inWords, offline, passing } from "./words.mjs";
 
 const SPARE = 2e9; // the bytes a download leaves free on the drive (models/download.mjs, MARGIN)
@@ -57,7 +57,7 @@ export async function pull(name, given, { engine = [engineExe()], get, json = fa
     const files = [], failed = [], item = id => ITEMS.find(i => i.id === id);
     let current = "", stopped = false, over = false, tick = null, lost = null, wake = () => {}; // lost: the error a download ended with
     try {
-        const start = startOf(name), { vars } = choices(start, given), folder = vars.KEYHOLE_MODELS, lock = path.join(shared(KEYHOLE), "rig.lock");
+        const start = listed(name, given, "there is nothing to download"), { vars } = choices(start, given), folder = vars.KEYHOLE_MODELS, lock = path.join(shared(KEYHOLE), "rig.lock");
         // The app's models' folder on a drive that is not plugged in: nothing goes to another drive in its place. One that is
         // named for this pull is made where it is not there.
         const away = notThere({ absent: given.absent, env: {} }, folder);

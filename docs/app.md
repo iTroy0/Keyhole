@@ -145,7 +145,8 @@ and **Dismiss**; and a line where the settings' file could not be taken whole, w
   to choose), the tensors repacked in Q8_0 as they load, the head chosen or why each was refused, whether the vision
   file fits. **Save** keeps it by its name (16 at most; the name is the model's id the server gives), **Saved** switches
   between them, **Delete** forgets one. **Start this model** starts the one saved with the effort, context and folder
-  chosen above, exact, as `bash chat.sh own` does (`setup.md`, "The launch scripts' switches"); its files are checked
+  chosen above, exact, as `bash chat.sh own` does (`setup.md`, "The launch scripts' switches") and, by its name,
+  `keyhole-cli serve NAME`; its files are checked
   again first, and a start that would stop says why and does not begin. A check that said a start would stop holds
   the button.
 - **Beside the list**: the effort (low, medium, high, xhigh, max), the context, a line of what they give (how long a
@@ -974,7 +975,8 @@ While **Check for updates** is on, the host asks GitHub's API for the latest rel
 again while the app stays open (`app/host/updates.mjs`). On Linux, a preview whose releases are marked as pre-releases,
 it asks for the ten newest (`.../releases?per_page=10`) and takes the latest that has a file for Linux; on Windows a
 pre-release is never shown. The request's headers of its own are `User-Agent: Keyhole` and
-`Accept: application/vnd.github+json`. A failure says nothing and is asked again at the next launch.
+`Accept: application/vnd.github+json`. A failure says nothing and is asked again at the next launch. Where `HTTPS_PROXY` names
+a proxy, updates and the models' downloads go by it ([other-tools.md](other-tools.md#a-program-that-starts-the-engine-itself), "Behind a proxy").
 
 Where the release is later than the app (`app/version.mjs`), the Start page and the Engine screen show **Keyhole X.Y.Z
 is out**, and the top bar a sign that leads there. **What's new** opens the release's notes, drawn as a reply is;
@@ -1055,8 +1057,9 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/main.mjs` | starts the host: `--app` (the Keyhole app), `--shell` (inside `Keyhole.exe`), `--detach` (`Keyhole.cmd`), or the chat window alone on an engine that runs (`code.sh`) |
 | `app/app.mjs` | the app's hold on the engine: starts, stops and restarts, the rig, Claude Code's terminal, what the page is told of it |
 | `app/settings.mjs`, `fit.mjs`, `pc.mjs`, `checks.mjs`, `resets.mjs` | the settings and their rules, this PC's defaults, its parts and loads, the look at this PC, the GPU's resets |
-| `app/engine/` | the launch table (`modes.mjs`: a word to the engine's files and flags, as `chat.sh` has them), the rig's lock (`rig.mjs`), a record beside it of the engine that runs (`running.mjs`), the engine's process and log (`serve.mjs`, `load.mjs`), its watcher (`watch.mjs`), the chats kept ready on the drive (`saved.mjs`), the key for the network's other devices, this PC's addresses they are let in on and those left closed, and the one shown (`lan.mjs`) |
+| `app/engine/` | the launch table (`modes.mjs`: a word to the engine's files and flags, as `chat.sh` has them), the engine's check of a file of one's own (`inspect.mjs`), the rig's lock (`rig.mjs`), a record beside it of the engine that runs (`running.mjs`), the engine's process and log (`serve.mjs`, `load.mjs`), its watcher (`watch.mjs`), the chats kept ready on the drive (`saved.mjs`), the key for the network's other devices, this PC's addresses they are let in on and those left closed, and the one shown (`lan.mjs`) |
 | `app/models/` | the catalog, downloads, SHA-256, files made on this PC (`make.mjs`) |
+| `app/proxy.mjs` | the proxy that `HTTPS_PROXY` names, for downloads and updates |
 | `app/host/` | the host: `start.mjs` wires the parts; `server.mjs` and `routes.mjs` the page's calls; `message.mjs` your message, sent and sent again; `turn.mjs` a turn and making room; `allow.mjs` what is asked; `chats.mjs`, `chat-log.mjs` the conversations; `changes.mjs`, `preview.mjs`, `watch.mjs`, `dev-server.mjs`, `servers.mjs` the preview pane; `browser.mjs` the host's own browser without a window, for Look and Show; `jobs.mjs`, `skills.mjs`, `mcp-link.mjs`, `status.mjs` (the engine's log as the page shows it), `tell.mjs` (what the page is told), `updates.mjs`, `update-install.mjs`, `update-key.mjs` (the signature of an update), `shell.mjs` (`Keyhole.exe`'s link), `window.mjs` (the Edge window) |
 | `app/tools/` | the model's tools, one a file; `index.mjs` declares them; `run.mjs` runs a program and ends it with all it started; `job.mjs` the Windows job they run in; `listening.mjs` the ports listened on; `loaded.mjs` what the model is told of a page beyond its picture |
 | `app/mcp/` | the MCP servers: where they come from and what of them the page sees (`config.mjs`), how each is reached (`wire.mjs`: a program, streamable HTTP, the older SSE), the protocol's client (`client.mjs`), the servers that run and how each stands (`pool.mjs`), what the model is offered and what a call gives back (`offer.mjs`) |
@@ -1146,7 +1149,7 @@ node app/tests/models.mjs        # downloads (a pause and its range, a shared sh
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command
 node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, the verdict and where the time goes on real runs' lines (app/tests/bench-runs), the results kept, other programs' VRAM read, a measurement with the scripted engine (done, refused, failed, stopped through its stop file, saved, measured again after a driver's change), its host ended hard (no engine left, the rig freed)
-node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused, its tune line), a pull, a pull's JSON lines (a download stopped and resumed, its check, files here, a make), and a tune (its JSON lines, its short lines, --share, --check, --forget, a stop, refused while an engine answers and on the battery)
+node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, the files of one's own, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused, its tune line), a pull, a pull's JSON lines (a download stopped and resumed, its check, files here, a make), and a tune (its JSON lines, its short lines, --share, --check, --forget, a stop, refused while an engine answers and on the battery); and the proxy that the environment names, for downloads and updates, with a small one of its own
 node app/tests/tune.mjs          # Tune for this card in the app: each file's account from engine inspect, refusals, a tune, a re-check, a stop, a failure, a tune while the engine runs (stopped and started again), Forget, a driver update
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text; Try again and Edit

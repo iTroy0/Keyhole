@@ -29,6 +29,8 @@
   came, where it ended with `aborted`. It says first how much will come and refuses at once where the drive lacks room for all of it, not after
   the first 32 GB; its line shows the whole pull's share and the time left, and fits the terminal. `--quiet` leaves the progress out. What the network
   or the drive refuses is said in words ("huggingface.co was not found: is this PC online?"), on every command.
+- **Through a proxy.** The models' downloads and Keyhole's updates, the app's as `keyhole-cli`'s, go by the proxy that `HTTPS_PROXY` names, but for the
+  hosts in `NO_PROXY`; where a proxy is the only way out, neither came through.
 - **It ends when it should.** A second Ctrl+C ends a command at once, and one whose reader is gone (`keyhole-cli pull NAME --json | head`) stops as if
   asked, where it ended in a page of Node.js's own words. Ctrl+Break, by which a program on Windows asks one it started, is a stop too: it ended the
   engine hard.
@@ -40,6 +42,10 @@
   and what is being downloaded; `keyhole-cli stop` ends, from any terminal, the engine that `keyhole-cli serve` runs. Both take `--json`.
 - **A model file deleted.** `keyhole-cli remove NAME` lists what goes, the file and what no other file here uses of what came with it, says what that frees,
   and asks first (`--yes` for a script). It is refused while an engine runs.
+- **Your own files too.** `keyhole-cli serve` and `tune` take a model file that the app has under **Use own model**, by its name there, and start it
+  as the app does; `keyhole-cli list` shows them below its table, and `--json` in a list of their own (`own`).
+- **The RAM the app takes.** `keyhole-cli serve` reckons the RAM it locks from the app's last load of that file at that context on this PC, as the app
+  does; it reckoned from this PC's parts alone, a few GB off where a load had found more or less room in VRAM.
 - **The Tab key** completes commands, flags and models' names in bash and PowerShell, by the script of `keyhole-cli completion bash` or `powershell`.
 - **From any folder.** `keyhole-cli` works through a link in a folder of the PATH on Linux, and in Windows' cmd by a name in quotes from the PATH, as some
   programs start it; both ended in Node.js's own words.

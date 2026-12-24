@@ -11,7 +11,10 @@
 // release's file for this system, and the address of its signature, which is checked with the project's own keys.
 import fs from "node:fs";
 import path from "node:path";
+import { json } from "node:stream/consumers";
 import { WINDOWS } from "../common.mjs";
+import { httpGet } from "../models/download.mjs";
+import { proxyOf } from "../proxy.mjs";
 import { VERSION } from "../version.mjs";
 import { SIG } from "./update-key.mjs";
 
@@ -52,6 +55,16 @@ export function release(r) {
  *  this system; null for none. */
 export const offered = answer => (!Array.isArray(answer) ? release(answer)
     : answer.map(release).filter(r => r?.archive).reduce((best, r) => (best && later(best.version, r.version) ? best : r), null));
+
+/** The network's fetch for an update: Node's own; where the environment names a proxy for the address (app/proxy.mjs), which
+ *  Node's own does not go by, httpGet by that proxy, answered and failing as fetch does. */
+export async function fetched(url, how = {}) {
+    if (!proxyOf(url)) return fetch(url, how);
+    const { headers, signal } = how, failed = (e, words) => (signal?.aborted ? signal.reason : new TypeError(words, { cause: e }));
+    const res = await httpGet(url, { headers, signal }).catch(e => { throw failed(e, "fetch failed"); });
+    const body = (async function* () { try { yield* res.body; } catch (e) { throw failed(e, "terminated"); } })();
+    return { ...res, body, json: () => json(body) };
+}
 
 /** The latest release that has something for this system, as GitHub says it now; a failure is thrown in words. `fetch`
  *  asks: the request carries the address and two headers, nothing about the person. */

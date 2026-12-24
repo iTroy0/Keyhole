@@ -13,14 +13,14 @@ import { appOpen } from "../logs.mjs";
 import { SIGNS, progress } from "../terminal.mjs";
 import { VERSION } from "../version.mjs";
 import { installer, releaseHome, tidy } from "./update-install.mjs";
-import { latestRelease, later } from "./updates.mjs";
+import { fetched, latestRelease, later } from "./updates.mjs";
 
 const mb = n => `${(n / 1e6).toFixed(0)} MB`;
 
 /** Updates the release in the folder `home`, or with `check` only looks; gives the exit status 0, else throws in words
  *  (`stopped` where a stop was asked: nothing was changed). With `quiet` its progress is not said. `get`: the network's
  *  fetch, or a check's stand-in; `keys`: the public keys of a check's own signatures, else the app's list. */
-export async function updateCommand({ check = false, json = false, quiet = false, home = KEYHOLE, version = VERSION, get = fetch, keys } = {}) {
+export async function updateCommand({ check = false, json = false, quiet = false, home = KEYHOLE, version = VERSION, get = fetched, keys } = {}) {
     const line = json ? event => process.stdout.write(`${JSON.stringify(event)}\n`) : () => {}, told = json ? () => {} : text => console.log(text);
     const end = new AbortController();
     for (const sign of SIGNS) process.on(sign, () => end.abort());

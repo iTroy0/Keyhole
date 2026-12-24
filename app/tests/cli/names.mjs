@@ -16,7 +16,7 @@ export function names() {
         ["qwen4-35b-iq4sx", "there is no model qwen4-35b-iq4sx: did you mean qwen4-35b-iq4xs? keyhole-cli list names them"],
         ["q4_k_l", "there is no model q4_k_l: did you mean qwen4-35b-q4km or qwen4-35b-q4kxl? keyhole-cli list names them"],
         ["q5", "there is no model q5: did you mean qwen4-35b-q5km, qwen4-35b-q5kxl or qwen4-35b-swift-q5km? keyhole-cli list names them"],
-        ["D:\\models\\my finetune.gguf", "my finetune.gguf is not a file of Keyhole's list, and keyhole-cli serves those alone: a model file of your own is started in Keyhole's window, with \"Use own model\""],
+        ["D:\\models\\my finetune.gguf", "my finetune.gguf is not a file of Keyhole's list: a model file of your own is added in Keyhole's window, with \"Use own model\", and served here by the name it has there"],
         ["/home/me/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf", "a model is given by its name, not by its path: qwen4-35b-q5km, and --models for the folder of the models' files where it is another than the app's"],
     ]) assert.throws(() => startOf(name), { message }, name);
 }

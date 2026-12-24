@@ -12,7 +12,7 @@ import { FILES, ITEMS, MODELS, where } from "../models/catalog.mjs";
 import { downloads, holder } from "../models/download.mjs";
 import { gb, say } from "../terminal.mjs";
 import { all } from "./near.mjs";
-import { bytesHere, folderOf, notThere, startOf } from "./plan.mjs";
+import { bytesHere, folderOf, listed, notThere } from "./plan.mjs";
 
 /** The model whose extras a file's starts use, by its id: its own, or the one that model names (catalog.mjs, `uses`). */
 const kin = file => { const m = MODELS.find(m => m.id === file.model); return m.uses ?? m.id; };
@@ -49,7 +49,7 @@ const ask = question => new Promise(resolve => {
  *  nothing was deleted. Refused while an engine or another job runs, which may read the file, and while one of its parts
  *  is being downloaded. */
 export async function remove(name, given, { json = false, yes = false, answer = null } = {}) {
-    const { file } = startOf(name), folder = folderOf(given), away = notThere(given, folder);
+    const { file } = listed(name, given, "Keyhole does not delete it, you do; \"Use own model\" in its window forgets the name"), folder = folderOf(given), away = notThere(given, folder);
     if (away) throw new Error(away);
     const { items, files, freed, stays, by } = leaves(file, folder, given.settings.own);
     if (!files.some(f => !f.what)) {

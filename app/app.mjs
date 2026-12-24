@@ -26,8 +26,9 @@ import { checks, fileLine } from "./checks.mjs";
 import { earlierFigures, fitHere, fits, fitsAt, ramVars } from "./fit.mjs";
 import { ITEMS, MODELS, STARTS } from "./models/catalog.mjs";
 import { advice } from "./engine/advice.mjs";
+import { brief, inspect } from "./engine/inspect.mjs";
 import { address, addresses } from "./engine/lan.mjs";
-import { loadOf } from "./engine/load.mjs";
+import { loadOf, loadsFile, loadsKept } from "./engine/load.mjs";
 import { FAMILIES, WORDS, plan, served } from "./engine/modes.mjs";
 import { take } from "./engine/rig.mjs";
 import { savedChats } from "./engine/saved.mjs";
@@ -65,20 +66,6 @@ export function shellEnv(bash, more = {}) {
     return { ...env, ...more };
 }
 
-/** Runs a short script to its end and gives its standard output and error, and its exit status; with `ms`, ends it
- *  if it is still there after that many milliseconds (its status is then -2). */
-function brief(program, args, options, ms = 0) {
-    return new Promise(resolve => {
-        const child = spawn(program, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...options });
-        let out = "", err = "", late = false;
-        const timer = ms ? setTimeout(() => { late = true; child.kill(); }, ms) : null;
-        child.stdout.setEncoding("utf8").on("data", chunk => (out += chunk));
-        child.stderr.setEncoding("utf8").on("data", chunk => (err += chunk));
-        child.on("error", () => { clearTimeout(timer); resolve({ out, err, code: -1 }); });
-        child.on("close", code => { clearTimeout(timer); resolve({ out, err, code: late ? -2 : code }); });
-    });
-}
-
 /** The file dialog's title, by what the file is for: the page names one of these, never its own words. */
 export const PICKS = { lora: "A LoRA adapter", model: "The model's GGUF file (its first part, where it is split)", ple: "The n-gram (engram, PLE) table's GGUF file",
     mtp: "A drafting head's GGUF file (mtp-*.gguf)", vision: "A vision file (mmproj-*.gguf)" };
@@ -112,32 +99,6 @@ async function pickLinux(from, file, title = PICKS.lora) {
         if (done.code !== -1) return done.code === 0 ? done.out.trim() : "";
     }
     throw refuse(500, "the folder dialog needs zenity or kdialog, and neither was found");
-}
-
-/** What `keyhole-engine inspect` says of a model of one's own (`files`, as settings.mjs's `ownFiles` gives them): the
- *  engine's one JSON object (engine/src/cli/inspect.rs: ok, the family, the n-gram table, the drafting head chosen or
- *  refused, the vision file, errors and warnings), read from the files' headers alone, so in a second or two and with no
- *  GPU. `program` is the engine's command ([the exe], or a stand-in's [node, script]); it is run with no shell, each
- *  file one argument. An exit status of 1 (a start would stop) still gives the object; an engine that says nothing a
- *  reading takes, or takes more than `ms`, gives an object of the same form with the reason in `errors`. `repacked`
- *  sums the engine's `repacked_q8_0` by tensor: its tensors in all and each name's count and packings. */
-export async function inspect(program, files, ms = 30000) {
-    const head = files.mtp === "off" ? ["--no-mtp"] : ["--mtp", files.mtp === "custom" ? files.mtpFile : "default"];
-    const args = ["inspect", files.model, ...(files.ple ? ["--ple", files.ple] : []), ...head, ...(files.vision ? ["--vision", files.vision] : []), "--json"];
-    const done = await brief(program[0], [...program.slice(1), ...args], {}, ms);
-    let said = null;
-    try { said = JSON.parse(done.out.trim().split(/\r?\n/).filter(line => line.startsWith("{")).at(-1)); } catch {}
-    if (!said || typeof said !== "object") {
-        const why = done.code === -2 ? `the engine's check took more than ${ms / 1000} s` : done.code === -1 ? "the engine's program was not found"
-            : `the engine's check said no result: ${(done.err.trim().split(/\r?\n/).at(-1) || `status ${done.code}`).slice(0, 300)}`;
-        return { ok: false, file: files.model, errors: [why], warnings: [], repacked: { tensors: 0, by: [] } };
-    }
-    const by = [];
-    for (const r of Array.isArray(said.repacked_q8_0) ? said.repacked_q8_0 : []) {
-        const same = by.find(b => b.tensors === r.tensors);
-        if (same) { same.count += +r.count || 0; same.from = [...new Set([...same.from, ...(r.from ?? [])])]; } else by.push({ tensors: String(r.tensors), count: +r.count || 0, from: [...(r.from ?? [])] });
-    }
-    return { ...said, ok: said.ok === true, errors: said.errors ?? [], warnings: said.warnings ?? [], repacked: { tensors: by.reduce((n, b) => n + b.count, 0), by } };
 }
 
 /** Why an engine ended, in its log's words: after a panic, the lines under it (the panic's own line names a source
@@ -225,9 +186,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     // The engine's log, once a second while it runs: this engine's load (its own line of what went where), and its
     // last lines (counts and seconds, as the engine writes them). The last load under each mode and context is kept
     // beside the settings, so that the start screen shows this PC's own figures after its first start.
-    const kept = path.join(path.dirname(settings.file), "loads.json");
-    let loads = {}, load = null, tail = [], size = -1;
-    try { loads = JSON.parse(fs.readFileSync(kept, "utf8")); } catch {}
+    const kept = loadsFile(settings.file);
+    let loads = loadsKept(settings.file), load = null, tail = [], size = -1;
     const watching = setInterval(() => {
         if (!winpid && phase !== "ended") return;
         const now = fs.statSync(log, { throwIfNoEntry: false })?.size ?? 0;

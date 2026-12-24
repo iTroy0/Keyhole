@@ -21,6 +21,7 @@ import http from "node:http";
 import https from "node:https";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { proxyOf } from "../proxy.mjs";
 import { ITEMS, url, where } from "./catalog.mjs";
 import { sha256 } from "./hash.mjs";
 
@@ -47,11 +48,13 @@ export const present = (models, item, shard) => {
  *  the headers (an object, by lower-case name) and the body, read as it comes. Not Node's fetch: on the project's PC its body came from Hugging Face's CDN at
  *  0.8 MB/s, whatever the request's headers, where this took 15.2 MB/s and curl 15.0 (a ranged request of 60 MB,
  *  2026-12-08). A connection that carries no byte for `stall` ms, before the answer or in its body, is ended with an
- *  error that says so: a server that stops sending does not hold a download for good. */
+ *  error that says so: a server that stops sending does not hold a download for good. It goes by the proxy that the
+ *  environment names, where it names one (app/proxy.mjs). */
 export function httpGet(url, { headers = {}, signal, stall = STALL } = {}, hops = 0) {
     return new Promise((resolve, reject) => {
         let answer = null;
-        const req = (url.startsWith("https:") ? https : http).get(url, { headers: { "user-agent": "keyhole", ...headers }, signal, timeout: stall }, res => {
+        const by = proxyOf(url);
+        const req = (url.startsWith("https:") ? https : http).get(url, { headers: { "user-agent": "keyhole", ...headers }, signal, timeout: stall, agent: by?.agent }, res => {
             answer = res;
             const status = res.statusCode ?? 0, to = res.headers.location;
             if (status >= 300 && status < 400 && to && hops < 8) {
@@ -65,7 +68,8 @@ export function httpGet(url, { headers = {}, signal, stall = STALL } = {}, hops 
             answer?.destroy(e); // the body's reader is given this error, not "aborted"
             req.destroy(e);
         });
-        req.on("error", reject);
+        req.on("error", e => reject(by ? by.worded(e) : e));
+        if (by) signal?.addEventListener("abort", () => reject(signal.reason), { once: true }); // the agent tells of a stop only once its proxy has answered
     });
 }
 // A shard's .part is written by one downloader at a time: the app and `keyhole-cli pull` may run at once, each with its

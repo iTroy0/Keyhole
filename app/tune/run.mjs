@@ -12,13 +12,13 @@ import { stopFile, watched } from "../engine/serve.mjs";
 export const STOP_WAIT = 60000;
 
 /** The engine's arguments for a `tune` of a start whose `serve` arguments (app/engine/modes.mjs, `plan`) are `args`: the
- *  model, its warm-up as --warm, the start's flags without its vision file (a tune reads no picture), --check where asked,
- *  and --json. A --forget takes the model alone. */
+ *  model, its warm-up as --warm, the start's flags without its vision file (a tune reads no picture) and without a served
+ *  name (a file of one's own: `--name`, which only `serve` takes), --check where asked, and --json. A --forget takes the model alone. */
 export function tuneArgs(args, { check = false, forget = false } = {}) {
     if (forget) return ["tune", args[0], "--forget", "--json"];
     const flags = [];
     for (let i = 2; i < args.length; i++) {
-        if (args[i] === "--vision") { i++; continue; }
+        if (args[i] === "--vision" || args[i] === "--name") { i++; continue; }
         flags.push(args[i]);
     }
     return ["tune", args[0], "--warm", args[1], ...flags, ...(check ? ["--check"] : []), "--json"];

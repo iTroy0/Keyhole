@@ -1,7 +1,7 @@
 // The Start page's card for a model of one's own: a GGUF file of Qwen4-35B-A3B or Qwen3.8-Flash-Next that is not in the
 // catalog (a fine-tune, most often), with the files it may need named apart: its n-gram (engram, PLE) table, which a
 // fine-tune's file often leaves out; its drafting head (the engine's default search, a file, or none); its vision file.
-// Check asks the engine about the files' headers (`keyhole-engine inspect`, app/app.mjs) and shows what it said before
+// Check asks the engine about the files' headers (`keyhole-engine inspect`, app/engine/inspect.mjs) and shows what it said before
 // any start: whether a start would stop and why, the family, where the table comes from, the tensors repacked as they
 // load, which head it chose or why it refused each. The models are kept by name in the settings (app/settings.mjs,
 // `own`), and Start runs the one chosen (app/engine/modes.mjs, `ownPlan`).

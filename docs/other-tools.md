@@ -249,7 +249,7 @@ app/cli.mjs`), so that the process it holds is the one that serves.
 
 | Command | What it does |
 |---|---|
-| `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here (or how much of it), whether it fits this PC, its short name; with `--json` as below |
+| `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here (or how much of it), whether it fits this PC, its short name; below them the files of your own that the app has by a name; with `--json` as below |
 | `keyhole-cli pull NAME [--quiet] [--json]` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy. Before anything comes it looks whether the drive has room for all of it. Where the network drops in the middle it tries again by itself, for ten minutes, and goes on from what came; stopped, the next pull does. What it does now is said on standard error (with `--quiet` without the progress), or with `--json` as JSON lines on standard output (below). Refused while the app downloads the same file (and the app is refused while it does), and where the app's models' folder is on a drive that is not plugged in: `--models DIR` names another |
 | `keyhole-cli serve [NAME] [--port N] [--ctx TOKENS] [--ram-gb N] [--lan] [--json]` | serves a file as the app would start it, until Ctrl+C; with `--lan` to the network's other devices too (above). Without NAME, the file the app would start. `GET /health` says when the model is loaded, and so does `--json` ([below](#a-serve-as-json-lines)). One engine runs at a time: beside the app's, it waits for that one to end, and says so. A port that another program holds is said before the model is read, with that program's name. The engine's lines come through as it prints them, its `tune:` line among them where a tune could make this card faster ([setup.md](setup.md#tune-for-this-card)) |
 | `keyhole-cli status [--json]` | what runs now: the model that is served, where, whether it is loaded and who started it, the app or `keyhole-cli`; another job of Keyhole's that an engine would wait for (a tune, an update); the downloads under way. With `--json` as [below](#what-runs-as-json) |
@@ -261,6 +261,11 @@ app/cli.mjs`), so that the process it holds is the one that serves.
 NAME is a file's name as `list` gives it, or its short name, the word that starts it ([modes.md](modes.md)), which says
 its mode too: `Qwen4-35B-A3B-UD-IQ4_XS` and `qwen4-35b-iq4xs` are one. For a person at a terminal the start that most of
 them share may be left out (`UD-IQ4_XS`, `iq4xs`); a program does best to give the whole name.
+
+`serve` and `tune` take **a model file of your own** too, by the name it has in the app under **Use own model**
+([app.md](app.md)), where it is added and taken out. Its start is the app's: the engine looks at its files first, and what
+would stop its load is said. Such a name may be one of the list's as well, for the same file kept in another folder: it is
+the list's file where that is here, else yours. `pull` and `remove` do not take one: Keyhole neither downloads nor deletes it.
 
 To type it from any folder, put Keyhole's folder on the PATH; on Linux a link in a folder that is there already does as
 well (`ln -s ~/Keyhole-X.Y.Z/keyhole-cli ~/.local/bin/`).
@@ -275,6 +280,12 @@ has a folder of its own.
 the commands, their flags and the models' names (for `pull` those not here, for the others those that are). For every
 shell, the line that the script begins with goes into the shell's start file: `eval "$(~/Keyhole-X.Y.Z/keyhole-cli completion bash)"`
 in `~/.bashrc`, or `& 'C:\Keyhole-X.Y.Z\keyhole-cli.cmd' completion powershell | Out-String | Invoke-Expression` in the file that `$PROFILE` names.
+
+**Behind a proxy.** Where the environment names one as curl and git read it, `HTTPS_PROXY=http://proxy.example:3128` (with
+`NAME:PASSWORD@` before the host where it wants a login), the models' downloads and Keyhole's updates go by it, the app's as
+`keyhole-cli`'s, but for the hosts that `NO_PROXY` names. Nothing else does: what is said on this PC stays on it, and the
+model's web tools and MCP servers go out as before. A release's Node.js does this by itself; in a clone your own has to know
+it (22.22 and 26.13 do; one that does not goes direct).
 
 A command's result goes to standard output, everything else it says to standard error. **The exit status** means the same
 on every command:
@@ -291,7 +302,7 @@ Ctrl+Break to its process group (Python's `CREATE_NEW_PROCESS_GROUP` and `CTRL_B
 stop`. A `serve` that is ended hard leaves no engine behind: on Windows the engine ends with it, in the middle of the GPU's
 work, and elsewhere a watcher stops the engine about a second later.
 
-`list --json` gives `version`, `folder` (where the models' files are) and `models`, each with:
+`list --json` gives `version`, `folder` (where the models' files are), `own` (below) and `models`, each with:
 
 | Field | What it says |
 |---|---|
@@ -300,8 +311,12 @@ work, and elsewhere a watcher stops the engine about a second later.
 | `size`, `installed`, `bytes_here` | its bytes, whether all of it is in the folder, and how many of them are, a download's part included |
 | `url`, `made_from` | its repository on Hugging Face; or no `url` and the name of the file it is made from on this PC, which `pull` makes |
 | `context`, `context_max` | the tokens of context a `serve` of it takes unless told, and the most it takes |
-| `ram_gb`, `fits` | the RAM it locks for experts at most, in GB (less where the load finds that VRAM holds every expert); whether VRAM and RAM hold all of them at that context, so that no token waits for the drive |
+| `ram_gb`, `fits` | the RAM it locks for experts at most, in GB (less where the load finds that VRAM holds every expert), as the app reckons it: from the app's last load of the file at that context on this PC, where there was one, else from this PC's parts; whether VRAM and RAM hold all of them at that context, so that no token waits for the drive |
 | `modes` | the word that starts it in each of its modes ([modes.md](modes.md)); its name alone starts the first |
+
+`own` lists the files of your own, apart from the others: each with `name` (what `serve` takes, and the served model's id),
+`path`, `installed` (whether the file is there now), `family` (null until the engine has checked it once), and `context`,
+`context_max` and `ram_gb` as above.
 
 ## The progress of a pull, as JSON lines
 
@@ -382,7 +397,7 @@ Words for a person go there too. The last line is `done` or `error`.
 
 | `event` | When | Its fields |
 |---|---|---|
-| `start` | first, once the command is understood and the file is found here | `version` (Keyhole's), `model` (the id `GET /v1/models` will give), `mode` (the start's word), `url` (of OpenAI's API, with `/v1`), `port`, `context` (tokens), `ram_gb` (the most RAM it locks for experts), `lan` (null; with `--lan` `url` and `key`, for the network's other devices: the key is said here and nowhere else), `without` (the names of the extras that are not here, which `pull` brings) |
+| `start` | first, once the command is understood and the file is found here | `version` (Keyhole's), `model` (the id `GET /v1/models` will give), `mode` (the start's word; `own` for a file of your own), `url` (of OpenAI's API, with `/v1`), `port`, `context` (tokens), `ram_gb` (the most RAM it locks for experts), `lan` (null; with `--lan` `url` and `key`, for the network's other devices: the key is said here and nowhere else), `without` (the names of the extras that are not here, which `pull` brings; `mtp` for the drafting head's own file of a model of your own) |
 | `waiting` | another engine or job of Keyhole's runs on this PC, and this start waits for its end | `for` (what runs, in words) |
 | `loading` | the engine was started | `pid` (its process) |
 | `ready` | the model is loaded: requests are answered from here on | `model`, `url`, `context` |

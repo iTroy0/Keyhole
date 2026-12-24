@@ -2,6 +2,7 @@
 // models' names at the Tab key. The script asks this program at each Tab (`__complete`, the word's place and the words), by
 // the table of the commands (commands.mjs) and what is in the models' folder, so that it holds after an update too. It
 // starts Node.js itself, not keyhole-cli.cmd: cmd would read a half-typed word, and run what stands after an & in it.
+import fs from "node:fs";
 import path from "node:path";
 import { DATA, KEYHOLE, WINDOWS } from "../common.mjs";
 import { gb } from "../terminal.mjs";
@@ -61,19 +62,19 @@ export async function complete(words, at, names) {
     if (!command || (command.name === "help" && !over)) return starting([...COMMANDS.map(c => [c.name, c.says]), ...(command ? [] : [["help", "says more of a command"]])]);
     if (command.name === "completion" && !over) return starting(SHELLS.map(s => [s, `the script for ${s}`]));
     if (!/NAME/.test(command.takes ?? "") || over) return [];
-    const all = await names(command.name, vars), found = starting(all), short = ([word]) => word === word.toLowerCase();
+    const all = await names(command.name, vars), found = starting(all), short = ([word, , own]) => own || word === word.toLowerCase();
     if (found.length) return typed ? found : found.filter(short); // the files' own names, the short ones' again, once a letter of them is typed
     const part = all.filter(name => short(name) && name[0].includes(typed.toLowerCase()));
     return part.length === 1 ? part : [];
 }
 
 /** The names for a command: of the files here for one that takes them from there, of the others for a pull; the words, and
- *  the files' own names after them. */
+ *  the files' own names after them; then, for a serve or a tune, those of the files of one's own that are there (`own`). */
 async function names(command, vars) {
     const [{ STARTS, bytes }, { store }, { bytesHere, folderOf, here }] = await Promise.all([import("../models/catalog.mjs"), import("../settings.mjs"), import("./plan.mjs")]);
-    const folder = folderOf({ flags: vars, settings: store(path.join(DATA, "settings.json")).get() });
+    const settings = store(path.join(DATA, "settings.json")).get(), folder = folderOf({ flags: vars, settings }), own = ["serve", "tune"].includes(command) ? settings.own.filter(p => fs.existsSync(p.model)) : [];
     const fit = STARTS.filter(({ file }) => (command === "pull" ? !here(folder, file) : command === "remove" ? bytesHere(folder, file) > 0 : here(folder, file)));
-    return [...fit.map(s => [s.word, `${s.file.id}, ${s.mode.name.toLowerCase()}, ${gb(bytes(s.file))}`]), ...[...new Set(fit.map(s => s.file))].map(f => [f.id, `${f.quant}, ${gb(bytes(f))}`])];
+    return [...fit.map(s => [s.word, `${s.file.id}, ${s.mode.name.toLowerCase()}, ${gb(bytes(s.file))}`]), ...[...new Set(fit.map(s => s.file))].map(f => [f.id, `${f.quant}, ${gb(bytes(f))}`]), ...own.map(p => [p.name, "a file of your own", true])];
 }
 
 /** `__complete AT WORDS...`, what the scripts ask: a line for each word that may stand at AT, with what it is after a tab. */

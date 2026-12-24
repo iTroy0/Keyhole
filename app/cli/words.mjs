@@ -32,9 +32,10 @@ export const offline = e => ["ENOTFOUND", "ENETUNREACH", "ENETDOWN"].includes(in
 
 /** What went wrong, in words; `host`: the server that was asked, where the error does not name it. */
 export function inWords(e, host = "the server") {
-    const { code, syscall, hostname, path: file } = inner(e) ?? {}, at = hostname ?? host;
+    const { code, syscall, hostname, path: file } = inner(e) ?? {}, at = inner(e)?.at ?? hostname ?? host; // `at`: a proxy, which is named (app/proxy.mjs)
     if (e?.answered) return `${e.message}${e.answered === 429 || e.answered >= 500 ? ": it is busy or down for now, so try again later" : e.answered === 404 || e.answered === 410 ? ": it may have moved, and a newer Keyhole may know where to (keyhole-cli update --check)" : ""}`;
     if (NETWORK[code] && !file) return NETWORK[code](at);
+    if (code === "ERR_PROXY_TUNNEL") return inner(e).message; // in words already (app/proxy.mjs)
     if (CERTIFICATE.test(code ?? "")) return `the connection to ${at} is not to be trusted (${code}): an antivirus or a company's proxy answers in its place, or this PC's clock is wrong`;
     // A program that was to be started, by the call's name ("spawn /x/bin/keyhole-engine").
     if (/^spawn\b/.test(syscall ?? "")) return `${file ?? syscall.slice(6)} ${code === "EACCES" || code === "EPERM" ? `may not be run by this user${WINDOWS ? ", or an antivirus holds it back" : ": chmod +x makes it a program"}` : code === "ENOENT" ? "is not there" : `could not be run (${code})`}`;

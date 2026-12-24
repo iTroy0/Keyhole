@@ -1,13 +1,15 @@
-// What a command of keyhole-cli is about (app/cli.mjs): the start a name asks for, and what that start is planned from, a
-// flag's value over the caller's own variable over the app's setting over this PC's default (app/fit.mjs).
+// What a command of keyhole-cli is about (app/cli.mjs): the start a name asks for, what that start is planned from, a
+// flag's value over the caller's own variable over the app's setting over this PC's default (app/fit.mjs), and its plan.
 import fs from "node:fs";
 import path from "node:path";
 import { KEYHOLE, fold } from "../common.mjs";
-import { nameOf } from "../engine/modes.mjs";
+import { inspect } from "../engine/inspect.mjs";
+import { nameOf, plan } from "../engine/modes.mjs";
 import { earlierFigures, fit, ramVars } from "../fit.mjs";
+import { releaseHome } from "../host/update-install.mjs";
 import { STARTS, bytes, where } from "../models/catalog.mjs";
 import { present } from "../models/download.mjs";
-import { ADVANCED, contexts, launch } from "../settings.mjs";
+import { ADVANCED, OWN, contexts, launch, ownFiles } from "../settings.mjs";
 import { gb } from "../terminal.mjs";
 import { VALUES } from "./commands.mjs";
 import { meant, near } from "./near.mjs";
@@ -20,46 +22,85 @@ const bare = name => String(name).toLowerCase().replace(/[^a-z0-9]/g, "");
  *  file's name, and without its "Qwen4-35B-A3B-". Each is one start's alone, by its letters and digits (app/tests/cli/names.mjs). */
 export const NAMES = STARTS.map(s => [s.word, s.word.replace(/^qwen4-35b-/, ""), ...(s === STARTS.find(o => o.file === s.file) ? [s.file.id, s.file.id.replace(/^Qwen4-35B-A3B-/, "")] : [])]);
 const named = name => STARTS[NAMES.findIndex(names => names.some(n => bare(n) === bare(name)))];
+/** The start of a model file of one's own, `p` of the settings' `own` ("Use own model" in the app): its name is its file's. */
+export const ownStart = p => ({ word: OWN, own: p, file: { id: p.name, quant: "a file of one's own" } });
 
 /** The start a name asks for: a start's word, else a file's first mode, in any case of letters and whatever stands between
  *  its parts; the word may go without its "qwen4-35b-" (iq4xs), the file's name without its "Qwen4-35B-A3B-" (UD-IQ4_XS),
- *  and a part of the file as it is on the drive (NAME-00001-of-00002.gguf) names it too. */
-export function startOf(name) {
+ *  and a part of the file as it is on the drive (NAME-00001-of-00002.gguf) names it too. Else one of `own`, the files of
+ *  one's own, by the name the app shows. */
+export function startOf(name, own = []) {
     if (!name) throw new Error("which model? keyhole-cli list names them");
-    const typed = String(name), last = typed.split(/[\\/]/).at(-1), found = named(typed) ?? named(nameOf(last));
+    const typed = String(name), last = typed.split(/[\\/]/).at(-1), forms = [typed, nameOf(last)].map(bare), found = named(typed) ?? named(nameOf(last));
     const file = /\.gguf(_file)?$/i.test(typed), at = /^([A-Za-z]:|[.~]*)[\\/]/.test(typed);
-    if (found && !at) return found;
-    if (found) throw new Error(`a model is given by its name, not by its path: ${found.word}, and --models for the folder of the models' files where it is another than the app's`);
-    if (file || at) throw new Error(`${last} is not a file of Keyhole's list, and keyhole-cli serves those alone: a model file of your own is started in Keyhole's window, with "Use own model"`);
-    throw new Error(`there is no model ${typed}${meant(near(bare(typed), NAMES.map(names => [names[0], ...names.map(bare)]))) || ":"} keyhole-cli list names them`);
+    const mine = own.find(p => p.name.toLowerCase() === typed.toLowerCase()) ?? own.find(p => forms.includes(bare(p.name)) || fold(p.model) === fold(path.resolve(typed)));
+    if ((found || mine) && !at) return found ?? ownStart(mine);
+    if (found || mine) throw new Error(`a model is given by its name, not by its path: ${found ? `${found.word}, and --models for the folder of the models' files where it is another than the app's` : mine.name}`);
+    if (file || at) throw new Error(`${last} is not a file of Keyhole's list: a model file of your own is added in Keyhole's window, with "Use own model", and served here by the name it has there`);
+    throw new Error(`there is no model ${typed}${meant(near(bare(typed), [...NAMES, ...own.map(p => [p.name])].map(names => [names[0], ...names.map(bare)]))) || ":"} keyhole-cli list names them`);
+}
+/** `startOf` for a command of the list's files alone, which refuses a file of one's own: `why` ends the sentence. */
+export function listed(name, { settings }, why) {
+    const start = startOf(name, settings?.own);
+    if (start.own) throw new Error(`${start.own.name} is a file of your own (${start.own.model}), not one of Keyhole's list: ${why}`);
+    return start;
 }
 
-/** The start of a command that may go without a name: the app's own, its settings' mode where that file is here, else the
- *  first file here, as its Start page has it (app/web/screens/engine.js); with none here, the settings' mode. */
+/** The start of a serve or a tune, which may go without a name: then the app's own, its settings' mode where that file is
+ *  here, else the first file here, as its Start page has it (app/web/screens/engine.js); with none here, the settings'
+ *  mode. A file of one's own may have the name of one of the list's, being the same file in another folder: that name is
+ *  the list's file where it is here, else one's own. */
 export function startFor(name, given) {
-    if (name) return startOf(name);
+    const { mode, own = [], ownId } = given.settings ?? {};
+    if (name) {
+        const start = startOf(name, own), mine = !start.own && own.find(p => bare(p.name) === bare(name));
+        return mine && !here(folderOf(given), start.file) ? ownStart(mine) : start;
+    }
+    const chosen = mode === OWN && own.find(p => p.id === ownId);
+    if (chosen && fs.existsSync(chosen.model)) return ownStart(chosen);
     const set = STARTS.find(s => s.word === given.settings?.mode) ?? STARTS[0], folder = choices(set, given).vars.KEYHOLE_MODELS;
     return here(folder, set.file) ? set : STARTS.find(s => here(folder, s.file)) ?? set;
 }
 
 /** What a start of `start` is planned from, on this PC `pc`: the variables (a flag's value over the caller's own variable
- *  over the app's setting), with the models' folder, the context and the RAM always named; and the app's further flags. */
-export function choices(start, { flags = {}, env = process.env, settings: kept, pc }) {
+ *  over the app's setting), with the models' folder, the context and the RAM always named; and the app's further flags.
+ *  `loads`: this PC's own past loads (engine/load.mjs), by which the RAM is reckoned where there are some, as the app does.
+ *  For a file of one's own, as the app has it: the settings' context, or the longest its family takes below it, else
+ *  32,768, and the family's own RAM, which the plan names. */
+export function choices(start, { flags = {}, env = process.env, settings: kept, pc, loads }) {
     // The context and the RAM an earlier version of the app settled from Flash-Next's file are auto here too, as the app
     // makes them at its next open (fit.mjs, `earlierFigures`).
     const settings = { ...kept, ...(!kept.fixed?.includes("figures") && earlierFigures(kept, pc)) };
     const set = launch(settings, start.word), own = Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith("KEYHOLE_")));
-    const vars = { ...set.env, ...own, ...flags }, longest = contexts(start.word).at(-1);
-    const ctx = +(vars.KEYHOLE_CTX ?? (contexts(start.word).includes(settings.context) ? settings.context : fit(start.file, pc).context ?? 32768));
+    const vars = { ...set.env, ...own, ...flags }, takes = contexts(start.word, start.own?.family), longest = takes.at(-1), file = start.own ? undefined : start.file;
+    const ctx = +(vars.KEYHOLE_CTX ?? takes.findLast(n => (start.own ? n <= settings.context : n === settings.context)) ?? fit(file, pc).context ?? 32768);
     /** A value that does not do, said with where it came from: its flag, the caller's variable, or the app's setting. */
     const refused = (name, words) => new Error(`${flags[name] != null ? `${Object.keys(VALUES).find(flag => VALUES[flag].env === name)} ${flags[name]}` : own[name] != null ? `${name}=${own[name]}` : `${vars[name]}, the app's setting`}: ${words}`);
     const checked = (name, item, value) => { try { item.check(value); } catch (e) { throw refused(name, e.message); } };
     if (!Number.isInteger(ctx) || ctx < LEAST || ctx > longest) throw refused("KEYHOLE_CTX", `the context of ${start.file.id} is a whole number of tokens from ${LEAST} to ${longest}`);
-    const { KEYHOLE_RAM_GB: ram, KEYHOLE_RAM_ROOMS: rooms } = ramVars(start.file, pc, ctx, vars);
+    const { KEYHOLE_RAM_GB: ram, KEYHOLE_RAM_ROOMS: rooms } = ramVars(file, pc, ctx, vars, loads);
     if (vars.KEYHOLE_RAM_GB != null) checked("KEYHOLE_RAM_GB", ADVANCED.ramGb, +ram); // a figure given; this PC's own may be less (an integrated GPU that holds every expert)
     checked("KEYHOLE_PORT", ADVANCED.port, +(vars.KEYHOLE_PORT ?? 8080));
     Object.assign(vars, { KEYHOLE_MODELS: path.resolve(KEYHOLE, vars.KEYHOLE_MODELS || "models"), KEYHOLE_CTX: String(ctx), ...(ram != null && { KEYHOLE_RAM_GB: String(ram) }), ...(rooms && { KEYHOLE_RAM_ROOMS: rooms }) });
     return { vars, flags: set.flags };
+}
+
+/** Why there is no engine to start: `program` is its file. */
+const noEngine = program => new Error(releaseHome(KEYHOLE) ? `the engine is not in Keyhole's folder (${path.join(KEYHOLE, "bin", path.basename(program))}): an antivirus may have taken it, or the folder was not unpacked whole; unpack the release over it again`
+    : `the engine is not built: cargo build --release --manifest-path engine/Cargo.toml in ${KEYHOLE} (docs/setup.md, step 5)`);
+/** What a start with those `choices` runs on `engine`, its command (engine/modes.mjs, `plan`), once its file is here; else an
+ *  error in words. A file of one's own is looked at by the engine first, as the app has it do before each start: what would
+ *  stop at its load is said here, and the family that it finds gives the flags. */
+export async function planned(start, { vars, flags }, given, engine) {
+    const { own, file } = start;
+    if (!own && !here(vars.KEYHOLE_MODELS, file)) throw missing(given, file, vars.KEYHOLE_MODELS);
+    if (path.isAbsolute(engine[0]) && !fs.existsSync(engine[0])) throw noEngine(engine[0]);
+    if (own && !fs.existsSync(own.model)) throw new Error(`the file of ${own.name} is not there now: ${own.model}`);
+    const said = own && (await inspect(engine, ownFiles(own, false)));
+    if (said && !said.ok) throw new Error(`${own.name} would not start: ${said.errors.join("; ") || "the engine's check says so"}`);
+    const made = plan(own ? { own: { ...own, family: said.family } } : start.word, vars, KEYHOLE, flags);
+    if (made.error) throw new Error(made.error);
+    return made;
 }
 
 /** The models' folder of a command: a flag's, the caller's variable's, the app's setting, else models in Keyhole's folder. */

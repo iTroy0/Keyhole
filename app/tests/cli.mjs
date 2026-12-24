@@ -2,7 +2,8 @@
 // names a start takes, what a start is planned from (a flag over the caller's variable over the app's setting over this
 // PC's default), a serve (its arguments and variables, a stop, a caller ended hard, an engine that ends by itself, what
 // is refused) and a pull (what is here, what does not come, what is not made; with --json its events: a download stopped
-// and resumed, its check, files here, a make). No model, no GPU, no window, no outside request:  node app/tests/cli.mjs
+// and resumed, its check, files here, a make); and, in parts of their own (app/tests/cli/), the rest, the proxy of downloads
+// and updates among them. No model, no GPU, no window, no outside request:  node app/tests/cli.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -15,12 +16,16 @@ import { address } from "../engine/lan.mjs";
 import { models } from "../cli/list.mjs";
 import { choices, startOf } from "../cli/plan.mjs";
 import { KEYHOLE, WINDOWS } from "../common.mjs";
+import { loadsKept } from "../engine/load.mjs";
+import { fitHere } from "../fit.mjs";
 import { FILES, ITEMS } from "../models/catalog.mjs";
 import { VERSION } from "../version.mjs";
 import { completions } from "./cli/completion.mjs";
 import { line } from "./cli/line.mjs";
 import { lists } from "./cli/list.mjs";
 import { names } from "./cli/names.mjs";
+import { owns } from "./cli/own.mjs";
+import { proxies } from "./cli/proxy.mjs";
 import { removals } from "./cli/remove.mjs";
 import { statuses } from "./cli/status.mjs";
 import { tunes } from "./cli/tune.mjs";
@@ -62,6 +67,7 @@ try {
     names(); // the names a model goes by
     errors(); // the system's errors in words, and the line of progress
     lists(fs.mkdtempSync(path.join(top, "list-")), sparse); // the list as a table, and what is said of a file not here
+    await proxies(); // the proxy that the environment names, for downloads and updates
     sparse(folder, Object.fromEntries(Object.entries(MODEL_FILES).filter(([name]) => name.includes("IQ4_XS"))));
     // The settings the app would have written: a context and a port of its own.
     const port = await freePort();
@@ -88,6 +94,15 @@ try {
     for (const [given, said] of [[{ flags: { KEYHOLE_PORT: "80" } }, "--port 80: the port is a whole number from 1024 to 65535"], [{ env: { KEYHOLE_PORT: "x" } }, "KEYHOLE_PORT=x: the port is a whole number from 1024 to 65535"],
         [{ flags: { KEYHOLE_CTX: "600000" } }, `--ctx 600000: the context of ${IQ4} is a whole number of tokens from 4096 to 524288`]]) assert.throws(() => choices(start, { settings, pc, env: {}, ...given }), { message: said });
     assert.throws(() => choices(start, { settings, pc, env: { KEYHOLE_RAM_GB: "4" } }), /^Error: KEYHOLE_RAM_GB=4: the RAM is a whole number from 8 to \d+$/);
+    // The RAM by this PC's own last load of the file at that context where the app has kept one, as the app reckons it (its
+    // loads.json beside the settings; none, or one that is damaged, is no load); the list says the same.
+    const loads = { "qwen4-35b-iq4xs 65536": { vram: 7000, stay: 6400, when: 1 }, "qwen4-35b-iq4xs 32768": { vram: 1, when: 2 } }, ramOf = (loads, more) => +choices(start, { settings, pc, env: {}, loads, ...more }).vars.KEYHOLE_RAM_GB, inData = path.join(top, "Keyhole", "settings.json");
+    assert.deepEqual(loadsKept(inData), {});
+    fs.writeFileSync(path.join(top, "Keyhole", "loads.json"), JSON.stringify(loads));
+    assert.deepEqual([loadsKept(inData), ramOf(loads), ramOf(loads) < ramOf({}), ramOf({}) === ramOf(undefined), ramOf(loads, { flags: { KEYHOLE_RAM_GB: "20" } })], [loads, fitHere(start.file, pc, 65536, loads).ram, true, true, 20]);
+    assert.equal(models({ settings, pc, env: {}, loads }).models.find(m => m.name === IQ4).ram_gb, ramOf(loads));
+    fs.writeFileSync(path.join(top, "Keyhole", "loads.json"), "{ half");
+    assert.deepEqual(loadsKept(inData), {});
 
     // 3. The list, as a program reads it: every file of the catalog once, with what is here.
     const list = models({ settings, pc, env: { KEYHOLE_CTX: "300000" } }); // a variable for one start is not the list's
@@ -133,8 +148,9 @@ try {
         fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ ...kept0, port, models: folder }));
         return { home, run, whole: wholly(run), env: its, top: own, data, seen, port, folder, until, lines, phases, sparse, fake, IQ4 };
     };
-    // Beside what follows: the Tab key; what runs, and a stop of it from another terminal; a file deleted; the tunes.
-    const beside = Promise.all([completions, statuses, removals, tunes].map(async part => part(await copy(part.name))));
+    // Beside what follows: the Tab key; what runs, and a stop of it from another terminal; a file deleted; the tunes; the files
+    // of one's own.
+    const beside = Promise.all([completions, statuses, removals, tunes, owns].map(async part => part(await copy(part.name))));
     beside.catch(() => {}); // heard at the end
     const answers = () => fetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.timeout(500) }).then(res => res.ok, () => false);
 

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { KEYHOLE, engineExe } from "../common.mjs";
 import { address } from "../engine/lan.mjs";
-import { plan, served } from "../engine/modes.mjs";
+import { served } from "../engine/modes.mjs";
 import { says, take } from "../engine/rig.mjs";
 import { running } from "../engine/running.mjs";
 import { launch as launchEngine } from "../engine/serve.mjs";
@@ -12,13 +12,10 @@ import { appOpen } from "../logs.mjs";
 import { ITEMS } from "../models/catalog.mjs";
 import { SIGNS, say } from "../terminal.mjs";
 import { VERSION } from "../version.mjs";
-import { choices, here, missing, startFor } from "./plan.mjs";
+import { choices, planned, startFor } from "./plan.mjs";
 import { portTaken } from "./port.mjs";
 import { inWords } from "./words.mjs";
 
-/** Why there is no engine to start: `program` is its file. */
-const noEngine = program => new Error(releaseHome(KEYHOLE) ? `the engine is not in Keyhole's folder (${path.join(KEYHOLE, "bin", path.basename(program))}): an antivirus may have taken it, or the folder was not unpacked whole; unpack the release over it again`
-    : `the engine is not built: cargo build --release --manifest-path engine/Cargo.toml in ${KEYHOLE} (docs/setup.md, step 5)`);
 /** The words an engine ended with, of the last of what it wrote: under a panic the lines that say its cause, else its last
  *  line of an error, else its last line. */
 function lastWords(text) {
@@ -35,20 +32,18 @@ const ready = port => fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSi
  *  output (docs/other-tools.md, "A serve, as JSON lines"), and the engine's lines go to standard error. */
 export async function serve(name, given, { engine = [engineExe()], json = false } = {}) {
     const line = json ? event => process.stdout.write(`${JSON.stringify(event)}\n`) : () => {};
-    const start = startFor(name, given), { vars, flags } = choices(start, given), { file } = start, folder = vars.KEYHOLE_MODELS;
-    if (!here(folder, file)) throw missing(given, file, folder);
+    const start = startFor(name, given), chosen = choices(start, given), { vars } = chosen, { file, own } = start, made = await planned(start, chosen, given, engine);
     if (!name) say(`${file.id}: no name was given, so the file that the app would start`);
-    const made = plan(start.word, vars, KEYHOLE, flags);
-    if (made.error) throw new Error(made.error);
-    if (path.isAbsolute(engine[0]) && !fs.existsSync(engine[0])) throw noEngine(engine[0]);
-    const lacks = [...made.without, ...made.faster].map(id => ITEMS.find(i => i.id === id));
-    for (const x of lacks) say(`${x.what} is not here${x.lack ? `, so ${x.lack}` : ", which writes faster"}: keyhole-cli pull ${file.id} brings it`);
+    // Of a file of one's own the plan names what it lacks by its kind, and a pull does not bring it.
+    const kinds = { mtp: ["head", own?.mtpFile], vision: ["vision", own?.vision] };
+    const lacks = [...made.without, ...made.faster].map(id => (own ? { ...ITEMS.find(i => i.kind === kinds[id][0]), id, at: kinds[id][1] } : ITEMS.find(i => i.id === id)));
+    for (const x of lacks) say(`${x.what} is not here${x.lack ? `, so ${x.lack}` : ", which writes faster"}: ${own ? `there is no ${x.at}` : `keyhole-cli pull ${file.id} brings it`}`);
     const end = new AbortController(), port = +(vars.KEYHOLE_PORT ?? 8080), url = `http://127.0.0.1:${port}/v1`, context = +vars.KEYHOLE_CTX, key = vars.KEYHOLE_LAN_KEY;
     let run = null;
     const stop = () => { end.abort(); run?.stop(); };
     for (const sign of SIGNS) process.on(sign, stop);
     const lan = key ? { url: `http://${await address()}:${port}/v1`, key } : null;
-    line({ event: "start", version: VERSION, model: file.id, mode: start.word, url, port, context, ram_gb: vars.KEYHOLE_RAM_GB == null ? null : +vars.KEYHOLE_RAM_GB, lan, without: lacks.map(x => x.id) });
+    line({ event: "start", version: VERSION, model: file.id, mode: start.word, url, port, context, ram_gb: +made.args[made.args.indexOf("--ram-gb") + 1], lan, without: lacks.map(x => x.id) });
     const over = () => { line({ event: "done", model: file.id, stopped: true, exit_code: 0 }); return 0; };
     const rig = await take(KEYHOLE, { signal: end.signal, told: async who => {
         if (!who) return;
@@ -65,7 +60,7 @@ export async function serve(name, given, { engine = [engineExe()], json = false 
         if (releaseHome(KEYHOLE) && !(await appOpen(path.join(KEYHOLE, "results", "cache", "app.running")))) tidy(KEYHOLE, { say });
         if (lan && !json) say(`other devices on the network reach it at ${lan.url}, with the API key ${lan.key}`);
         let words = "";
-        run = launchEngine({ root: KEYHOLE, program: engine, args: served(made.args, vars, port), env: { ...process.env, ...vars, ...made.env }, rig, by: "keyhole-cli",
+        run = launchEngine({ root: KEYHOLE, program: engine, args: served(made.args, vars, port, made.family), env: { ...process.env, ...vars, ...made.env }, rig, by: "keyhole-cli",
             ...(json && { heard: text => { process.stderr.write(text); words = (words + text).slice(-8192); } }) });
         if (end.signal.aborted) run.stop(); // asked while the engine was being started
         if (run.child.pid) line({ event: "loading", pid: run.child.pid });
