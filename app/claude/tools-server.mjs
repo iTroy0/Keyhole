@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { fold } from "../common.mjs";
 import { MODES, write } from "../tools/files.mjs";
 import { PART, page, search } from "../tools/web.mjs";
+import { words } from "../tools/words.mjs";
 
 // The servers by the word they are started with; a tool's `run` gets the call's arguments and gives its text.
 export const SERVERS = {
@@ -41,7 +42,7 @@ export const SERVERS = {
                                                        content: { type: "string" }, cut_by_limit: { type: "string", description: "set by the server, never by you" } }, required: ["path"] },
           // `file_path` is taken for `path`: Claude Code's own Edit and Read name it so, and the model mixed the two up
           // in 4 of 22 calls of one session, each of which lost its content and was written again (results/clients.md).
-          run: a => write(String(a.path ?? a.file_path ?? ""), String(a.content ?? ""), a.mode ?? "", String(a.cut_by_limit ?? "")) },
+          run: a => write(String(a.path ?? a.file_path ?? ""), a.content, String(a.mode ?? ""), String(a.cut_by_limit ?? "")) },
     ],
 };
 
@@ -56,7 +57,7 @@ export async function answer(tools, { method, params }) {
         if (!tool) throw new Error("no such tool: " + params.name);
         return { content: [{ type: "text", text: await tool.run(params.arguments ?? {}) }] };
     } catch (e) {
-        return { content: [{ type: "text", text: "failed: " + (e.cause?.message ?? e.message) }], isError: true };
+        return { content: [{ type: "text", text: "failed: " + words(e, String(params.arguments?.path ?? params.arguments?.file_path ?? "")) }], isError: true };
     }
 }
 

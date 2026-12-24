@@ -273,10 +273,11 @@ try {
         `[listening since the app started, as it changed: port 1 now by node.exe (pid 2): ${"x".repeat(200)}…; port 3 no longer (pid 4)]`);
     const ports = listening([]);
     if (ports) {
-        const unused = () => new Promise(resolve => { const s = http.createServer().listen(0, "127.0.0.1", () => { const n = s.address().port; s.close(() => resolve(n)); }); });
-        const free = await unused();
-        let other = await unused();
-        while (other === free) other = await unused();
+        // Two ports at which nothing answers, below those that Windows (from 49152) and Linux (from 32768) hand to whoever asks
+        // for any: a program in WSL has its ports on this side too (wslrelay.exe), and a suite that ran there took them.
+        const answers = (port, host) => new Promise(done => { const c = net.connect(port, host, () => { c.destroy(); done(true); }).on("error", () => done(false)); });
+        const unused = async port => { while ((await answers(port, "127.0.0.1")) || (await answers(port, "::1"))) port++; return port; };
+        const free = await unused(20000 + (process.pid % 12000)), other = await unused(free + 1);
         // The command line is told where it names the working folder (a file of it, here listen.js), and only there: a
         // server whose command line does not is named by its program alone.
         fs.writeFileSync("listen.js", `require("http").createServer().listen(+process.argv[2], "127.0.0.1");\n`);

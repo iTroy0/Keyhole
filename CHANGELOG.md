@@ -94,6 +94,53 @@
   start, and a reply in which the model began a call ended there, or was empty.
 - **No tool call where a program declared no tools**, and none half begun in the chat that goes on.
 
+### The app (`app/`)
+
+- **The model's searches find what is there.** Glob and Grep told the model "no files" and "no matches" of files that were there: in a
+  folder of more than 20,000 files, where a build's output came before the sources; in files over 2 MB; for patterns such as `./src/*.js`,
+  `*.[jt]s`, `*.js,*.ts` or a file's whole path; for `(?i)` and `[[:space:]]`; for `^using` in the first line of a C# file that begins with a
+  byte-order mark. They now look at the project's own files first and at what `.gitignore` names last, take those patterns, and say what they
+  passed over or did not come to. Of a long line they give what is around the match, and they read files in UTF-16 and in Windows' older
+  encodings.
+- **Read helps itself past a wrong path**: a file that is not where the model names it is said with where the folder has one of its name,
+  and a folder with what it holds. Files in UTF-16 (what PowerShell 5 writes with `>`) and in Windows' older encodings are read, where the
+  first were "not a text file" and the second showed � for every letter with an accent.
+- **Write leaves a file as your programs and git have it.** A file whose lines end in CR LF, as git for Windows checks them out, keeps them
+  where the model writes it anew or adds to it, and so it keeps its byte-order mark and its encoding (UTF-16, Windows' older ones). What is
+  added begins a line of its own: `node_modules/` added to a `.gitignore` whose last line had no end made `distnode_modules/` of it. A new
+  `.bat` or `.cmd` gets the line ends that `cmd` needs.
+- **The model does not write over work it has not seen.** A file that you changed in another program since the model last read it was written
+  anew without a word. The write is now refused, its content remembered, until the model has read the file again. An edit is made, as the
+  text it replaces is still there, and the model is told that the file has changed. Where the model would make a file that is there and that
+  it has not read, it is told to read it first; the answer named a call that adds the text to the file's end, a second README under yours.
+- **Edits go through at the first try more often**: where the model's quote of the old text differs from the file only in blank space at the
+  ends of lines, in quotes, dashes and spaces made for print (’ for ', a no-break space) or by the line numbers it read, and the file
+  has it once. A call that came without its new text took the old one out of the file; it is refused. On Windows an edit no longer gives
+  `README.md` the name `readme.md`.
+- **Commands say what they did.** The model gets a command's output as a terminal shows it at its end: without colours, and one line of a
+  progress bar where hundreds took the place of the error. What is cut from a long output is in a file the model can read, so it need not
+  run the command again. On Windows the letters of `cmd`, PowerShell and Python arrive (a `✓` printed by a Python script had ended it with an
+  error). `git commit` without a message no longer waits two minutes in an editor nobody sees; a command that asked a question or ran out of
+  its time is told what to do instead. `cmd /c` and `> nul`, which Git's bash reads as something else, are refused before you are asked.
+- **A failure is said in words**: that another program holds a file open, that the drive is full, or that the working folder is gone (its
+  drive unplugged), where the model got the system's code for it, or a command that had failed without a word.
+- **Stop ends a command whole, and a read of the web at once.** On Windows a command that was stopped, or that ran out of its time, could go
+  on for a moment with its next part: of `npm test; rm -r dist`, stopped in the tests, the `rm` could run (`node app/tests/tools.mjs` holds
+  it). A command that wrote faster than the app takes its output, as `cat` of a large file that is no text does, held the whole app for as
+  long as it wrote, the Stop button and the time limit with it; so did a web page of 2 MB whose tags are never closed, for minutes. While a
+  site did not answer, a stopped reply went on for up to 20 s. Pages in older encodings keep their letters, and a page that only its scripts
+  fill is said to be one.
+- **Look and Show say what is wrong with a page that does not come.** A server that takes the request and answers nothing, and a page whose
+  script runs without end, are told as such; the first was "shown" after 45 s, the second "went to another address by itself". An element
+  that the page's scripts make a moment later is waited for, and `localhost:5173` is an address without its `http://` too.
+- **The tools' descriptions say more in as many tokens** (1,223, counted by `engine tokens`): that each command starts in the working folder
+  and nobody answers what it asks, that part of a file is changed with Edit, that a quote goes without Read's line numbers. A chat kept ready
+  is read again once.
+- **What the model wrote is not lost where its call is refused**: a long file sent to a path with one folder's name wrong had to be written
+  again whole; the app now says which path was meant and remembers the content. A call that came without its content no longer empties the
+  file it names, and `~/notes.txt` no longer makes a folder named `~` in your project. In a question of the model's, an option that came as an
+  object shows its label on the button, where `[object Object]` stood.
+
 ## 0.1.26 (2026-12-24)
 
 ### The engine (`engine/`)

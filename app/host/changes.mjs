@@ -2,10 +2,11 @@
 // the model's and each save of the person's is kept in the conversation (`chat.changes`): the file's text before and after
 // it (texts of up to 1 MB; a larger file's change is listed without them), when, and how many lines it put in and took
 // away. A text before that is the change before's text after is kept once. The files the model read are kept by their
-// paths (`chat.reads`). The pane reads a file's text here, saves the person's edit (never over a change the person has
-// not seen), and undoes a change, asking first, through the page, where that would take later changes with it or remove
-// the file. Nothing outside the folder the tools work in, or through a link out of it, is read or written here, and a save
-// goes nowhere into .git or .claude, as a write of the model's does not.
+// paths (`chat.reads`), and what each file held when the model last read or wrote it as a digest (`chat.saw`), so that it
+// does not write over what someone else has put there since (`stale`). The pane reads a file's text here, saves the
+// person's edit (never over a change the person has not seen), and undoes a change, asking first, through the page, where
+// that would take later changes with it or remove the file. Nothing outside the folder the tools work in, or through a link
+// out of it, is read or written here, and a save goes nowhere into .git or .claude, as a write of the model's does not.
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -67,6 +68,12 @@ export function changes(h, { tell, chats }) {
         return { target, rel: slash(path.relative(h.root, target)) };
     }
 
+    /** What a file holds, as `chat.saw` keeps it: its digest, or of one over KEEP bytes its size and time; "" for none. */
+    const state = target => { try { const { size, mtimeMs } = fs.statSync(target); return size > KEEP ? `${size} ${mtimeMs}` : sum(fs.readFileSync(target)); } catch { return ""; } };
+    /** Whether a file is not as the model last read or wrote it in this conversation: changed by the person, a command or
+     *  another program. False for one that it has done neither with. */
+    const stale = target => { const was = h.chat.saw?.[fold(target)]; return was !== undefined && was !== state(target); };
+
     /** Before a call of the model's runs: the file it names by its path in the folder (`file`, by which the page opens it)
      *  and, for a write or an edit, its text as it is (null: no file; undefined: too large, or not text). A write or an
      *  edit outside the folder is refused here, as the tool would refuse it. */
@@ -82,6 +89,7 @@ export function changes(h, { tell, chats }) {
     /** After it ran: a read is kept by its path, a write or an edit as a change. Gives whether the change can be undone
      *  (its text before was kept). */
     function after(call, kept) {
+        (h.chat.saw ??= {})[fold(kept.path)] = state(kept.path);
         if (kept.read) {
             const reads = (h.chat.reads ??= []);
             if (!reads.some(p => fold(p) === fold(kept.path))) { reads.push(kept.path); told(); }
@@ -250,5 +258,5 @@ export function changes(h, { tell, chats }) {
         "POST /api/undo": b => { undo(String(b.id ?? "")); return {}; },
         "POST /api/reveal": b => { reveal(b.path ? String(b.path) : ""); return {}; },
     };
-    return { before, after, summary, stands, takeBack, routes };
+    return { before, after, stale, summary, stands, takeBack, routes };
 }

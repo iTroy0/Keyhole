@@ -1,7 +1,10 @@
 // A turn: the model's replies and the calls they make, until a reply makes none, the person stops it, or something
 // fails. A reply is streamed from the engine; a call runs after the person's word where `decide` wants it; the
 // conversation is summarised when the context would leave a reply too little room.
+import { file } from "../common.mjs";
+import { misplaced } from "../tools/files.mjs";
 import { TOOLS } from "../tools/index.mjs";
+import { words as wordsOf } from "../tools/words.mjs";
 import { reply } from "../web/figures.js";
 import { decide } from "./allow.mjs";
 import { events, shed } from "./engine-link.mjs";
@@ -25,12 +28,14 @@ const theirs = (messages, chars) => {
         ...[first, ...later].filter(Boolean).map(s => "The person wrote:\n" + s)].join("\n\n");
 };
 
-/** An Ask's options as the model wrote them: a list, or the list's JSON or its lines where a value came as text; six at
- *  most, each one line of 200 characters at most. */
-const choices = given => {
+/** An Ask's options as the model wrote them: a list, or the list's JSON or its lines where a value came as text; each one
+ *  line of 200 characters at most, and of one that came as an object ({ label, description }) its label. CHOICES of them
+ *  are shown. */
+const CHOICES = 6, choices = given => {
     let list = given;
     if (typeof list === "string") { try { list = JSON.parse(list); } catch { list = list.split("\n"); } }
-    return (Array.isArray(list) ? list : []).map(o => String(o ?? "").replace(/\s+/g, " ").trim().slice(0, 200)).filter(Boolean).slice(0, 6);
+    const said = o => (o !== null && typeof o === "object" ? o.label ?? o.text ?? o.name ?? o.value ?? JSON.stringify(o) : o ?? "");
+    return (Array.isArray(list) ? list : []).map(o => String(said(o)).replace(/\s+/g, " ").trim().slice(0, 200)).filter(Boolean);
 };
 
 /** The tools whose calls only read: calls of them that stand side by side in a reply, and that nobody is asked about,
@@ -224,7 +229,7 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         // A question of the model's: its options as buttons on the page, and the person's answer, a choice or their own
         // words, is the call's result. Never a permission: "Asks nothing" does not skip it.
         if (call.name === "Ask") {
-            const question = String(call.input.question ?? "").trim(), options = choices(call.input.options);
+            const question = String(call.input.question ?? "").trim(), all = choices(call.input.options), options = all.slice(0, CHOICES);
             if (!question || options.length < 2) return failed("Ask needs a question and 2 to 6 options");
             tally.asked++;
             tell.patch(n, { state: "asking", ask: { kind: "choose", question, options, multiple: call.input.multiple === true } });
@@ -232,7 +237,7 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
             h.asks.delete(call.id);
             if (answer === "deny") return failed("The user did not answer. Go on as you think best, or ask in your reply.", "denied");
             tell.patch(n, { state: "done", ask: null, result: answer });
-            return result(`The user's answer: ${answer}`);
+            return result(`The user's answer: ${answer}` + (all.length > CHOICES ? ` (they were shown the first ${CHOICES} of ${all.length} options)` : ""));
         }
         // A background command when as many run as may (host/jobs.mjs): refused before the person is asked.
         if (call.name === "Bash" && call.input.background === true && h.jobs?.full()) return failed(`${MOST} background jobs run already: Stop one first, or run this without background`);
@@ -241,9 +246,16 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
             // this conversation or always is not asked (allow.mjs). Read in the conversation's own folder of background
             // output is not asked (`output`), nor a Look at a page of the working folder's own server or a Show of one
             // (`mine`, their ports: start.mjs).
-            const goal = own ? offer.target(call.name, call.input) : null;
-            const need = own ? goal && decide("MCP", { server: goal.server, tool: goal.tool, arguments: goal.args }, { ...h.allowed, tools: mcp.allowedHere(), always: mcp.always() })
-                : decide(call.name, call.input, { ...h.allowed, output: h.jobs?.place(h.chat.id), ...((call.name === "Look" || call.name === "Show") && { mine: await h.mine(call.input) }) });
+            const goal = own ? offer.target(call.name, call.input) : null, mine = (call.name === "Look" || call.name === "Show") && { mine: await h.mine(call.input) };
+            let need;
+            try {
+                need = own ? goal && decide("MCP", { server: goal.server, tool: goal.tool, arguments: goal.args }, { ...h.allowed, tools: mcp.allowedHere(), always: mcp.always() })
+                    : decide(call.name, call.input, { ...h.allowed, output: h.jobs?.place(h.chat.id), ...mine });
+            } catch (e) {
+                // Never allowed, and so refused before the tool runs. Of a Write the tool has more to say, and keeps the content
+                // (tools/files.mjs): without it a file sent to a path with one folder's name wrong was written again whole.
+                throw call.name === "Write" ? misplaced(file(call.input), call.input.content, e, { chat: h.chat.id, cut: String(call.input.cut_by_limit ?? "") }) : e;
+            }
             if (need) {
                 tally.asked++;
                 tell.patch(n, { state: "asking", ask: need });
@@ -280,7 +292,7 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
             tell.patch(n, { state: "done", result: words, ...(diff && { diff }), ...(pictures.length && { pictures: pictures.map(p => p.source) }), ...(undo && { undo: true }) });
             return result(pictures.length ? [{ type: "text", text: words }, ...pictures] : words);
         } catch (e) {
-            return failed(e.cause?.message ?? e.message);
+            return failed(wordsOf(e, file(call.input)));
         }
     }
 

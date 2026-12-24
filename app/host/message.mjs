@@ -47,7 +47,7 @@ export function messages(h, { tell, chats, turns, changes }) {
      *  that the page never shows a message the model was not sent. */
     function put(words, pictures) {
         const chat = h.chat;
-        chat.before = { skills: chat.skills ?? [], reads: chat.reads?.length ?? 0 }; // what the model had by then, for a message sent again
+        chat.before = { skills: chat.skills ?? [], reads: chat.reads?.length ?? 0, saw: { ...chat.saw } }; // what the model had by then, for a message sent again
         // The skills this message asks for (skills.mjs): "/NAME" at its start, sent each time; a skill named in it,
         // once a conversation. Their instructions go before the person's words.
         const taken = wanted(words, skills(h.root)).filter(w => w.how === "slash" || !chat.before.skills.includes(w.skill.name)).flatMap(w => {
@@ -72,7 +72,7 @@ export function messages(h, { tell, chats, turns, changes }) {
         if (held.length) m.push({ role: "user", content: held });
         chat.dropped = [...(chat.dropped ?? []), ...calls]; // no later call takes one of their ids (turn.mjs, `unused`)
         chat.skills = chat.before?.skills ?? [];
-        if (chat.before) chat.reads = chat.reads?.slice(0, chat.before.reads);
+        if (chat.before) Object.assign(chat, { reads: chat.reads?.slice(0, chat.before.reads), saw: { ...chat.before.saw } });
         if (gone.some(item => item.kind === "full")) chat.full = false; // told again if it holds again
         if (!chat.items.slice(0, last.n).some(item => item.t === "user")) chat.title = ""; // the first message gives it
         h.notes = h.notes.filter(note => !calls.has(note.call));

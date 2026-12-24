@@ -3,26 +3,35 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { file } from "../common.mjs";
-import { locate } from "./files.mjs";
+import { locate, piped, statOf } from "./files.mjs";
+import { nowhere } from "./find.mjs";
 import { run } from "./run.mjs";
+import { decoded, unmarked } from "./text.mjs";
 
 // Of a file a call, at the base: about 4,500 tokens, for an engine that reads a result at about 100 tokens a second
 // into a context of 32,768. A faster engine with a longer context gets more a call (`env.scale`, sizes.mjs).
 export const LINES = 400, TEXT = 16000;
+const WIDE = 2000, HELD = 100; // characters of a line; names of a folder
 export const PICTURES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".bmp": "image/bmp" }; // what the engine decodes
 const picture = (media_type, bytes) => ({ type: "image", source: { type: "base64", media_type, data: bytes.toString("base64") } });
 
-/** A file's lines from `offset` on, numbered as `cat -n` numbers them, LINES of them or TEXT characters a call at the
- *  base and `env.scale()` times that where the host says so; a picture as a picture; pages of a PDF as pictures. Only a
- *  file that is one (a link to one too): a read of a FIFO, or of a device, waits until something writes to it, perhaps
- *  for good, and it would wait on the host's only thread. On Windows a named pipe (\\.\pipe\NAME) is told from a file
- *  only by its name: one that begins \\.\ or \\?\ is a device's, but for a drive's path (\\?\C:\...). */
+/** What a folder holds, its folders first, for a call that names one: the model asks for it so. */
+function held(target) {
+    const list = fs.readdirSync(target, { withFileTypes: true }).map(e => (e.isDirectory() ? [0, e.name + "/"] : [1, e.name])).sort(([a], [b]) => a - b).map(([, name]) => name);
+    return list.length ? ` with ${list.slice(0, HELD).join(", ")}${list.length > HELD ? ` and ${list.length - HELD} more` : ""}. Glob lists the files below it` : " with nothing in it";
+}
+
+/** A file's lines from `offset` on (from the end where it is negative), numbered as `cat -n` numbers them, LINES of them or
+ *  TEXT characters a call at the base and `env.scale()` times that where the host says so; a picture as a picture; pages of
+ *  a PDF as pictures. Only a file that is one (a link to one too, `piped`): a read of a FIFO, or of a device, would wait on
+ *  the host's only thread. A text that is not UTF-8 is read as what it is, and the model told (text.mjs). */
 export async function read(a, env) {
     const given = file(a), { target } = locate(given);
-    const stat = fs.statSync(target, { throwIfNoEntry: false });
-    if (!given || !stat) throw new Error(`${given || "no file_path"}: no such file`);
-    if (stat.isDirectory()) throw new Error(`${given} is a folder: Glob lists what it holds`);
-    if (!stat.isFile() || /^[\\/]{2}[.?][\\/](?![a-z]:[\\/])/i.test(target)) throw new Error(`${given} is not a file but a pipe or a device: it is not read`);
+    if (!given) throw new Error("no file_path: name the file to read");
+    const stat = statOf(target);
+    if (!stat) throw new Error(`${given}: no such file${nowhere(given)}`);
+    if (stat.isDirectory()) throw new Error(`${given} is a folder${held(target)}`);
+    if (piped(target, stat)) throw new Error(`${given} is not a file but a pipe or a device: it is not read`);
     const kind = path.extname(target).toLowerCase();
     if (PICTURES[kind] || kind === ".pdf") {
         if (!env.sees) throw new Error(`${given} is a ${kind === ".pdf" ? "PDF, which is read as pictures of its pages" : "picture"}, and this model does not see pictures`);
@@ -31,16 +40,21 @@ export async function read(a, env) {
         return { text: `${given}: a picture of ${stat.size} bytes`, pictures: [picture(PICTURES[kind], fs.readFileSync(target))] };
     }
     if (stat.size > 32e6) throw new Error(`${given} holds ${stat.size} bytes, too many to read: Grep finds lines in it`);
-    const bytes = fs.readFileSync(target);
-    if (bytes.subarray(0, 8192).includes(0)) throw new Error(`${given} is not a text file`);
-    const lines = bytes.toString("utf8").split(/\r?\n/);
+    const it = decoded(fs.readFileSync(target));
+    if (!it) throw new Error(`${given} is not a text file`);
+    const lines = unmarked(it.text).split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
     const times = env.scale?.() ?? 1, room = Math.round(LINES * times), text = Math.round(TEXT * times);
-    const from = Math.max(1, Math.trunc(Number(a.offset) || 1)), most = Math.min(room, Math.max(1, Math.trunc(Number(a.limit) || room)));
+    const asked = Math.trunc(Number(a.offset) || 1), from = Math.max(1, asked < 0 ? lines.length + 1 + asked : asked), most = Math.min(room, Math.max(1, Math.trunc(Number(a.limit) || room)));
     if (from > lines.length) return lines.length ? `[${given} has ${lines.length} lines]` : `[${given} is empty]`;
-    let out = "", n = from;
-    for (; n <= lines.length && n < from + most && out.length < text; n++) out += `${n}\t${lines[n - 1].length > 2000 ? lines[n - 1].slice(0, 2000) + " [line cut]" : lines[n - 1]}\n`;
-    return out + (n <= lines.length ? `[lines ${from} to ${n - 1} of ${lines.length}: offset ${n} gives the next]` : "");
+    let out = "", n = from, cut = false;
+    for (; n <= lines.length && n < from + most && out.length < text; n++) {
+        const line = lines[n - 1], long = line.length > WIDE;
+        out += `${n}\t${long ? line.slice(0, WIDE) + " [line cut]" : line}\n`;
+        cut ||= long;
+    }
+    return out + (it.as ? `[read as ${it.as}: Edit leaves such a file as it is, since it is not UTF-8]\n` : "") + (cut ? `[lines are cut at ${WIDE} characters: Grep gives what is around a match in one]\n` : "")
+        + (n <= lines.length ? `[lines ${from} to ${n - 1} of ${lines.length}: offset ${n} gives the next]` : "");
 }
 
 /** Up to four pages of a PDF as pictures, through poppler's pdftoppm if the PATH has it. */

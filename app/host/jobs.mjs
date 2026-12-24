@@ -2,19 +2,23 @@
 // host's job (tools/job.mjs) while the turn goes on and after it has ended; the call answers at once with the job's
 // number and the file its output goes to. That file is the host's own, in a folder of each conversation's beside the
 // conversations' folder's jobs directory (jobs/ID), so that the project is not littered; the tool Read reads
-// there unasked (host/allow.mjs). At most MOST run at once; a file stops growing at CAP, with a line that says so. The
-// tool Stop ends one with all it started, as the page's Stop does; the app's end ends them all, as it ends every
-// command; a turn's end does not. When one ends, the model is told in a line, with the last lines of its output: with
-// its turn's next tool result, or with the person's next message (no turn starts by itself). The page shows a job in
-// its command's row: its last lines while it runs, then how it ended (`job` on the call's item).
+// there unasked (host/allow.mjs). The whole output of any other command is kept there too where it is longer than its
+// result gives (`store`), that of the last STORED such commands of a conversation. At most MOST jobs run at once; a file
+// stops growing at CAP, with a line that says so. The tool Stop ends one with all it started, as the page's Stop does; the
+// app's end ends them all, as it ends every command; a turn's end does not. When one ends, the model is told in a line,
+// with the last lines of its output: with its turn's next tool result, or with the person's next message (no turn starts by
+// itself). The page shows a job in its command's row: its last lines while it runs, then how it ended (`job` on the call's
+// item).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { WINDOWS } from "../common.mjs";
 import { shellEnv } from "../tools/bash.mjs";
-import { endTree, exactly } from "../tools/run.mjs";
+import { plain } from "../tools/output.mjs";
+import { endTree, exactly, hear } from "../tools/run.mjs";
 
 export const MOST = 4, CAP = 10 * 1024 * 1024;
+const STORED = 10;
 const SHOWN = 6, KEPT = 3, WIDE = 400, AFTER_MS = 250, EVERY_MS = 500;
 /** A command in a line: its first, cut at 80 characters. */
 const short = command => { const lines = command.trim().split("\n"), line = lines[0]; return line.length > 80 ? line.slice(0, 77) + "..." : lines.length > 1 ? line + " ..." : line; };
@@ -32,16 +36,27 @@ export function jobs({ folder, update, cap = CAP }) {
     /** The folder of a conversation's output files. */
     const place = chat => path.join(folder, chat);
 
-    /** Takes a piece of a job's output: into its file up to the cap, and into its last lines (a line is what follows its
-     *  last carriage return, as a terminal shows a line drawn again). */
-    function take(j, text) {
-        if (j.written < cap) {
-            const bytes = Buffer.from(text), room = cap - j.written;
-            fs.writeSync(j.out, room >= bytes.length ? bytes : bytes.subarray(0, room));
-            j.written += Math.min(room, bytes.length);
-            if (j.written >= cap) fs.writeSync(j.out, `\n[Keyhole: the output stops here, at ${cap / 1024 / 1024} MB; the job runs on]\n`);
-        }
-        const parts = text.replace(/\r\n/g, "\n").split("\n");
+    /** A file that takes a program's output up to the cap: { path, write, close }. A write that fails (the drive is full)
+     *  ends the file and nothing else: thrown where the program's output comes in, it ended the host. */
+    function sink(file, runs) {
+        let out = fs.openSync(file, "w"), written = 0;
+        const close = () => { try { if (out !== null) fs.closeSync(out); } catch {} out = null; };
+        return { path: file, close, write(text) {
+            if (out === null || written >= cap) return;
+            const bytes = Buffer.from(text), room = cap - written;
+            written += Math.min(room, bytes.length);
+            try {
+                fs.writeSync(out, room >= bytes.length ? bytes : bytes.subarray(0, room));
+                if (written >= cap) fs.writeSync(out, `\n[Keyhole: the output stops here, at ${cap / 1024 / 1024} MB; the ${runs} runs on]\n`);
+            } catch { close(); }
+        } };
+    }
+
+    /** Takes a piece of a job's output: into its file, without a terminal's signs, and into its last lines (a line is what
+     *  follows its last carriage return, as a terminal shows a line drawn again). */
+    function take(j, piece) {
+        const text = j.clean(piece), parts = text.split("\n");
+        j.out.write(text);
         j.lines[j.lines.length - 1] += parts[0];
         j.lines.push(...parts.slice(1));
         j.lines = j.lines.slice(-50).map(line => line.slice(line.lastIndexOf("\r") + 1).slice(-WIDE));
@@ -52,7 +67,7 @@ export function jobs({ folder, update, cap = CAP }) {
         if (j.state !== "running") return;
         clearTimeout(j.timer);
         Object.assign(j, { state: j.stopping ? "stopped" : "ended", code: code ?? null, ms: Date.now() - j.since });
-        try { fs.closeSync(j.out); } catch {}
+        j.out.close();
         const lasts = j.lines.filter(line => line.trim()).slice(-KEPT).map(line => "  " + line).join("\n");
         // The model's own Stop says how it went in its result, and a job of a reply that was dropped is not known to it; any
         // other end is told.
@@ -72,6 +87,17 @@ export function jobs({ folder, update, cap = CAP }) {
 
     return {
         place,
+        /** A file for the whole output of a command of the conversation `chat` (tools/output.mjs): { path, write, close }; the
+         *  oldest of its kind goes where STORED are there. Null where it cannot be made: the result is then as it was. */
+        store(chat) {
+            try {
+                const at = place(chat), number = name => +(/^command-(\d+)\.log$/.exec(name)?.[1] ?? 0);
+                fs.mkdirSync(at, { recursive: true });
+                const there = fs.readdirSync(at).filter(number).sort((a, b) => number(a) - number(b));
+                for (const name of there.slice(0, Math.max(0, there.length - STORED + 1))) fs.rmSync(path.join(at, name), { force: true });
+                return sink(path.join(at, `command-${number(there.at(-1) ?? "") + 1}.log`), "command");
+            } catch { return null; }
+        },
         /** Whether no more may start now. */
         full: () => running().length >= MOST,
         /** Whether a job of the conversation `chat` that still runs started in the last `ms`: a server it starts may not
@@ -89,14 +115,14 @@ export function jobs({ folder, update, cap = CAP }) {
             const n = last, file = path.join(at, `${n}.log`), { args, env: shell } = exactly(command, shellEnv(env)), job = WINDOWS && env.job;
             const child = job ? spawn(job.exe, ["job", "run", job.name, env.bash, ...args], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: shell })
                 : spawn(env.bash, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: shell, detached: !WINDOWS });
-            const j = { n, chat, call, command, path: file, state: "running", since: Date.now(), lines: [""], written: 0, out: fs.openSync(file, "w"), child, waiting: [], timer: null, stopping: "",
-                kill: () => endTree(child, { program: env.bash, env: shell, shell: true, jobbed: !!job }) };
+            const j = { n, chat, call, command, path: file, state: "running", since: Date.now(), lines: [""], clean: plain(), out: sink(file, "job"), child, waiting: [], timer: null, stopping: "",
+                kill: () => endTree(child, { program: env.bash, env: shell, shell: true, jobbed: !!job, since: j.since }) };
             all.set(n, j);
-            for (const pipe of [child.stdout, child.stderr]) pipe.setEncoding("utf8").on("data", text => take(j, text));
+            const rest = hear(child, piece => take(j, piece));
             child.on("error", e => { take(j, `[the command could not start: ${e.message}]\n`); ended(j, 1); });
             // What the command left running holds its output's pipes open: once it has ended, its output is taken a moment
             // more, then the pipes are let go (tools/run.mjs says why).
-            child.on("exit", code => setTimeout(() => { for (const pipe of [child.stdout, child.stderr]) pipe.destroy(); ended(j, code); }, AFTER_MS));
+            child.on("exit", (code, signal) => setTimeout(() => { rest(); ended(j, code ?? signal); }, AFTER_MS)); // `signal`: the one that ended it, where one did
             update(j, view(j));
             return `Background job ${n} started. Its output goes to ${file}: Read it there. Stop ends the job.`;
         },

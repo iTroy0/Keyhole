@@ -7,6 +7,7 @@ import assert from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { engine } from "./fake.mjs";
@@ -23,7 +24,15 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "keyhole-look-")), folder = p
 fs.mkdirSync(path.join(folder, "site"), { recursive: true });
 process.chdir(folder);
 const listen = server => new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
-const unused = async () => { const s = http.createServer(), n = await listen(s); await new Promise(done => s.close(done)); return n; };
+/** A port at which nothing answers, each time another, below those that Windows (from 49152) and Linux (from 32768) hand to
+ *  whoever asks for any: a program in WSL has its ports on this side too (wslrelay.exe), so that one of those, just closed,
+ *  was a suite's that ran there at the same time. */
+let nextPort = 20000 + (process.pid % 12000);
+const unused = async () => {
+    const answers = host => new Promise(done => { const c = net.connect(nextPort, host, () => { c.destroy(); done(true); }).on("error", () => done(false)); });
+    while ((await answers("127.0.0.1")) || (await answers("::1"))) nextPort++;
+    return nextPort++;
+};
 /** A picture's width and height, from a PNG's head. */
 const size = picture => { const b = Buffer.from(picture.data, "base64"); assert.strictEqual(b.toString("latin1", 1, 4), "PNG"); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
 
@@ -216,6 +225,27 @@ try {
         assert.ok(waited.text === "shown" && took >= 1400 && took < 9000, `${waited.text} after ${took} ms`);
         await waited.after;
         await Promise.all([new Promise(done => up.close(done)), new Promise(done => faulty.close(done))]);
+    }
+
+    // An address without its scheme is one all the same, for the tools and for the question they ask; a width under another
+    // name is that width; a server that takes the request and answers nothing, and a page whose script runs without end, are
+    // said to be so. The first held a Show for 45 s and was then "shown", the second "went to another address by itself".
+    {
+        assert.deepStrictEqual([local({ url: "localhost:5173/a" }), local({ path: "127.0.0.1:3000" }), local({ path: "localhost.html" }), aim({ path: "localhost/x.html" }).url.href], [5173, 3000, 0, "http://localhost/x.html"]);
+        assert.deepStrictEqual(decide("Show", { url: "localhost:8000/" }, s), { kind: "site", key: "localhost:8000", session: true });
+        const sizes = [], seen = more => ({ look: { there: true, base: () => "http://127.0.0.1:1/", closed: () => false, servers: async () => [], page: async o => { sizes.push([o.width, o.height]); return { pictures: [], lines: [], kept: [], more: 0, height: 0, slow: 0, ...more }; } }, sees: true, ports: [], chat: "c" });
+        for (const width of [undefined, "phone", "mobile", 390, "Tablet", "768px", 1440]) await lookOf({ url: "http://localhost:1/", width }, seen());
+        assert.deepStrictEqual(sizes, [[1280, 800], [390, 844], [390, 844], [390, 844], [768, 1024], [768, 1024], [1280, 800]]);
+        await assert.rejects(lookOf({ url: "http://localhost:1/a" }, seen({ silent: true, slow: 40 })), { message: "localhost:1/a: its server took the request and had sent no page after 40 s: the server's own output says why" });
+        await assert.rejects(lookOf({ url: "http://localhost:1/a" }, seen({ stuck: true, lines: ["TypeError: x"] })), { message: "localhost:1/a: a script keeps the page busy without a pause (a loop that never ends?), so nothing of it can be seen. Before that: TypeError: x" });
+        const odd = http.createServer((req, res) => {
+            if (req.url === "/mute") return;
+            res.writeHead(200, { "content-type": "text/html" }).end(req.url === "/stuck" ? "<title>Stuck</title><script>while (true) {}</script>" : "<title>Late</title><script>setTimeout(() => { document.body.innerHTML = '<h1 id=late>Made late</h1>'; }, 900)</script>");
+        }), of = await listen(odd), within = `http://localhost:${of}/`, at = (page, more) => looks.look({ url: within + page, within, width: 400, height: 300, ...more });
+        const [mute, stuck, late] = await Promise.all([at("mute", { patience: 400 }), at("stuck", { patience: 400 }), at("late", { selector: "#late" })]);
+        assert.deepStrictEqual([mute.silent, mute.pictures, stuck.stuck, stuck.moved, late.missing, late.pictures.length], [true, [], true, undefined, undefined, 1]);
+        odd.closeAllConnections();
+        await new Promise(done => odd.close(done));
     }
 
     // A file that is not where the model names it, and is elsewhere in the folder: the refusal says where (a model that

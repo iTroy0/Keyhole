@@ -52,8 +52,8 @@ function outcome(item) {
     if (item.pictures) return many(item.pictures.length, "picture");
     if (item.name === "Read") return many(result.split("\n").filter(line => /^\d+\t/.test(line)).length, "line");
     if (item.name === "Write") return /^appended/.test(result) ? "appended" : "written";
-    if (item.name === "Glob") return result === "no files" ? "none" : many(result.split("\n").length, "file");
-    if (item.name === "Grep") return result === "no matches" ? "none" : many(result.split("\n").length, "line");
+    // The files or lines a search gave, without what it says of itself, each such line in [ ] (tools/find.mjs).
+    if (item.name === "Glob" || item.name === "Grep") return /^no (files|matches)\b/.test(result) ? "none" : many(result.split("\n").filter(line => !/^\[.*\]$/.test(line)).length, item.name === "Glob" ? "file" : "line");
     if (item.name === "Show") return "shown";
     if (item.name === "Ask") return "answered";
     if (item.name === "Skill") return "loaded";
@@ -101,7 +101,8 @@ function room(item, n) {
  *  localhost alone, as the tool has it (tools/show.mjs). The model writes the address under either name. */
 const HERE = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
 function serverOf(a) {
-    const given = [a.url, a.path, a.file_path].map(v => String(v ?? "").trim()).find(Boolean) ?? "", to = URL.canParse(given) ? new URL(given) : null;
+    const said = [a.url, a.path, a.file_path].map(v => String(v ?? "").trim()).find(Boolean) ?? "", given = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(said) ? "http://" + said : said; // localhost:5173/ too
+    const to = URL.canParse(given) ? new URL(given) : null;
     return to && to.protocol === "http:" && HERE.includes(to.hostname.toLowerCase()) ? { port: +(to.port || 80), path: to.pathname + to.search + to.hash } : null;
 }
 

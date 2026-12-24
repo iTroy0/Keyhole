@@ -9,26 +9,29 @@
 // built a site"): 32 of its 73 replies went into looking at the page being built through a browser for the command line
 // that the task's message named, 14 that only ran its commands (with 34 s of waits written into them) and 18 that only
 // read a picture one of them had taken.
-import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { port, slash } from "../common.mjs";
-import { locate } from "./files.mjs";
-import { elsewhere, rooted, told } from "./loaded.mjs";
+import { locate, statOf } from "./files.mjs";
+import { elsewhere } from "./find.mjs";
+import { rooted, told } from "./loaded.mjs";
 import { PICTURES, read } from "./read.mjs";
 
 /** The widths a page is looked at, as the preview pane names them, each with its screen's height: a desktop's screen is
  *  1,000 of the engine's picture tokens (32 x 32 pixels each, 1,024 a picture at the most), so it is read as it is drawn. */
 export const WIDTHS = { desktop: [1280, 800], tablet: [768, 1024], phone: [390, 844] };
+/** The width a call asks for, by its name or by what else it may be written as: "mobile", 390, "768px". */
+const widthOf = given => { const said = String(given ?? "").trim().toLowerCase(), n = parseInt(said); return WIDTHS[said] ?? (/^(mobile|iphone|small)/.test(said) || n < 600 ? WIDTHS.phone : /^(ipad|medium)/.test(said) || n < 1000 ? WIDTHS.tablet : WIDTHS.desktop); };
 export const SCREENS = 4; // pictures a call at the most
 const PAGES = /\.(x?html?|svg)$/i, HERE = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i;
 const YOUNG_MS = 30000, WAIT_MS = 10000; // a background job this young may not have its server up yet; how long its port is waited for
 const num = n => n.toLocaleString("en-US"), list = all => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0] ?? "");
 
-/** What a call names: a page of a server (`url`, an address with its scheme), or a file of the folder (`path`). The
- *  model writes either under either name. */
+/** What a call names: a page of a server (`url`, an address, one of this PC's also without its scheme: localhost:5173/),
+ *  or a file of the folder (`path`). The model writes either under either name. */
 export function aim(a) {
-    const given = [a.url, a.path, a.file_path].map(v => String(v ?? "").trim()).find(Boolean) ?? "";
+    const said = [a.url, a.path, a.file_path].map(v => String(v ?? "").trim()).find(Boolean) ?? "";
+    const given = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(said) ? "http://" + said : said;
     return /^[a-z][a-z0-9+.-]*:\/\//i.test(given) ? { url: URL.canParse(given) ? new URL(given) : null, given } : { path: given, given };
 }
 /** The port of this PC that a call's address names, or 0: none, or an address that is not this PC's. */
@@ -71,7 +74,7 @@ export async function look(a, env) {
     const l = env.look, to = aim(a);
     if (!l?.there) throw new Error("this PC has no Edge or Chrome to look at a page with");
     if (!env.sees) throw new Error("this model does not see pictures");
-    const [width, height] = WIDTHS[String(a.width ?? "desktop").toLowerCase()] ?? WIDTHS.desktop;
+    const [width, height] = widthOf(a.width);
     const screens = Math.min(SCREENS, Math.max(1, Math.trunc(Number(a.screens) || 1))), selector = String(a.selector ?? "").trim();
     let url, within, shown, note = "", closed = false, at = 0;
     if (to.path === undefined) {
@@ -84,8 +87,8 @@ export async function look(a, env) {
     } else {
         const given = to.path, { root, target: named, inside, linked } = locate(given);
         if (!given || !inside || linked) throw new Error(`${given || "no path"}: give a page inside the working folder ${root}, or the address of its server (url)`);
-        const target = fs.statSync(named, { throwIfNoEntry: false })?.isDirectory() ? path.join(named, "index.html") : named; // a folder is its index.html, as its server gives it
-        if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error(`${given}: no such file` + elsewhere(target));
+        const target = statOf(named)?.isDirectory() ? path.join(named, "index.html") : named; // a folder is its index.html, as its server gives it
+        if (!statOf(target)?.isFile()) throw new Error(`${given}: no such file` + elsewhere(target === named ? given : `${given}/index.html`));
         // A picture of the folder is given as Read gives it: to a model, looking at one is this tool's work too (the
         // first call of Look in a real session named a .png, was refused, and six calls of Read followed).
         if (PICTURES[path.extname(target).toLowerCase()]) return read({ file_path: given }, env);
@@ -108,6 +111,8 @@ export async function look(a, env) {
         if (fresh && await answers(at, WAIT_MS, env.signal)) seen = await see();
         else throw await silent(at, fresh, l, "look");
     }
+    if (seen.silent) throw new Error(`${shown}: its server took the request and had sent no page after ${seen.slow} s: the server's own output says why`);
+    if (seen.stuck) throw new Error(`${shown}: a script keeps the page busy without a pause (a loop that never ends?), so nothing of it can be seen${seen.lines.length ? `. Before that: ${seen.lines.join("; ")}` : ""}`);
     const wrong = told(seen, closed), after = [wrong, note && note[0].toUpperCase() + note.slice(1) + "."].filter(Boolean).join("\n");
     if (seen.moved) throw new Error(`${shown} went to another address by itself (${seen.moved.slice(0, 200)}): nothing of that is looked at` + (after && "\n" + after));
     if (seen.missing) throw new Error(`no element of ${shown} matches the selector ${selector}` + (after && "\n" + after));

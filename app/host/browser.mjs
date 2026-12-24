@@ -24,6 +24,7 @@ import { PAGE_FLAGS, appBrowser } from "./window.mjs";
 
 const IDLE_MS = 90_000; // without a look, the browser ends
 const START_MS = 20_000, LOAD_MS = 15_000, QUIET_MS = 4_000, STILL_MS = 300, LOOK_MS = 45_000; // its start; a page's load; its requests' end; how long none must run; a whole look
+const FIRST_MS = 40_000, STUCK_MS = 5_000, LATE_MS = 3_000; // its server's first answer (a dev server builds the page on its first request); the page's own answer to a question, which none gives while a script of it runs; an element that its scripts may still make
 const LINES = 8, LONG = 300, HEAVY = 1e6; // the console's lines told, a line's characters, and the bytes above which a picture is taken as JPEG
 const NOWHERE = "127.0.0.1:1"; // a proxy that is not there
 const FLAGS = ["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-component-extensions-with-background-pages",
@@ -99,10 +100,13 @@ export function browser({ home, program = appBrowser(), idle = IDLE_MS, flags = 
      *  - `height`: the page's, in pixels; `title`: its title;
      *  - `lines`: what went wrong as it loaded, in its own words, LINES at the most (what it threw, what it wrote to its
      *    console as an error, the files it could not load), and `more`, how many are left out;
-     *  - `kept`: the sites its policy kept it from; `slow`: the seconds after which it had not loaded (`patience`, in ms;
-     *    LOAD_MS unless given), or 0;
-     *  - `moved`: where the page went, if it left `within` (then no picture); `missing`: no element matches `selector`. */
-    async function look({ url, within, width, height, selector = "", screens = 1, closed = false, patience = LOAD_MS, signal }) {
+     *  - `kept`: the sites its policy kept it from; `slow`: the seconds after which it had not loaded (`patience`, in ms,
+     *    from its server's first answer on, and for that where it is given; LOAD_MS and FIRST_MS unless it is), or 0;
+     *  - `moved`: where the page went, if it left `within` (then no picture); `missing`: no element matches `selector`, which
+     *    is waited for LATE_MS, since a page's scripts may still make it;
+     *  - `silent`: its server took the request and sent nothing in the time for that (`slow`); `stuck`: a script keeps the
+     *    page busy for STUCK_MS and more, so nothing of it can be asked or seen (then no picture either). */
+    async function look({ url, within, width, height, selector = "", screens = 1, closed = false, patience = 0, signal }) {
         if (!program) throw new Error("this PC has no Edge or Chrome to look with");
         clearTimeout(timer);
         uses++;
@@ -166,10 +170,13 @@ export function browser({ home, program = appBrowser(), idle = IDLE_MS, flags = 
                 return answer.result.value;
             };
 
-            const gone = await page("Page.navigate", { url });
+            const late = ms => new Promise(resolve => setTimeout(resolve, ms, null).unref()), first = patience || FIRST_MS, load = patience || LOAD_MS;
+            const none = { pictures: [], height: 0, title: "" };
+            const gone = await Promise.race([page("Page.navigate", { url }), late(first)]);
+            if (!gone) return { ...none, lines: [], more: 0, kept: [], slow: Math.round(first / 1000), silent: true };
             if (gone.errorText) throw new Error(`the page could not be loaded (${gone.errorText})`);
-            for (const since = Date.now(); !loaded && Date.now() - since < patience;) await Promise.race([sleep(50), halt]);
-            const slow = loaded ? 0 : Math.round(patience / 1000);
+            for (const since = Date.now(); !loaded && Date.now() - since < load;) await Promise.race([sleep(50), halt]);
+            const slow = loaded ? 0 : Math.round(load / 1000);
             // Its fonts, then its requests' end: none in flight for STILL_MS; both waited for QUIET_MS at the most (a page
             // may hold a request open for as long as it lives).
             const quiet = Date.now() + QUIET_MS;
@@ -185,7 +192,8 @@ export function browser({ home, program = appBrowser(), idle = IDLE_MS, flags = 
                 const all = [...new Set(lines.filter(Boolean).map(line))];
                 return { lines: all.slice(0, LINES), more: Math.max(0, all.length - LINES), kept: [...kept], slow };
             };
-            const at = await run("location.href").catch(() => "");
+            const at = await Promise.race([run("location.href").catch(() => ""), late(STUCK_MS)]);
+            if (at === null) return { ...none, ...report(), stuck: true };
             if (!at.startsWith(within)) return { ...report(), pictures: [], height: 0, title: "", moved: /^(https?|file):/.test(at) ? at : went || at };
 
             // A page's entrance is over before it is looked at: its animations and transitions are ended where they have an
@@ -195,8 +203,10 @@ export function browser({ home, program = appBrowser(), idle = IDLE_MS, flags = 
             const tall = () => run("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)");
             let top = await run("Math.round(scrollY)"); // the page's top, or where its address's #part brought it
             if (selector) {
-                const found = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "start", behavior: "instant" }); return Math.round(scrollY); })()`)
+                const find = () => run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "start", behavior: "instant" }); return Math.round(scrollY); })()`)
                     .catch(e => { throw new Error(`the selector ${selector} is not one a page takes (${e.message})`); });
+                let found = await find();
+                for (const until = Date.now() + LATE_MS; found === null && Date.now() < until;) { await Promise.race([sleep(150), halt]); found = await find(); }
                 if (found === null) return { ...report(), pictures: [], height: await tall(), title: await run("document.title"), missing: true };
                 top = found;
             }

@@ -69,8 +69,8 @@ export function devServers(h) {
         const { args, env } = exactly(s.command, { ...shellEnv(h.env), BROWSER: "none" }), job = WINDOWS && h.env.job;
         const child = job ? spawn(job.exe, ["job", "run", job.name, h.env.bash, ...args], { cwd: dir, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
             : spawn(h.env.bash, args, { cwd: dir, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], detached: !WINDOWS });
-        const it = { dir: s.dir, command: s.command, port: 0, pid: child.pid, child, output: "",
-            kill: () => endTree(child, { program: h.env.bash, env, shell: true, jobbed: !!job }) }; // with all it started (tools/run.mjs)
+        const it = { dir: s.dir, command: s.command, port: 0, pid: child.pid, child, since: Date.now(), output: "",
+            kill: () => endTree(child, { program: h.env.bash, env, shell: true, jobbed: !!job, since: it.since }) }; // with all it started (tools/run.mjs)
         running.set(key(dir), it);
         it.ready = new Promise((resolve, reject) => {
             const failed = why => { clearTimeout(timer); reject(fail(502, `${why}${it.output.trim() ? `; it wrote: ${it.output.trim().slice(-1500)}` : ""}`)); };

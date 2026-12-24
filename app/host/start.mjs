@@ -129,6 +129,7 @@ export async function start(opts) {
     } });
     h.env.jobs = h.jobs;
     const files = changes(h, { tell, chats });
+    h.env.stale = files.stale; // a file that is not as the model last saw it, which a Write does not write over unseen (tools/files.mjs)
     h.files = files.summary; // the side bar's list of files, in every snapshot (tell.mjs)
     h.last = () => lastSent(h.chat)?.n; // the item of the message that can be sent again, there and with each turn's end
     const turns = turnsOf(h, { tell, chats, link, mcp, keep, changes: files });
