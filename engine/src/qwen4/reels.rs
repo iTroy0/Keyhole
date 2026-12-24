@@ -10,13 +10,27 @@
 //! With its own barriers the engine also says what runs beside what, where wgpu orders kernels one by one: a layer's shared
 //! expert needs nothing of the picks, and its three kernels run beside the picks and the VRAM experts' two, where they stood
 //! between them; and one barrier hands the picks to the CPU and starts what follows (`Enc::acts`).
+//!
+//! What a pass sends behind its run is in the run's reel too (`Tail`), so that the GPU goes on to it at once.
 
 use super::encode::{chosen, Runs};
 use super::*;
 use crate::reel::{Act, Reel};
 
-/// A kind of run: what its commands depend on, and the positions whose logits it wants.
-type Kind = (Ahead, usize);
+/// What lies behind a written pass's run in the run's own submission (`crate::gpu::one_submission`): the head's catch-up of
+/// the run's positions, and the next pass's draft steps on a guess (draft.rs `Guessing`, `Chain`), the same kernels as
+/// `Qwen4::guess_found`, `head_run` and `guess_step` send in a submission of their own. That one began some 77 us after the
+/// logits were there, and the CPU has its guess 13 us after them. The run begins while the chain of the pass before may still
+/// go on: that one is seen done, and the events of both cleared, before the CPU's part of the run's first layer, which the GPU
+/// waits for (`Qwen4::tail_sent`).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Tail {
+    pub(super) steps: usize, // the draft steps: the first on the guess, and the chain's behind it
+    best: bool, // the most likely token after each position first, for a guess where the caller's draws are not known
+}
+
+/// A kind of run: what its commands depend on, the positions whose logits it wants, and what lies behind it.
+type Kind = (Ahead, usize, Option<Tail>);
 
 /// The reels of a load, the kinds of run that have gone through wgpu, and the commands of the next run of each kind.
 #[derive(Default)]
@@ -79,8 +93,8 @@ fn beside() -> bool {
 
 impl Enc<'_> {
     /// A run's commands from its first layer to its output, as `encode_start`, `encode_layer`, `encode_join` and
-    /// `encode_end` give them to wgpu. None for a run they do more for.
-    fn acts(&self, count: usize, wanted: usize, checked: bool, clock: Option<(vk::QueryPool, u32)>) -> Option<Vec<Act>> {
+    /// `encode_end` give them to wgpu; `caught`: copies of what the CPU writes before the first layer's sums. None for a run they do more for.
+    fn acts(&self, count: usize, wanted: usize, checked: bool, clock: Option<(vk::QueryPool, u32)>, mut caught: Vec<Act>) -> Option<Vec<Act>> {
         let (_, logits_set) = self.logits_ram?;
         let parts = self.kvram.is_some_and(|kv| count > kv.part); // their `Pos` are written as the commands are made
         if self.seen.is_some() || self.jobs.is_some() || parts {
@@ -152,6 +166,9 @@ impl Enc<'_> {
             acts.extend(self.warm_up.and_then(|w| w.call(l)).map(|(pipe, bind, groups)| Act::Run(pipe.clone(), bind.clone(), groups))); // beside them (`WarmUp`)
             stamp(&mut acts, 3 * l + 2);
             acts.push(Act::Wait(self.events[l][1]));
+            if l == self.hist.0 || self.hist.0 >= self.layers {
+                acts.append(&mut caught); // behind the n-gram layer, whose rows were where the head's come now
+            }
             if !self.bar {
                 acts.push(copy(self.cpu_host, 0, self.cpu_in, 0, rows));
             }
@@ -198,13 +215,92 @@ impl Enc<'_> {
 }
 
 impl Qwen4 {
+    /// What a pass's run of `count` positions takes behind it in its own submission (`Tail`); None where nothing is guessed
+    /// (`guess_found`), or with KEYHOLE_ONE_SUBMIT set.
+    pub(super) fn tail_of(&self, count: usize, checked: bool) -> Option<Tail> {
+        if !(crate::gpu::one_submission() && draft::behind() && (checked || self.pass_step)) || self.dump.is_some() || self.pos + count >= self.ctx {
+            return None;
+        }
+        let head = self.head.as_ref().filter(|head| head.guessing.is_some())?;
+        let steps = self.floors(self.pos + count).len().min(self.draft.min(self.short - 1));
+        Some(Tail { steps: if head.chain.is_some() { steps.max(1) } else { 1 }, best: !(step::guess_drawn() && self.draws.is_some()) })
+    }
+
+    /// The commands of `Tail` for a run of `count` positions; and those that bring the head's rows and `Pos` of its catch-up
+    /// in from RAM (`Guessing::caught`), which the CPU writes once the run is on its way.
+    fn tail_acts(&self, tail: Tail, count: usize, checked: bool) -> Option<(Vec<Act>, Vec<Act>)> {
+        let head = self.head.as_ref()?;
+        let (g, n) = (head.guessing.as_ref()?, if checked { count - 1 } else { 0 }); // the positions the head catches up on
+        let (row, one) = ((16 * self.d) as u64, (4 * self.d) as u64);
+        let copy = |from: &Buffer, at: u64, to: &Buffer, bytes: u64| Act::Copy(from.clone(), at, to.clone(), 0, bytes);
+        let run = |acts: &mut Vec<Act>, jobs: &[Job], count: usize| Listed(acts).run(&self.pipes, jobs, count);
+        let sorted = |acts: &mut Vec<Act>, these: Vec<Act>| {
+            acts.push(Act::Sorted(these.len()));
+            acts.extend(these);
+        };
+        let caught = match n {
+            0 => vec![],
+            _ => vec![copy(&g.caught.0, 0, &head.params, 16), copy(&g.caught.0, 16, &head.fan, 16), copy(&g.caught.0, draft::CAUGHT as u64, &self.ple_in, n as u64 * one)],
+        };
+        let mut acts = vec![];
+        if tail.best {
+            run(&mut acts, &g.jobs[checked as usize], count);
+            acts.push(Act::Signal(g.events[0], false));
+        }
+        // The catch-up, as `draft::catch_up` has it.
+        let mut these = vec![];
+        match checked {
+            true => {
+                run(&mut these, &head.jobs[0], n);
+                these.push(copy(&head.x, 0, &head.saved, count as u64 * row));
+                run(&mut these, &head.jobs[1], 4 * n);
+                run(&mut these, &head.jobs[2], n);
+            }
+            false => {
+                run(&mut these, &self.output_all[..1], 1);
+                these.push(copy(&head.x, 0, &head.last, row));
+            }
+        }
+        sorted(&mut acts, these);
+        // The first draft step once the CPU has filled `given`, as `draft::guess_first` has it.
+        let chain = head.chain.as_ref().filter(|_| tail.steps > 1);
+        acts.extend(chain.map(|c| Act::Clear(c.state.clone())));
+        acts.push(Act::Wait(g.events[1]));
+        acts.extend([copy(&g.given, 0, &head.params, 16), copy(&g.given, 16, &head.fan, 16), copy(&g.given, draft::GIVEN as u64, &self.ple_in, one)]);
+        if checked {
+            acts.push(copy(&g.given, 32, &g.row, 16));
+            run(&mut acts, std::slice::from_ref(&g.last_row), 1);
+        }
+        let stamp = |acts: &mut Vec<Act>, place: usize| acts.extend(chain.and_then(|c| c.clock).map(|clock| Act::Stamp(clock, place as u32, (place == 0).then_some(draft::CHAIN_PLACES))));
+        stamp(&mut acts, 0);
+        let mut these = vec![];
+        head.jobs.iter().zip([1, 4, 1, 1]).for_each(|(jobs, count)| run(&mut these, jobs, count));
+        sorted(&mut acts, these);
+        stamp(&mut acts, 1);
+        // The chain's, as `Chain::encode` has them; without one the step's own event.
+        let Some(c) = chain else {
+            acts.push(Act::Signal(g.events[2], false));
+            return Some((acts, caught));
+        };
+        for j in 1..=tail.steps {
+            run(&mut acts, std::slice::from_ref(&c.next), 1);
+            acts.push(Act::Signal(c.events[j - 1], j < tail.steps));
+            stamp(&mut acts, 2 * j);
+            if j < tail.steps {
+                sorted(&mut acts, c.step(&self.pipes));
+                stamp(&mut acts, 2 * j + 1);
+            }
+        }
+        Some((acts, caught))
+    }
+
     /// The reel of a run of this kind (`of`, its position None), recorded now if the run before of its kind was the
     /// first (module documentation); None where the run goes through wgpu.
-    pub(super) fn reel_of(&mut self, of: Ahead, wanted: usize) -> Option<usize> {
+    pub(super) fn reel_of(&mut self, of: Ahead, wanted: usize, tail: Option<Tail>) -> Option<usize> {
         if !self.gpu.reels || self.scores.is_some() || self.trace.is_some() {
             return None;
         }
-        let kind = (of, wanted);
+        let kind = (of, wanted, tail);
         if let Some(i) = self.reels.made.iter().position(|r| r.0 == kind) {
             return Some(i);
         }
@@ -213,11 +309,16 @@ impl Qwen4 {
             return None;
         }
         let began = Instant::now();
-        let acts = self.enc().acts(of.count, wanted, of.checked, of.clock)?;
+        let (behind, caught) = match tail {
+            Some(tail) => self.tail_acts(tail, of.count, of.checked)?,
+            None => Default::default(),
+        };
+        let mut acts = self.enc().acts(of.count, wanted, of.checked, of.clock, caught)?;
+        acts.extend(behind);
         let reel = self.gpu.reel(acts)?;
         if std::env::var_os("KEYHOLE_TIMES").is_some() {
             let [kernels, barriers] = reel.counts;
-            println!("  a run of {}{}: its commands listed in {:.1} ms, {kernels} kernels and copies, {barriers} barriers between them", of.count, if of.checked { " that checks drafts" } else { "" }, began.elapsed().as_secs_f64() * 1e3);
+            println!("  a run of {}{}{}: its commands listed in {:.1} ms, {kernels} kernels and copies, {barriers} barriers between them", of.count, if of.checked { " that checks drafts" } else { "" }, tail.map_or(String::new(), |t| format!(" with {} draft steps behind it", t.steps)), began.elapsed().as_secs_f64() * 1e3);
         }
         self.reels.made.push((kind, reel));
         self.reels.ready.push(None);

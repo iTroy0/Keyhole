@@ -1404,6 +1404,7 @@ pub struct Qwen4 {
     ring: usize,
     replay: Option<replay::Replay>, // a run's state in one copy: the kept positions walked again (replay.rs)
     hist: (usize, usize), // the n-gram history's update: its layer, and its place among that layer's first runs (`take_back`)
+    hist_kept: Option<(Job, Buffer)>, // the same by the positions a checking run kept, and its own `Pos` (`take_back`)
     /// The experts the last step's moves and the keys took out of VRAM, back into RAM once the
     /// next run's rows are asked for (`send_back`); each with its place in `back` if the GPU
     /// copied it there, else read from the file.

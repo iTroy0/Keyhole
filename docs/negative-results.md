@@ -364,6 +364,9 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | A recorded run's kernels put in another order, those that need nothing of each other under one barrier | measured | too small; the shared expert beside the picks and the VRAM experts, one barrier for the hand-off and what follows, is kept since 2026-12-24 | 621 barriers for 632, 5.86 ms up to the picks for 5.89; 561 and 0.94% (±0.07) | 2026-12-22, 2026-12-24 |
 | A read of the first layer's weights behind the draft steps; a made run's first piece in a submission of its own; a read of the next layer's weights only from two or four lacking picks on | measured | no gain | each inside ±0.1% | 2026-12-24 |
 | A recorded run's barriers for the next stage alone | measured | no gain, each still over all memory; naming the buffers instead gained 0.65% and is kept since 2026-12-24 | 5.86 ms for 5.86 | 2026-12-22 |
+| A chain's cancelled draft steps skipped whole (`VK_EXT_conditional_rendering`, which skips a kernel but not its barriers) | priced | not built | 18 to 24 us a step, 0.37 a barrier and 0.2 a kernel. Drawn text sends 3 steps and cancels 0.4: 7 us a pass, over before the CPU gives the next run. Greedy text sends 7 and cancels 3.6: 64 us a pass, at most 27 of them in the next run's way | 2026-12-24 |
+| A short kernel's set read ahead, or sets that lie together | priced | not built | a kernel of 20 workgroups with a set of its own takes 0.36 us behind a read of 32 MiB and 0.32 at once again (`kbench firsts`): 24 us a pass at most for 600 kernels, now that barriers leave the second-level cache alone | 2026-12-24 |
+| A short kernel's few numbers as push constants | priced | not built | 0.16 us for 0.36 with them in its code (`kbench firsts`), but a run's list is recorded before its position is known, and the numbers are read where most kernels overlap | 2026-12-24 |
 
 ### A picture's encoder
 

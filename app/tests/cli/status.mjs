@@ -15,8 +15,8 @@ export async function statuses({ home, run, whole, until, lines, port, folder, f
     assert.deepEqual(await whole(["status"]), [0, "No engine runs. keyhole-cli serve starts one.\n", ""]);
     assert.deepEqual(await whole(["stop"]), [0, "", "no engine runs\n"]);
     assert.deepEqual(await whole(["stop", "--json"]), [0, '{"event":"done","model":null,"stopped":false,"exit_code":0}\n', ""]);
-    // One that loads, then the same loaded; a second that waits for it, and says so.
-    const first = run(["serve", IQ4, "--ctx", "8192"], { FAKE_DOOR: "1", FAKE_LOAD_MS: "2500" });
+    // One that loads for as long as the checks of it take, then the same loaded; a second that waits for it, and says so.
+    const loaded = path.join(home, "loaded"), first = run(["serve", IQ4, "--ctx", "8192"], { FAKE_DOOR: "1", FAKE_LOAD_FILE: loaded });
     await until(() => fs.existsSync(path.join(base, "rig.engine.json")), "the engine's record");
     let now = await json();
     const { since, ...engine } = now.engine;
@@ -31,6 +31,7 @@ export async function statuses({ home, run, whole, until, lines, port, folder, f
     assert.match(third.err, new RegExp(`\\nwaiting for the rig, held by an engine \\(since [\\d:]+, process ${first.child.pid}\\): this start goes on once that has ended; keyhole-cli stop ends it, Ctrl\\+C ends this wait\n$`));
     third.child.stdin.write("\n");
     assert.equal(await third.ended, 0);
+    fs.writeFileSync(loaded, "");
     await until(async () => (await json()).engine.state === "ready", "the first one loaded");
     now = await whole(["status"]);
     assert.match(now[1], new RegExp(`^scripted is served at ${url}, with a context of 8,192 tokens\\.\nkeyhole-cli serve started it at \\d\\d:\\d\\d \\(process ${first.child.pid}\\): keyhole-cli stop ends it\\.\n$`));

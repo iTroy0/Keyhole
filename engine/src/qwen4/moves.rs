@@ -136,14 +136,12 @@ impl Rule {
 }
 
 /// A call of `trade` whose experts arrive late: each one that comes with the slot it comes
-/// into, the runs of the model begun when its job was given (`Late::runs`), the job's number,
-/// and whether the CPU packed it straight into VRAM (`Copier::at`). `batch`: a prompt's
+/// into, the runs of the model begun when its job was given (`Late::runs`) and the job's number. `batch`: a prompt's
 /// (`move_up_late`), which arrives at the next piece or run of the model, whichever is first.
 struct Coming {
     ups: Vec<(u32, u32)>,
     at: u64,
     job: u64,
-    into_vram: bool,
     batch: bool,
     settles: u64, // a prompt's: the settles after which the GPU is done with its layer (`Job::settles`)
 }
@@ -1085,7 +1083,7 @@ impl Qwen4 {
         }
         let late = &mut self.late;
         late.jobs += 1;
-        late.coming.push(Coming { ups: plan.arrive.clone(), at: late.runs, job: late.jobs, into_vram, batch: false, settles: 0 });
+        late.coming.push(Coming { ups: plan.arrive.clone(), at: late.runs, job: late.jobs, batch: false, settles: 0 });
         // Packed in the next run's gaps, or once its layers are done: the run that begins next, or
         // that has begun and not yet counted (`moves_made` comes before `arrive`).
         let gaps = (in_gaps() && !into_vram).then(|| late.gaps.now());
@@ -1142,12 +1140,7 @@ impl Qwen4 {
         if now.iter().any(|c| c.batch) {
             self.late.spent[7] += waiting.elapsed().as_secs_f64();
         }
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        self.gpu.barrier(&mut enc);
-        if now.iter().any(|c| c.into_vram) {
-            self.gpu.host_barrier(&mut enc);
-        }
-        self.gpu.submit([enc.finish()]);
+        self.gpu.copies_landed();
         if let Some(t) = &mut self.times {
             t.drafting[5] += t0.elapsed().as_secs_f64();
         }
@@ -1177,9 +1170,7 @@ impl Qwen4 {
         if let Some(t) = &mut self.times {
             t.drafting[5] += t0.elapsed().as_secs_f64();
         }
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        self.gpu.barrier(&mut enc);
-        self.gpu.submit([enc.finish()]);
+        self.gpu.copies_landed();
     }
 
     /// A call of `trade` counted as the CPU's time, its plan's and `more` (the packing and the
@@ -1519,7 +1510,7 @@ impl Qwen4 {
         let late = &mut self.late;
         late.jobs += 1;
         let settles = late.settles.load(std::sync::atomic::Ordering::Relaxed) + 2;
-        late.coming.push(Coming { ups: plan.arrive.clone(), at: late.runs, job: late.jobs, into_vram, batch: true, settles });
+        late.coming.push(Coming { ups: plan.arrive.clone(), at: late.runs, job: late.jobs, batch: true, settles });
         let job = Job { plan, chunks, outs: vec![], id: late.jobs, go: 0, settles, alone: true, ring, gaps: None };
         let mover = late.mover.as_ref().expect("made above");
         mover.jobs.as_ref().expect("the mover takes jobs until it is dropped").send(job).expect("the moves' thread");

@@ -6,10 +6,10 @@
 //! built and in its fastest shapes (with `all`, in every shape; a star marks a clear win), what the shapes taken save a
 //! pass, and the variable's value for them: a shape where it is at least search::TAKEN faster than as built in two
 //! timings, one for several lengths where it is within 2% of each one's fastest. And first what a draft step's
-//! dispatches cost by how they are recorded (calls.rs).
+//! dispatches cost by how they are recorded (keyhole_engine::reel).
 
 use crate::kq::alternation;
-use keyhole_engine::calls;
+use keyhole_engine::reel::Act;
 use keyhole_engine::gguf;
 use keyhole_engine::gpu::{bytes, Gpu};
 use keyhole_engine::search::{self, bench::Stamps, writes as w};
@@ -25,11 +25,20 @@ fn links(gpu: &Gpu, stamps: ash::vk::QueryPool, rounds: usize) -> bool {
     let kernel = gpu.kernel(source, &[]);
     let buffers: Vec<Buffer> = (0..=N).map(|_| gpu.weights(bytes(&[0f32; 256]))).collect();
     let binds: Vec<BindGroup> = (0..N).map(|i| gpu.bind(&kernel, &[&buffers[i], &buffers[i + 1]])).collect();
-    let mut maker = calls::Maker::new(gpu);
-    let raw: Vec<calls::Call> = (0..N).map(|i| maker.call(source, &[], true, &[&buffers[i], &buffers[i + 1]])).collect();
-    let args = gpu.buffer(12 * N as u64, BufferUsages::INDIRECT | BufferUsages::STORAGE | BufferUsages::COPY_DST);
+    let args = gpu.buffer(12 * N as u64, BufferUsages::INDIRECT | BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST);
     gpu.load(&args, 0, &[1u32; 3 * N].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>());
     let names = ["wgpu's, workgroups given", "wgpu's, workgroups from a buffer (a chain's draft step as built)", "past wgpu, workgroups given", "past wgpu, workgroups from a buffer (chain=raw)"];
+    let reel = |told: bool| {
+        let act = |i: usize| match told {
+            false => Act::Run(kernel.clone(), binds[i].clone(), [1, 1, 1]),
+            true => Act::Told(kernel.clone(), binds[i].clone(), args.clone(), 12 * i as u64),
+        };
+        gpu.reel((0..N).map(act).collect())
+    };
+    let Some(raw) = reel(false).zip(reel(true)) else {
+        println!("a chain's draft step past wgpu's recording: not measured (KEYHOLE_RAW_RUNS=0, or a device it is not for)");
+        return false;
+    };
     let work = |enc: &mut wgpu::CommandEncoder, way: usize| match way {
         0 | 1 => {
             let mut pass = enc.begin_compute_pass(&Default::default());
@@ -42,10 +51,8 @@ fn links(gpu: &Gpu, stamps: ash::vk::QueryPool, rounds: usize) -> bool {
                 }
             }
         }
-        _ => {
-            let list: Vec<_> = raw.iter().enumerate().map(|(i, c)| (c, if way == 2 { calls::Groups::Given([1, 1, 1]) } else { calls::Groups::From(12 * i as u64) })).collect();
-            calls::record(gpu, enc, &list, Some(&args));
-        }
+        2 => gpu.play(enc, &raw.0),
+        _ => gpu.play(enc, &raw.1),
     };
     let t = alternation(gpu, stamps, 2 * rounds + 5, names.len(), work, work);
     println!("a dispatch of one workgroup after the one it depends on, us ({N} in a row):");

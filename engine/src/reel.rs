@@ -20,7 +20,7 @@
 //!
 //! wgpu knows nothing of what a reel runs. A reel begins and ends with a barrier over all memory, and within it a
 //! kernel or copy waits for those before it only where it reads or writes what one of them wrote, or writes what one
-//! read, by buffer and place (`Reeling::orders`), and the barrier names the places that were written: at one over all
+//! read, by buffer and place (`Reeling::orders`; `Act::Sorted` puts some in the order that takes the fewest barriers), and the barrier names the places that were written: at one over all
 //! memory AMD's driver also writes the second-level cache back and empties it, some 550 times a run. Every buffer must
 //! have been used through wgpu before a reel uses it: one that wgpu has not seen used it would clear at its first use.
 //! And what a reel runs on must live as long as the reel: it keeps the bind groups, which keep their buffers; the
@@ -301,6 +301,8 @@ pub enum Act {
     Clear(wgpu::Buffer),
     /// The next kernel or copy waits for all before it, whatever it reads.
     After,
+    /// The next kernels and copies, as many as said, in the order that takes the fewest barriers (`levels`), not in the one given.
+    Sorted(usize),
     /// The GPU sets the event once all before is done, what it wrote into the CPU's memory seen there (`Gpu::signal_cpu_written`);
     /// with `true` the one barrier it takes also has what follows wait, which then needs none of its own.
     Signal(vk::Event, bool),
@@ -328,6 +330,30 @@ enum Raw {
     Wait(vk::Event),
     Stamp(vk::QueryPool, u32, Option<u32>),
     Results(vk::QueryPool, u32, vk::Buffer),
+}
+
+/// What a kernel, copy or clear of a reel reads and writes, where the words of its workgroups are, what it binds, and its command.
+struct Use {
+    read: Vec<Place>,
+    written: Vec<Place>,
+    words: Option<Place>,
+    kernel: Option<(vk::Pipeline, vk::PipelineLayout, vk::DescriptorSet)>,
+    raw: Raw,
+}
+
+/// The order of `uses` with fewer barriers: each as early as what it depends on lets it run, those that may run at the same time
+/// one after another. One depends on those before it that write what it reads or writes, or read what it writes, and comes after
+/// all of them in the new order too.
+fn levels(uses: &[&Use]) -> Vec<usize> {
+    let met = |a: &[Place], b: &[Place]| a.iter().any(|p| b.iter().any(|q| p.meets(q)));
+    let depends = |a: &Use, b: &Use| met(&a.written, &b.read) || met(&a.written, &b.written) || met(&a.read, &b.written);
+    let mut level = vec![0usize; uses.len()];
+    for b in 0..uses.len() {
+        level[b] = (0..b).filter(|&a| depends(uses[a], uses[b])).map(|a| level[a] + 1).max().unwrap_or(0);
+    }
+    let mut order: Vec<usize> = (0..uses.len()).collect();
+    order.sort_by_key(|&i| level[i]); // stable: those of a level in their order
+    order
 }
 
 /// Records a reel's list into a command buffer.
@@ -492,69 +518,83 @@ impl Gpu {
         let (every, whole) = (way("every"), way("all"));
         let mut r = Reeling { list: vec![], places: vec![], read: vec![], written: vec![], stages: vk::PipelineStageFlags::empty(), after: false, every, whole, counts: [0; 2] };
         r.barrier(all, sees);
+        // What each kernel, copy and clear reads and writes, and its command.
         let (copied, told) = tape.copied.split_at(copies);
         let (mut ran, mut copied, mut told, mut cleared) = (tape.ran.iter(), copied.iter(), told.iter(), tape.cleared.iter());
+        let uses: Vec<Option<Use>> = noted(|n| {
+            let mut kernel = |words: Option<&Copied>| {
+                let k = ran.next().expect("counted above");
+                let writes = n.kernels.get(&k.pipeline).copied().unwrap_or(!0);
+                let (written, mut read): (Vec<_>, Vec<_>) = n.sets.get(&k.set).expect("a set the device was given").iter().partition(|(binding, _)| writes >> binding & 1 == 1);
+                let words_at = words.map(|c| Place { buffer: c.from, from: c.region.src_offset, to: c.region.src_offset + c.region.size });
+                read.extend(words_at.map(|at| (0, at)));
+                let place = |all: Vec<(u32, Place)>| all.into_iter().map(|(_, at)| at).collect();
+                Use { read: place(read), written: place(written), words: words_at, kernel: Some((k.pipeline, k.layout, k.set)), raw: words.map_or(Raw::Dispatch(k.groups), |c| Raw::Told(c.from, c.region.src_offset)) }
+            };
+            let of = |act: &Act| match act {
+                Act::Run(..) => Some(kernel(None)),
+                Act::Told(..) => Some(kernel(told.next())),
+                Act::Copy(..) => {
+                    let c = copied.next().expect("counted above");
+                    let place = |buffer: vk::Buffer, from: u64| vec![Place { buffer, from, to: from + c.region.size }];
+                    Some(Use { read: place(c.from, c.region.src_offset), written: place(c.to, c.region.dst_offset), words: None, kernel: None, raw: Raw::Copy(c.from, c.to, c.region) })
+                }
+                Act::Clear(..) => {
+                    let c = *cleared.next().expect("counted above");
+                    Some(Use { read: vec![], written: vec![c], words: None, kernel: None, raw: Raw::Fill(c) })
+                }
+                _ => None,
+            };
+            acts.iter().map(of).collect()
+        });
+        let mut order: Vec<usize> = (0..acts.len()).collect();
+        for (i, act) in acts.iter().enumerate() {
+            if let Act::Sorted(count) = act {
+                let these: Vec<&Use> = uses[i + 1..][..*count].iter().map(|u| u.as_ref().expect("kernels, copies and clears alone are sorted")).collect();
+                levels(&these).into_iter().enumerate().for_each(|(to, from)| order[i + 1 + to] = i + 1 + from);
+            }
+        }
         let mut now = (vk::Pipeline::null(), vk::PipelineLayout::null(), vk::DescriptorSet::null());
         let host = vk::PipelineStageFlags::HOST;
-        for act in &acts {
-            {
-                match act {
-                    Act::Run(..) | Act::Told(..) => {
-                        let k = ran.next().expect("counted above");
-                        let (mut read, mut written) = (vec![], vec![]);
-                        noted(|n| {
-                            let writes = n.kernels.get(&k.pipeline).copied().unwrap_or(!0);
-                            for (binding, place) in n.sets.get(&k.set).expect("a set the device was given") {
-                                if writes >> binding & 1 == 1 { &mut written } else { &mut read }.push(*place);
-                            }
-                        });
-                        let words = matches!(act, Act::Told(..)).then(|| told.next().expect("counted above"));
-                        let words_at = words.map(|c| Place { buffer: c.from, from: c.region.src_offset, to: c.region.src_offset + c.region.size });
-                        read.extend(words_at);
-                        r.orders(KERNELS, &read, &written);
-                        if let Some(at) = &words_at {
-                            r.told(at);
-                        }
-                        if now.0 != k.pipeline {
-                            r.list.push(Raw::Pipeline(k.pipeline));
-                        }
-                        if (now.1, now.2) != (k.layout, k.set) {
-                            r.list.push(Raw::Set(k.layout, k.set));
-                        }
-                        now = (k.pipeline, k.layout, k.set);
-                        r.list.push(words.map_or(Raw::Dispatch(k.groups), |c| Raw::Told(c.from, c.region.src_offset)));
-                    }
-                    Act::Copy(..) => {
-                        let c = copied.next().expect("counted above");
-                        let place = |buffer: vk::Buffer, from: u64| Place { buffer, from, to: from + c.region.size };
-                        r.orders(COPIES, &[place(c.from, c.region.src_offset)], &[place(c.to, c.region.dst_offset)]);
-                        r.list.push(Raw::Copy(c.from, c.to, c.region));
-                    }
-                    Act::Clear(..) => {
-                        let c = *cleared.next().expect("counted above");
-                        r.orders(COPIES, &[], &[c]);
-                        r.list.push(Raw::Fill(c));
-                    }
-                    Act::After => r.after = true,
-                    Act::Signal(event, all) => {
-                        let wrote = (KERNELS | COPIES, vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::TRANSFER_WRITE);
-                        if *all {
-                            let sees = vk::AccessFlags::HOST_READ | vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::UNIFORM_READ | vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE;
-                            r.barrier(wrote, (host | KERNELS | COPIES, sees));
-                            r.since();
-                        } else {
-                            r.barrier(wrote, (host, vk::AccessFlags::HOST_READ));
-                        }
-                        r.list.push(Raw::Tell(*event));
-                    }
-                    Act::Wait(event) => r.list.push(Raw::Wait(*event)),
-                    Act::Stamp(pool, place, clear) => r.list.push(Raw::Stamp(*pool, *place, *clear)),
-                    Act::Stamps(pool, count, room, event) => {
-                        r.list.push(Raw::Results(*pool, *count, *room));
-                        r.barrier((COPIES, vk::AccessFlags::TRANSFER_WRITE), (host, vk::AccessFlags::HOST_READ));
-                        r.list.push(Raw::Tell(*event));
-                    }
+        for i in order {
+            if let Some(u) = &uses[i] {
+                r.orders(if u.kernel.is_some() { KERNELS } else { COPIES }, &u.read, &u.written);
+                if let Some(at) = &u.words {
+                    r.told(at);
                 }
+                if let Some(kernel) = u.kernel {
+                    if now.0 != kernel.0 {
+                        r.list.push(Raw::Pipeline(kernel.0));
+                    }
+                    if (now.1, now.2) != (kernel.1, kernel.2) {
+                        r.list.push(Raw::Set(kernel.1, kernel.2));
+                    }
+                    now = kernel;
+                }
+                r.list.push(u.raw);
+                continue;
+            }
+            match &acts[i] {
+                Act::After => r.after = true,
+                Act::Signal(event, all) => {
+                    let wrote = (KERNELS | COPIES, vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::TRANSFER_WRITE);
+                    if *all {
+                        let sees = vk::AccessFlags::HOST_READ | vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::UNIFORM_READ | vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE;
+                        r.barrier(wrote, (host | KERNELS | COPIES, sees));
+                        r.since();
+                    } else {
+                        r.barrier(wrote, (host, vk::AccessFlags::HOST_READ));
+                    }
+                    r.list.push(Raw::Tell(*event));
+                }
+                Act::Wait(event) => r.list.push(Raw::Wait(*event)),
+                Act::Stamp(pool, place, clear) => r.list.push(Raw::Stamp(*pool, *place, *clear)),
+                Act::Stamps(pool, count, room, event) => {
+                    r.list.push(Raw::Results(*pool, *count, *room));
+                    r.barrier((COPIES, vk::AccessFlags::TRANSFER_WRITE), (host, vk::AccessFlags::HOST_READ));
+                    r.list.push(Raw::Tell(*event));
+                }
+                Act::Sorted(_) | Act::Run(..) | Act::Told(..) | Act::Copy(..) | Act::Clear(..) => {}
             }
         }
         r.barrier(all, sees);
@@ -641,6 +681,40 @@ mod tests {
         let mut got = vec![0f32; 256];
         gpu.finish(enc, &to, &gpu.staging(1024), &mut got);
         assert!(got[..128].iter().all(|&v| v == 6.0) && got[128..].iter().all(|&v| v == 0.0), "two workgroups of 64: {:?}", &got[120..136]);
+        gpu.wait();
+    }
+
+    /// Kernels sorted: two chains of two from one buffer take one barrier for two, and write what they do in the order given;
+    /// told no workgroups, a kernel leaves its buffer as it was.
+    #[test]
+    fn sorted_kernels_take_fewer_barriers() {
+        use wgpu::BufferUsages as Is;
+        let Some(gpu) = Gpu::of_a_test() else { return };
+        if !gpu.reels {
+            eprintln!("not run: this device is not watched (KEYHOLE_RAW_RUNS=0, or another device of this process was the first)");
+            return;
+        }
+        let buffers: Vec<wgpu::Buffer> = (0..5).map(|i| gpu.weights(crate::gpu::bytes(&vec![i as f32 * 100.0; 256]))).collect();
+        let words = gpu.buffer(48, Is::STORAGE | Is::INDIRECT | Is::COPY_SRC | Is::COPY_DST);
+        gpu.load(&words, 0, &[4u32, 1, 1, 4, 1, 1, 4, 1, 1, 0, 1, 1].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>());
+        let kernel = gpu.kernel(ADD, &[("BY", 1.0)]);
+        // 0 to 1 to 2, and 0 to 3 to 4, whose last is told no workgroups.
+        let acts = |sorted: bool| {
+            let told = [(0, 1), (1, 2), (0, 3), (3, 4)].iter().enumerate().map(|(i, &(from, to))| Act::Told(kernel.clone(), gpu.bind(&kernel, &[&buffers[from], &buffers[to]]), words.clone(), 12 * i as u64));
+            sorted.then_some(Act::Sorted(4)).into_iter().chain(told).collect::<Vec<Act>>()
+        };
+        for (sorted, barriers) in [(false, 2), (true, 1)] {
+            let reel = gpu.reel(acts(sorted)).expect("a watched device's reel");
+            assert_eq!(reel.counts, [4, barriers]);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            gpu.play(&mut enc, &reel);
+            gpu.submit([enc.finish()]);
+            for (at, want) in [(1, 1.0f32), (2, 2.0), (3, 1.0), (4, 400.0)] {
+                let mut got = vec![0f32; 256];
+                gpu.finish(gpu.device.create_command_encoder(&Default::default()), &buffers[at], &gpu.staging(1024), &mut got);
+                assert!(got.iter().all(|&v| v == want), "sorted {sorted}, buffer {at}: {:?} for {want}", &got[..4]);
+            }
+        }
         gpu.wait();
     }
 

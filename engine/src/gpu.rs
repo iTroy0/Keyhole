@@ -133,6 +133,8 @@ pub struct Gpu {
     first: bool, // VRAM is asked for at the highest priority (KEYHOLE_PRIORITY=1, `take`)
     /// The device notes what it is given, so that a run's commands can go past wgpu's recording (crate::reel).
     pub reels: bool,
+    held_back: std::sync::Mutex<Vec<wgpu::CommandBuffer>>, // commands that go with the next submission (`later`)
+    landed: std::sync::atomic::AtomicBool, // the next submission begins with a barrier for the copy engine's copies (`copies_landed`)
 }
 
 /// What every program together holds of a card's VRAM now, as Windows counts it; on Linux, what amdgpu says the card
@@ -784,7 +786,7 @@ impl Gpu {
         };
         let held = held.then(|| Held::new(&instance, physical)).flatten();
         let driver = crate::tune::driver_of(&adapter.get_info());
-        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, registers: Registers::of(&instance, physical), integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first, reels };
+        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, registers: Registers::of(&instance, physical), integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first, reels, held_back: Default::default(), landed: Default::default() };
         // The matrix units' kernels are written for two kinds of subgroups (crate::mma::Units: AMD's
         // 64 threads each holding 4 components of a 16 x 16 matrix, NVIDIA's 32 holding 8) and write NaN
         // on others: where the probe finds other subgroups (another vendor's GPU or driver), the engine
@@ -1719,7 +1721,7 @@ impl Gpu {
     }
 
     /// Records raw Vulkan commands at this point of `encoder`.
-    pub(crate) fn record(&self, encoder: &mut wgpu::CommandEncoder, commands: impl FnOnce(&ash::Device, vk::CommandBuffer)) {
+    pub fn record(&self, encoder: &mut wgpu::CommandEncoder, commands: impl FnOnce(&ash::Device, vk::CommandBuffer)) {
         unsafe { encoder.as_hal_mut::<Vulkan, _, _>(|e| commands(&self.raw, e.expect("a Vulkan encoder").raw_handle())) }
     }
 
@@ -1729,7 +1731,7 @@ impl Gpu {
         const PIECE: usize = 64 << 20;
         for (i, part) in data.chunks(PIECE).enumerate() {
             self.queue.write_buffer(buffer, offset + (i * PIECE) as u64, part);
-            self.queue.submit([]);
+            self.submit([]);
             self.device.poll(wgpu::Maintain::Wait);
         }
     }
@@ -1842,7 +1844,7 @@ impl Gpu {
     /// and returns what arrived.
     pub fn finish(&self, mut encoder: wgpu::CommandEncoder, from: &wgpu::Buffer, staging: &wgpu::Buffer, out: &mut [f32]) {
         encoder.copy_buffer_to_buffer(from, 0, staging, 0, out.len() as u64 * 4);
-        self.queue.submit([encoder.finish()]);
+        self.submit([encoder.finish()]);
         self.read(&[staging], |_, back| {
             for (o, b) in out.iter_mut().zip(back.chunks_exact(4)) {
                 *o = f32::from_le_bytes(b.try_into().unwrap());
@@ -1917,8 +1919,35 @@ impl Gpu {
         self.device.poll(wgpu::Maintain::Poll);
     }
 
-    /// `queue.submit`, and with KEYHOLE_VRAM_WATCH the change of VRAM's use it made (`watch`); with KEYHOLE_SUBMITS=1
-    /// counted by the place that called it (`submits_said`).
+    /// Commands that nothing waits for before the queue's next ones: they go in front of those, in the same submission.
+    /// Between two submissions the GPU does nothing for some 50 us, however early the second was given (results/writing.md,
+    /// "A pass in one submission"). What `queue.write_buffer` is given after this comes before them.
+    pub fn later(&self, commands: wgpu::CommandBuffer) {
+        match one_submission() {
+            true => self.held_back.lock().unwrap().push(commands),
+            false => _ = self.submit([commands]),
+        }
+    }
+
+    /// What the copy engine's copies and the CPU wrote until now is seen by all that the queue is given from now on: a barrier
+    /// goes in front of its next submission (`barrier`, `host_barrier`), but for one that begins with a barrier over all
+    /// memory itself (`submit_reel`).
+    pub fn copies_landed(&self) {
+        self.landed.store(true, Ordering::Release);
+        if !one_submission() {
+            self.submit([]);
+        }
+    }
+
+    /// `submit` of a reel's commands (crate::reel).
+    #[track_caller]
+    pub fn submit_reel(&self, commands: wgpu::CommandBuffer) {
+        self.landed.store(false, Ordering::Release);
+        self.submit([commands]);
+    }
+
+    /// `queue.submit` of what was held back (`later`, `copies_landed`) and of `commands`, and with KEYHOLE_VRAM_WATCH the
+    /// change of VRAM's use it made (`watch`); with KEYHOLE_SUBMITS=1 counted by the place that called it (`submits_said`).
     #[track_caller]
     pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(&self, commands: I) -> wgpu::SubmissionIndex {
         let at = std::panic::Location::caller();
@@ -1928,7 +1957,14 @@ impl Gpu {
         if let Some(tally) = submits() {
             *tally.lock().unwrap().entry((at.file(), at.line())).or_insert(0) += 1;
         }
-        let index = self.queue.submit(commands);
+        let mut held = std::mem::take(&mut *self.held_back.lock().unwrap());
+        if self.landed.swap(false, Ordering::AcqRel) {
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            self.barrier(&mut enc);
+            self.host_barrier(&mut enc);
+            held.insert(0, enc.finish());
+        }
+        let index = self.queue.submit(held.into_iter().chain(commands));
         if self.watch_mb > 0.0 {
             self.watch(&format!("{at}, as it submits"));
         }
@@ -1952,9 +1988,18 @@ impl Gpu {
 
     /// Blocks until the GPU has finished everything submitted so far.
     pub fn wait(&self) {
-        self.queue.submit([]);
+        self.submit([]);
         self.device.poll(wgpu::Maintain::Wait);
     }
+}
+
+/// Whether a written pass goes to the GPU in one submission: what lies behind its run's output (the head's catch-up and the
+/// next pass's draft steps, qwen4/reels.rs `Tail`) with the run, and small commands before the next run with that one
+/// (`Gpu::later`). KEYHOLE_ONE_SUBMIT=1: a submission for what is behind the run and one for each of the others, as
+/// before; =0: three behind the run (qwen4/step.rs `one_submit`).
+pub fn one_submission() -> bool {
+    static ONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONE.get_or_init(|| std::env::var_os("KEYHOLE_ONE_SUBMIT").is_none())
 }
 
 /// One kernel run inside a compute pass.

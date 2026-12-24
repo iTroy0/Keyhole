@@ -151,7 +151,7 @@ fn step(d: &Dims, entry: &str) -> Option<String> {
                 text += &(k::delta_relay(groups, d.few) + &k::delta_relay_once(groups, d.few));
             }
         }
-        "chain" => text += entry, // how a chain's draft steps are recorded (calls.rs), not a kernel's source
+        "chain" => text += entry, // how a chain's draft steps are recorded (crate::reel), not a kernel's source
         _ => return None,
     }
     Some(text)

@@ -26,7 +26,7 @@
 //! - `class:HEADSxKV=NaM`: the attention's sums, N query heads a workgroup, M values ahead (attend_class_by), or with an e
 //!   behind it, such as 1a16e, one head and its loads asked for before the reductions (attend_class_early); `class=`;
 //! - `delta=N`: the delta rule's relay, N threads a column (delta_relay_once);
-//! - `chain=raw`: a chain's draft steps past wgpu's checks of an indirect dispatch (calls.rs).
+//! - `chain=raw`: a chain's draft steps past wgpu's checks of an indirect dispatch (crate::reel).
 
 use crate::kquant_wide::Dense;
 use crate::kquants::Kq;
@@ -301,7 +301,7 @@ impl Shapes {
         self.of(&format!("class:{heads}x{kv}"), LENGTHS[0]).and_then(heads_ahead)
     }
 
-    /// Whether a chain's draft steps go past wgpu (calls.rs).
+    /// Whether a chain's draft steps go past wgpu (crate::reel).
     pub fn raw_chain(&self) -> bool {
         self.of("chain", LENGTHS[0]).is_some()
     }

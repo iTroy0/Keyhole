@@ -8,7 +8,6 @@
 //! - `store`: experts in RAM, backed by the model file on the SSD
 //! - `cpu`: the CPU's share of a layer
 //! - `gpu`: the Vulkan device
-//! - `calls`: kernels recorded past wgpu, for a chain's draft steps
 //! - `step_shapes`: with KEYHOLE_STEP_SHAPES, other shapes for a step's and a short run's kernels
 //! - `tune`: which kernel shapes a load takes (this card's tune, its family's, its maker's), and `engine tune`, which finds this card's own
 //! - `search`: the search for a card's fastest shapes of a model's kernels, against the shapes a load takes without one
@@ -28,7 +27,6 @@
 #[cfg(all(unix, not(target_os = "linux")))]
 compile_error!("the engine runs on Windows and Linux; other Unix systems have no port yet (the memory and file calls in store.rs are Linux's)");
 
-pub mod calls;
 pub mod reel;
 pub mod cpu;
 pub mod gguf;

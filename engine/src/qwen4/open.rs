@@ -355,10 +355,9 @@ impl Qwen4 {
         let f = |v: usize| v as f64;
         let (mut pipes, mut kinds, mut labels): (Vec<wgpu::ComputePipeline>, Vec<&'static str>, Vec<String>) = (vec![], vec![], vec![]);
         let matrix_units = gpu.mma;
-        // A chain's draft steps recorded past wgpu's checks (calls.rs): where a shape says so, and on AMD's cards, by this rule
+        // A chain's draft steps recorded past wgpu's checks (crate::reel): where a shape says so, and on AMD's cards, by this rule
         // and not by their shapes, so that a tune made with those stands. KEYHOLE_CHAIN_RAW=0, 1: on none, on any.
         let raw_chain = head.is_some() && std::env::var("KEYHOLE_CHAIN_RAW").map_or(set.step.raw_chain() || gpu.vendor == 0x1002, |v| v != "0");
-        let mut sources: Vec<(String, Vec<(&'static str, f64)>)> = vec![]; // [pipeline], for a chain's calls (calls.rs)
         let mut known: std::collections::HashMap<(&'static str, String, String), usize> = Default::default(); // a kernel asked for twice is one
         let texts: std::cell::RefCell<Vec<(String, Vec<(&'static str, f64)>)>> = Default::default(); // [pipeline]: each kernel's source and constants, for the kernels made of two (`joined_runs`)
         let mut make = |kind: &'static str, (source, constants): (String, Vec<(&'static str, f64)>)| {
@@ -377,9 +376,6 @@ impl Qwen4 {
             let label = if source.starts_with("mma ") { source.clone() } else { format!("{constants:?}") };
             (pipes.push(pipe), kinds.push(kind), labels.push(label));
             texts.borrow_mut().push((source.clone(), constants.clone()));
-            if raw_chain {
-                sources.push((source, constants));
-            }
             known.insert(key, pipes.len() - 1);
             pipes.len() - 1
         };
@@ -1286,7 +1282,7 @@ impl Qwen4 {
                 .collect()
         };
         let but_turns = |j: Job| j.not_for(turns_past, usize::MAX);
-        let (mut layer, mut routers, mut hist_at) = (vec![], vec![], (0, 0));
+        let (mut layer, mut routers, mut hist_at, mut hist_kept) = (vec![], vec![], (0, 0), None);
         let mut reads = vec![]; // [layer]: the weights its kernels up to the picks read, in their order (`WarmUp`)
         for l in 0..layers {
             let mut read = vec![];
@@ -1309,6 +1305,8 @@ impl Qwen4 {
                 mixer.push(job(ple_x, &[&x, &ple_out, &norms, &conv_weights, &hist, &ple_gates, &ple_cs, &n], streams_, Per::Y));
                 hist_at = (l, mixer.len());
                 mixer.push(job(ple_hist, &[&params, &hist, &ple_cs], threads(dd), Per::None));
+                let kept = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+                hist_kept = Some((job(ple_hist, &[&kept, &hist, &ple_cs], threads(dd), Per::None), kept));
             }
             let (down, up) = (weights(&["hc_attn_down_inject.weight"], gguf::Q8_0)?, weights(&["hc_attn_up.weight"], attn_up_k.map_or(gguf::Q8_0, |(kind, _)| kind.typ()))?);
             mixer.push(prod(attn_down, &down, &n, &c));
@@ -1841,7 +1839,7 @@ impl Qwen4 {
                     let ((found, found_at), (given, given_at)) = (gpu.host_storage(short as u64 * 8, true), gpu.host(draft::GIVEN as u64 + d as u64 * 4, false));
                     let rounds = |logits: &Buffer| [job(first_round, &[logits, &part, &found], [k::best().1 as u32, 1, 1], Per::Y), job(second_round, &[logits, &part, &found], [1, 1, 1], Per::Y)];
                     let last_row = job(copy_row, &[&saved, &row, &last], [(dd as u32).div_ceil(256), 1, 1], Per::None);
-                    draft::Guessing { jobs: [rounds(&logits_buffer), rounds(&logits_all)], last_row, row, found: found_at as *const u32, given, given_at, events: [gpu.event(), gpu.event(), gpu.event()] }
+                    draft::Guessing { jobs: [rounds(&logits_buffer), rounds(&logits_all)], last_row, row, found: found_at as *const u32, given, given_at, caught: gpu.host((draft::CAUGHT + short * d * 4) as u64, false), events: [gpu.event(), gpu.event(), gpu.event()] }
                 });
                 let table = hg.bytes(&mut file, "token_embd.weight", head_typ)?;
                 // The next pass's further draft steps run on the GPU behind its first (`draft::Chain`),
@@ -1860,20 +1858,12 @@ impl Qwen4 {
                         }
                         let calls = draft::step_calls([&first, &fanned, &cache, &rest]);
                         let groups: Vec<u32> = calls.iter().flat_map(|call| call.2).collect();
-                        let args = gpu.buffer(groups.len() as u64 * 4, BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_DST);
+                        let args = gpu.buffer(groups.len() as u64 * 4, BufferUsages::STORAGE | BufferUsages::INDIRECT | BufferUsages::COPY_SRC | BufferUsages::COPY_DST);
                         let ((words, words_at), state, (halt, halt_at)) = (gpu.host_storage(k::CHAIN_WORDS as u64 * 4, true), floats(4), gpu.host_word(256));
                         let groups = gpu.weights(&groups.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>());
                         let next = job(next, &[top, &rows, &words, &state, &ple_in, &args, &groups, &run, &fan, &halt], [1, 1, 1], Per::None);
                         let calls: Vec<(usize, BindGroup)> = calls.into_iter().map(|(kernel, bind, _)| (kernel, bind)).collect();
-                        let raw = raw_chain.then(|| {
-                            let mut maker = crate::calls::Maker::new(&gpu);
-                            let bound = bound.borrow();
-                            let made = calls.iter().map(|(kernel, bind)| {
-                                let (source, constants) = &sources[*kernel];
-                                maker.call(source, constants, Gpu::clears(), &bound[bind].iter().collect::<Vec<&Buffer>>())
-                            });
-                            made.collect()
-                        });
+                        let raw = raw_chain.then(|| gpu.reel(std::iter::once(crate::reel::Act::Sorted(calls.len())).chain(draft::chain_step(&calls, &args, &pipes)).collect())).flatten();
                         let clock = std::env::var_os("KEYHOLE_TIMES").is_some().then(|| gpu.stamps(draft::CHAIN_PLACES));
                         Some(draft::Chain { next, calls, args, state, at: words_at as *mut u32, halt: halt_at as *mut u32, events: (0..SHORT).map(|_| gpu.event()).collect(), sent: 0, ahead: vec![], raw, clock, took: Default::default() })
                     }
@@ -2617,6 +2607,7 @@ impl Qwen4 {
             ring: 0,
             replay: replay_kernel.map(|kernel| super::replay::Replay { kernel, binds: replay_binds, params: replay_params, groups: values as u32 }),
             hist: hist_at,
+            hist_kept,
             left: vec![],
             unkept: vec![],
             trading: moves::Rule::of(false),

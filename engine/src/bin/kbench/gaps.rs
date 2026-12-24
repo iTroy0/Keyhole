@@ -525,3 +525,166 @@ fn bytemuck_u32(words: &[u32]) -> &[u8] {
     // Safety: any u32 is four valid bytes.
     unsafe { std::slice::from_raw_parts(words.as_ptr() as *const u8, words.len() * 4) }
 }
+
+/// What lies between two submissions, and what giving one costs the CPU (`kbench edges`): 40 in a row of a fill of 32 MiB, each
+/// given while the one before runs, through wgpu (which has each wait for a semaphore of the one before, and signals two) and
+/// straight to the queue with none, with a fence, with a timeline semaphore signalled, and with wgpu's three. Then one given to
+/// a queue that has had nothing to do for 200 us: until the CPU sees that the GPU has begun.
+pub fn edges() {
+    let gpu = Gpu::new().expect("a GPU");
+    const N: usize = 40;
+    let raw = gpu.raw();
+    let (family, queue) = unsafe { gpu.device.as_hal::<wgpu::hal::api::Vulkan, _, _>(|d| d.map(|d| (d.queue_family_index(), d.raw_queue()))) }.expect("a Vulkan device");
+    let (_keep, buffer, _memory) = gpu.vram_raw(32 << 20).expect("32 MiB of VRAM");
+    let (stamps, begun) = (gpu.stamps(2 * N as u32), gpu.event());
+    let work = |commands: vk::CommandBuffer, i: usize| unsafe {
+        raw.cmd_reset_query_pool(commands, stamps, 2 * i as u32, 2);
+        raw.cmd_set_event(commands, begun, vk::PipelineStageFlags::TOP_OF_PIPE);
+        raw.cmd_write_timestamp(commands, vk::PipelineStageFlags::TOP_OF_PIPE, stamps, 2 * i as u32);
+        raw.cmd_fill_buffer(commands, buffer, 0, 32 << 20, i as u32);
+        raw.cmd_write_timestamp(commands, vk::PipelineStageFlags::BOTTOM_OF_PIPE, stamps, 2 * i as u32 + 1);
+    };
+    // Safety: plain Vulkan on objects made here, the queue given work by this thread alone, everything waited for before it is used again.
+    unsafe {
+        let pool = raw.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(family).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER), None).unwrap();
+        let all = raw.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).level(vk::CommandBufferLevel::PRIMARY).command_buffer_count(N as u32)).unwrap();
+        let binary: Vec<vk::Semaphore> = (0..=N).map(|_| raw.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).unwrap()).collect();
+        let mut kind = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let line = raw.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut kind), None).unwrap();
+        let fences: Vec<vk::Fence> = (0..N).map(|_| raw.create_fence(&vk::FenceCreateInfo::default(), None).unwrap()).collect();
+        let (mut value, mut signalled) = (0u64, false);
+        for way in ["wgpu", "no semaphore", "a fence", "a timeline signalled", "a semaphore from one to the next, a timeline signalled"] {
+            let (mut gaps, mut calls, mut idle) = (vec![], vec![], vec![]);
+            for round in 0..6 {
+                let mut given = vec![];
+                for (i, &commands) in all.iter().enumerate() {
+                    if way == "wgpu" {
+                        let mut enc = encoder(&gpu);
+                        gpu.record(&mut enc, |_, commands| work(commands, i));
+                        given.push(enc.finish());
+                    } else {
+                        raw.begin_command_buffer(commands, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).unwrap();
+                        work(commands, i);
+                        raw.end_command_buffer(commands).unwrap();
+                    }
+                }
+                let mut give = |i: usize, made: Option<wgpu::CommandBuffer>| {
+                    let one = [all[i]];
+                    let info = vk::SubmitInfo::default().command_buffers(&one);
+                    match way {
+                        "wgpu" => _ = gpu.queue.submit(made),
+                        "no semaphore" => raw.queue_submit(queue, &[info], vk::Fence::null()).unwrap(),
+                        "a fence" => raw.queue_submit(queue, &[info], fences[i]).unwrap(),
+                        _ => {
+                            value += 1;
+                            let chained = way != "a timeline signalled";
+                            let (signals, values) = if chained { (vec![line, binary[(value as usize) % (N + 1)]], vec![value, 0]) } else { (vec![line], vec![value]) };
+                            let (waits, stages) = if chained && signalled { (vec![binary[(value as usize - 1) % (N + 1)]], vec![vk::PipelineStageFlags::TOP_OF_PIPE]) } else { (vec![], vec![]) };
+                            signalled = chained;
+                            let mut times = vk::TimelineSemaphoreSubmitInfo::default().signal_semaphore_values(&values);
+                            raw.queue_submit(queue, &[info.wait_semaphores(&waits).wait_dst_stage_mask(&stages).signal_semaphores(&signals).push_next(&mut times)], vk::Fence::null()).unwrap();
+                        }
+                    }
+                };
+                // The first to a queue that has nothing to do, the others while the ones before them run.
+                gpu.wait();
+                gpu.reset(begun);
+                let rest = Instant::now();
+                while rest.elapsed().as_micros() < 200 {}
+                let mut given = given.into_iter();
+                let t = Instant::now();
+                give(0, given.next());
+                while !gpu.is_set(begun) {}
+                idle.push(t.elapsed().as_secs_f64() * 1e6);
+                for i in 1..N {
+                    let made = given.next();
+                    let t = Instant::now();
+                    give(i, made);
+                    calls.push(t.elapsed().as_secs_f64() * 1e6);
+                }
+                raw.queue_wait_idle(queue).unwrap();
+                gpu.wait();
+                if way == "a fence" {
+                    raw.reset_fences(&fences[1..]).unwrap();
+                    raw.reset_fences(&fences[..1]).unwrap();
+                }
+                let at = gpu.stamped(stamps, 2 * N as u32);
+                if round > 0 {
+                    gaps.extend((N / 2..N).map(|i| (at[2 * i] as f64 - at[2 * i - 1] as f64) / 1e3));
+                }
+            }
+            let median = |v: &mut Vec<f64>| {
+                v.sort_by(f64::total_cmp);
+                (v[v.len() / 2], v[v.len() * 9 / 10])
+            };
+            let (g, c, i) = (median(&mut gaps), median(&mut calls), median(&mut idle));
+            println!("{way:<56} between two on the GPU {:6.1} us (90%: {:6.1}); the CPU's call {:6.1} ({:6.1}); to a queue at rest, the call to the GPU's begin seen {:6.1} ({:6.1})", g.0, g.1, c.0, c.1, i.0, i.1);
+        }
+    }
+}
+
+/// What a short kernel waits for before its work (`kbench firsts`): one of 20 workgroups as a written pass has hundreds of, with a
+/// set of its own and its few numbers in a uniform or written into its code, right behind a read of 32 MiB that leaves none
+/// of it in the card's caches, and then once more on the same set. 64 such pairs in a reel, each kernel between two stamps, a barrier
+/// by buffer before it.
+pub fn firsts() {
+    use keyhole_engine::reel::Act;
+    let gpu = Gpu::new().expect("a GPU");
+    const N: usize = 64;
+    let numbers = ["@group(0) @binding(0) var<uniform> p: vec4<u32>;\n", "const p = vec4<u32>(0u, 1u, 0u, 0u);\n"];
+    let body = "
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let at = id.x + p.x;
+    if (id.y < p.y) {
+        b[at] = a[at] * 0.5 + f32(p.w);
+    }
+}
+";
+    let read = "@group(0) @binding(0) var<storage, read> w: array<vec4<u32>>;\n@group(0) @binding(1) var<storage, read_write> s: array<u32>;\n@compute @workgroup_size(256)\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n    var x = vec4<u32>(0u);\n    for (var i = 0u; i < 32u; i++) {\n        x ^= w[id.x + i * 65536u];\n    }\n    if ((x.x ^ x.y ^ x.z ^ x.w) == 0x9e3779b9u) {\n        s[id.x & 63u] = x.x;\n    }\n}\n";
+    let read = gpu.kernel(read, &[]);
+    let (big, sink) = (gpu.storage(32 << 20), gpu.storage(256));
+    let big = gpu.bind(&read, &[&big, &sink]);
+    let stamps = gpu.stamps(4 * N as u32);
+    for (way, numbers) in ["its numbers in a uniform", "its numbers in its code"].into_iter().zip(numbers) {
+        let first = 1 - (way == "its numbers in its code") as usize;
+        let source = format!("{numbers}@group(0) @binding({first}) var<storage, read> a: array<f32>;\n@group(0) @binding({}) var<storage, read_write> b: array<f32>;\n{body}", first + 1);
+        let kernel = gpu.kernel(&source, &[]);
+        let params = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+        gpu.queue.write_buffer(&params, 0, &k::pos(0, 1));
+        let own: Vec<(Buffer, Buffer)> = (0..N).map(|_| (gpu.weights(&vec![0u8; 1280 * 4]), gpu.weights(&vec![0u8; 1280 * 4]))).collect();
+        let binds: Vec<BindGroup> = own.iter().map(|(a, b)| gpu.bind(&kernel, &if first == 1 { vec![&params, a, b] } else { vec![a, b] })).collect();
+        // wgpu sees every buffer used before a reel uses it.
+        let mut enc = encoder(&gpu);
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            keyhole_engine::gpu::run(&mut pass, &read, &big, (256, 1));
+            binds.iter().for_each(|bind| keyhole_engine::gpu::run(&mut pass, &kernel, bind, (20, 1)));
+        }
+        gpu.queue.submit([enc.finish()]);
+        gpu.wait();
+        let mut acts = vec![];
+        for (i, bind) in binds.iter().enumerate() {
+            acts.extend([Act::After, Act::Run(read.clone(), big.clone(), [256, 1, 1])]);
+            for again in 0..2 {
+                let at = 4 * i as u32 + 2 * again;
+                acts.extend([Act::Signal(gpu.event(), true), Act::Stamp(stamps, at, (at == 0).then_some(4 * N as u32)), Act::Run(kernel.clone(), bind.clone(), [20, 1, 1]), Act::After, Act::Stamp(stamps, at + 1, None)]);
+            }
+        }
+        let Some(reel) = gpu.reel(acts) else { return println!("not measured: this device's functions are not watched") };
+        let (mut cold, mut warm) = (vec![], vec![]);
+        for _ in 0..20 {
+            let mut enc = encoder(&gpu);
+            gpu.play(&mut enc, &reel);
+            gpu.queue.submit([enc.finish()]);
+            gpu.wait();
+            let at = gpu.stamped(stamps, 4 * N as u32);
+            at.chunks(4).for_each(|t| (cold.push((t[1] - t[0]) as f64 / 1e3), warm.push((t[3] - t[2]) as f64 / 1e3)).0);
+        }
+        let median = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        println!("{way:<26} behind a read of 32 MiB {:.2} us, once more {:.2} us", median(&mut cold), median(&mut warm));
+    }
+}

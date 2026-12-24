@@ -24,22 +24,19 @@ impl Qwen4 {
     /// kept fewer than all, every linear-attention layer's state after the kept positions, from the
     /// copy the run started from into the other, which k::ring names for the next run, before that
     /// run reads it. Nothing with every position's copy (KEYHOLE_REPLAY=0, `Replay` not made) or
-    /// where the run kept every position.
-    pub(super) fn replay(&mut self, count: usize, kept: usize) {
+    /// where the run kept every position: then false. Into `enc`, whose commands go to the GPU before that run's.
+    pub(super) fn replay(&self, enc: &mut wgpu::CommandEncoder, count: usize, kept: usize) -> bool {
         let Some(replay) = self.replay.as_ref().filter(|_| kept < count) else {
-            return;
+            return false;
         };
         let from = self.ring / self.copies; // the delta rule's copy, of two (k::ring)
         self.gpu.queue.write_buffer(&replay.params, 0, &k::run(0, kept, from ^ 1, from));
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.pipes[replay.kernel]);
-            for bind in &replay.binds {
-                pass.set_bind_group(0, bind, &[]);
-                pass.dispatch_workgroups(replay.groups, 1, 1);
-            }
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&self.pipes[replay.kernel]);
+        for bind in &replay.binds {
+            pass.set_bind_group(0, bind, &[]);
+            pass.dispatch_workgroups(replay.groups, 1, 1);
         }
-        self.gpu.submit([enc.finish()]);
+        true
     }
 }

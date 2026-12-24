@@ -11,6 +11,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - Deep in a chat of 113,000 tokens UD-IQ4_XS writes 301.4 and 300.1 tok/s for release 0.1.24's 289.4: a long run's commands are made by a thread of their own, and moves are packed while the CPU has nothing else to do ([how](#a-long-runs-commands-the-moves-gaps-and-a-draft-step-without-its-checks-2026-12-22)).
 - A pass's commands go to the driver past wgpu's recording, recorded anew for every pass, kernels that need nothing of each other run beside each other, and the layers that wait for the CPU read the next one's weights into the card's cache: together some 4% a pass ([how](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)). Recorded once and played again the commands had the GPU reset in long chats ([the resets](#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22)).
 - A run's barriers name the buffers they are for: over all memory, each had AMD's driver empty the card's second-level cache, 0.65% of a pass ([how](#a-runs-barriers-name-the-buffers-they-are-for-2026-12-24)).
+- A pass goes to the GPU in one submission, what lies behind its run with it: between two submissions the card stands still for 54 to 77 µs, and a pass had four. 1.5% of a pass ([how](#a-pass-in-one-submission-2026-12-24)).
 - A pass copies up to 15 tokens out of the context, and from 8 positions on computes VRAM's experts by expert: a file is written again at 563 tok/s for release 0.1.25's 437 ([passes of up to 16](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)).
 - The kernels take shapes by the card's maker, every shape with the same bits ([a step's](#a-written-tokens-kernels-in-shapes-of-their-own-2026-12-18), [the experts'](#a-steps-vram-experts)).
 - Another number of experts in VRAM is another text, so compare speeds on the same text or at the same passes ([why](#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22)).
@@ -1217,8 +1218,8 @@ Three things that waited for it are mended, and a kernel is saved. Every kernel'
    done, some twelve of them a pass, twenty after a run of eight: the main thread shared the pool and RAM's bus with them
    while it read the logits, and the next run waited for the last. The gap's length and an expert's time are averages that
    follow the runs, so that the packing fits another PC's.
-3. **A chain's draft steps go past wgpu's checks on AMD's cards**, as on NVIDIA's (`calls.rs`; `KEYHOLE_CHAIN_RAW=0`: as
-   before). wgpu checks the workgroups of every indirect dispatch by a kernel of its own with a barrier on either side, and
+3. **A chain's draft steps go past wgpu's checks on AMD's cards**, as on NVIDIA's (by `calls.rs` then, by
+   `engine/src/reel.rs` [since 2026-12-24](#a-pass-in-one-submission-2026-12-24); `KEYHOLE_CHAIN_RAW=0`: as before). wgpu checks the workgroups of every indirect dispatch by a kernel of its own with a barrier on either side, and
    a draft step after the first is 33 of them: 319 us on the GPU's clock for the first step's 273.
 4. **A short run's convolution is in its delta rule's kernel** (`qwen4_kernels/delta.rs`, `delta_relay_conv`;
    `KEYHOLE_CONV_IN=0`: as before): a kernel and a barrier fewer in 30 of the 40 layers. The convolution's window is held in
@@ -1451,6 +1452,80 @@ A capture is not a speed: it slows the engine, and the card runs at other clocks
 
 **Not checked:** another card; Linux, whose driver may treat the two alike. A prompt's pieces go through wgpu but for a few barriers of the engine's own, and
 barriers are 0.12% of a long read's time (a capture of 40,960 tokens read), so nothing was changed there.
+
+### A pass in one submission (2026-12-24)
+
+**Status:** On for every card. The same bits; 1.53% (±0.09%) more written on an RX 7900 GRE.
+
+A capture with AMD's Radeon GPU Profiler showed some 120 µs without a kernel between the last draft step and the pass's run behind it. A
+capture slows the engine, so the gap was looked for with the engine's own clock: a measuring build, not kept, wrote the GPU's clock as the GPU
+came to each submission and once it was done with it, beside the moments of the CPU. The gap is real, and there was a second one behind every run. The code prompt's reply,
+1,500 drawn tokens at the app's settings (the variables of
+[the section above](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)), 459 passes:
+
+```
+$E run $MUX $C4/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 1500 --ctx 262144 --ram-gb 14 --vram-gb 10 --head $HEAD4Q --draft 8 --temperature 1 --top-p 0.95 --top-k 20 --seed 1
+```
+
+| submission | a pass | its commands, µs | the GPU at rest before it, µs |
+|---|---:|---:|---:|
+| the run | 0.98 | 11,070 | 54 |
+| behind the run: the most likely tokens, the head's catch-up, the next pass's draft steps | 1.00 | 992 | 77 |
+| the recurrent layers' kept positions, walked again after a refused draft | 0.32 | 214 | 70 |
+| the kept positions' n-gram history and the residual the head goes on from | 0.89 | 6 | 66 |
+| a barrier for the experts the copy engine brought | 0.89 | 3 | 56 |
+
+The rests are medians over the submissions that were given 60 µs or more before the one ahead of them was done: the GPU stands still
+between two submissions however early the second one comes. So a pass had four of them where it has one now:
+
+1. **What lies behind a run goes with the run** (`engine/src/qwen4/reels.rs`, `Tail`): the head's catch-up, the first draft step, which waits
+   on the GPU for the CPU's guess, and the chain's further steps are the end of the run's own list of commands. The CPU has its guess 13 µs after the logits;
+   the first draft step began 213 µs after them and begins after 114 now, which is the catch-up. Where the caller's draws are known, the most likely tokens are no
+   longer looked for, since nothing read them.
+2. **What a pass takes back goes with the next run** (`Gpu::later`), and the residual's copy is left out where the guessed step has made it already
+   (490 of 491 passes). The n-gram history has a `Pos` of its own for that.
+3. **The copy engine's experts need no barrier of their own** before a run whose commands begin with one over all memory (`Gpu::copies_landed`).
+4. **The draft steps' barriers name their buffers**, by the same code as the run's: a chain is a part of a reel, its kernels sorted into the order that
+   takes the fewest barriers (`Act::Sorted`), and the second way of recording kernels past wgpu (`calls.rs`) is gone. The first draft step takes 260 µs
+   for 272, a later one 284 for 288, and what lies between two 11 for 13.
+
+`KEYHOLE_ONE_SUBMIT=1`: a submission behind the run and one for each of the others, as before.
+
+**What it is worth.** Both ways in turn, every 16 passes inside the same replies (a measuring build; four drawn replies of 1,500 tokens in a chat of
+17,623 to 19,173, 5,868 experts in VRAM), once with the one way first and once with the other, the same pass of the same text held against itself: 1,163
+pairs, **183 µs (±11) less a pass of 12.17 ms**. By the run's length 137, 191, 193, 202 and 101 µs for 1, 2 to 3, 4 to 5, 6 to 8 and 16 positions.
+Each of the two runs was made twice, since other programs disturbed one of each: those wrote at 162 to 179 and 211 to 283 tok/s, the ones counted at 270 to 317.
+
+In a chat of 131,636 to 134,686 tokens (two replies each way, 312 pairs) the median pair is 195 µs (±24) shorter; the mean, which a few long passes
+carry, 57 (±108) of 14.69 ms.
+
+**The bits.** With the experts held in place (`--vram-gb 9 --still --ctx 32768 --save OUT.bin`) the code prompt's 700 drawn tokens, whose drafts decide what is
+written (`KEYHOLE_REJECT=1`), come in the same 268 passes with every logit the same both ways (SHA-256 `2f385afe2489bcb6`).
+`node check.mjs gates` prints its 29 hashes as before.
+
+**In a long chat** of 113,000 tokens (`lab/writeon.py`, 186 s of writing): 54,100 tokens in 9,691 passes, and the GPU was not reset. Other programs shared the processor then,
+so its 290.3 tok/s is no speed to compare.
+
+**What was priced and not built**
+
+- **The rest between two submissions is mostly wgpu's semaphore.** wgpu has each submission wait for a semaphore of the one before it. `kbench edges`, 40 fills of
+  32 MiB in a row, each given while the one before runs:
+
+  | what a submission carries | the GPU between two, µs | the CPU's call, µs |
+  |---|---:|---:|
+  | wgpu's submission | 42 | 9.5 |
+  | the same without wgpu: a semaphore from one to the next, a timeline signalled | 42 to 50 | 6.4 |
+  | a timeline signalled | 18 | 3.7 |
+  | a fence, or nothing | 18 | 3.2, 2.3 |
+
+  One such rest is left, before the run, and the engine's call takes the CPU 60 to 80 µs there: most runs are given only after the chain is done, some 45 µs after its last
+  tokens are read. A run given to the queue without wgpu could save perhaps 50 µs a pass. It needs every number written for a pass to go another
+  way than through wgpu's queue.
+- **The kept positions walked again** take 214 µs of the GPU in 36% of the passes, some 77 µs a pass, nearly all of it the state read and written once more. The next run reads
+  and writes the same state: walked there, in its delta rule's kernel, they would cost little.
+- **Cancelled draft steps** and **a short kernel's first reads**: [docs/negative-results.md](../docs/negative-results.md) ("A pass's commands and the CPU's pool").
+
+**Not checked:** another card; Linux; Flash-Next, whose passes take the same way; the 8-bit files' speeds.
 
 ## The GPU's part of a written token, kernel by kernel
 
@@ -2456,7 +2531,7 @@ of VRAM, and the text followed which the CPU computed, as it does for any build.
 **What was slower, and left out.** The write-backs with four elements a thread: 43% slower summed over the lengths (3.2 us
 for 1.7 after the MoE). The delta rule's relay with 8 threads a column 6% slower, with 2 no faster. Most Q8_0 products of
 one position and of four were within 3%, as were Q5_K's of one and two and the output's of one, four and eight. A chain's
-draft steps recorded past wgpu (`chain=raw`, calls.rs): a dispatch 1.02 us for 1.85 through wgpu in `kbench writes`, but
+draft steps recorded past wgpu (`chain=raw`): a dispatch 1.02 us for 1.85 through wgpu in `kbench writes`, but
 on top of the set 240.00 and 237.92 tok/s for 240.60 and 236.30, 0.2%, under the 1% it would need; it stays a switch.
 
 **The bits.** Every UD file's gate (`verify ... --vram-gb 9 --still`) prints its hash with no flag and with `--batch 1`, 2,

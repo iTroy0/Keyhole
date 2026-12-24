@@ -5,7 +5,7 @@ use super::*;
 
 /// Whether a pass's guess (`Qwen4::guess_step`) is the caller's own draw where its draws are known
 /// (`Qwen4::guess_drawn`). KEYHOLE_GUESS_DRAWN=0: the GPU's most likely token, as before.
-fn guess_drawn() -> bool {
+pub(super) fn guess_drawn() -> bool {
     static DRAWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *DRAWN.get_or_init(|| std::env::var_os("KEYHOLE_GUESS_DRAWN").map_or(true, |v| v != "0"))
 }
@@ -431,7 +431,9 @@ impl Qwen4 {
         let found = self.ahead.iter().position(|m| m.done == layers && (m.of == key(Some(self.pos), count, checked) || m.of == key(None, count, checked)));
         // A run whose kind has a reel (reels.rs) plays it; else one made ahead is taken.
         let wanted = if all { count } else { 1 };
-        let reel = if split.is_none() { self.reel_of(key(None, count, checked), wanted) } else { None };
+        let tail = if split.is_none() { self.tail_of(count, checked) } else { None };
+        let reel = if split.is_none() { self.reel_of(key(None, count, checked), wanted, tail) } else { None };
+        let tail = tail.filter(|_| reel.is_some()); // what goes behind the run's output goes with it
         let made = found.filter(|_| split.is_none() && reel.is_none()).map(|i| self.ahead.swap_remove(i));
         let one_submission = made.is_some() || reel.is_some();
         let encoder = |gpu: &Gpu| gpu.device.create_command_encoder(&Default::default());
@@ -459,7 +461,7 @@ impl Qwen4 {
             _ if one_submission => {
                 if let Some(i) = reel {
                     let commands = self.reels.play(&self.gpu, i);
-                    self.gpu.submit([commands]);
+                    self.gpu.submit_reel(commands);
                 }
                 if let Some(Made { enc, tail, mut pieces, .. }) = made {
                 // The layers, then the last join and the output (`Made`): the GPU crosses from the
@@ -481,6 +483,9 @@ impl Qwen4 {
                 self.gpu.submit(tail.map(|tail| tail.finish()));
                 }
                 (first_sent, layers_done) = (Some(Instant::now()), None);
+                if let Some(tail) = tail {
+                    self.tail_sent(tail, tokens, checked);
+                }
                 drop(stale);
                 match maker() {
                     // A thread of its own makes the next runs' commands while this one does the
@@ -501,7 +506,7 @@ impl Qwen4 {
                                     let clock = chain.as_ref().and_then(|c| c.clock);
                                     let step = guessing.as_ref().map(|g| draft::StepParts { jobs, params, fan, given: &g.given, row: &g.row, last_row: &g.last_row, events: g.events, clock });
                                     let best = guessing.as_ref().map(|g| (&g.jobs, g.events[0]));
-                                    (chain.as_mut().filter(|_| chain_by_maker() && steps > 1).map(ChainMaking), Some(draft::BehindParts { jobs, x, saved, last, best, step }).filter(|_| behind_ahead()))
+                                    (chain.as_mut().filter(|_| tail.is_none() && chain_by_maker() && steps > 1).map(ChainMaking), Some(draft::BehindParts { jobs, x, saved, last, best, step }).filter(|_| tail.is_none() && behind_ahead()))
                                 }
                                 None => (None, None),
                             };
@@ -560,12 +565,20 @@ impl Qwen4 {
                         if let Some(t) = &mut self.times {
                             t.makes.extend(makes);
                         }
+                        if done.is_err() && tail.is_some() {
+                            self.guess_let_go(count, checked); // the step behind the run waits for it on the GPU
+                        }
                         done?;
                     }
                     false => {
                         for l in 0..layers {
                             encoding += mark.elapsed().as_secs_f64();
-                            self.cpu_part(l, count, &mut since)?;
+                            if let Err(e) = self.cpu_part(l, count, &mut since) {
+                                if tail.is_some() {
+                                    self.guess_let_go(count, checked);
+                                }
+                                return Err(e);
+                            }
                             mark = Instant::now();
                             layers_done = Some(mark);
                             // A layer of the next runs' commands while the GPU computes this run's
@@ -810,16 +823,18 @@ impl Qwen4 {
         // after either, the next pass's first draft step where a pass that writes the most likely
         // token goes on (`guess_found`, `guess_step`, `guess_given`).
         // Their commands in one submission (`one_submit`), sent by `guess_step` or below.
-        if one_submit() && (checked || self.pass_step) {
+        if tail.is_none() && one_submit() && (checked || self.pass_step) {
             self.behind_last = Some(vec![]);
         }
-        let guessing = (checked || self.pass_step) && self.guess_found(count, checked);
-        if checked && self.head.is_some() && behind() {
+        let guessing = tail.is_some() || (checked || self.pass_step) && self.guess_found(count, checked);
+        if tail.is_some() {
+            // All of it is on its way with the run (reels.rs `Tail`).
+        } else if checked && self.head.is_some() && behind() {
             self.head_run(self.pos + 1, &tokens[1..], 0, false, Some(ALL), 0);
         } else if self.pass_step {
             self.head_run(self.pos + 1, &[], 0, false, Some(0), 1);
         }
-        if guessing {
+        if guessing && tail.is_none() {
             self.guess_step(count, checked);
         }
         if let Some(held) = self.behind_last.take().filter(|held| !held.is_empty()) {
@@ -846,7 +861,7 @@ impl Qwen4 {
                         false => self.trade(false),
                     };
                     if made.is_err() && guessing {
-                        self.guess_given(tokens, checked); // the step waits for it on the GPU
+                        self.guess_let_go(count, checked); // the step waits for it on the GPU
                     }
                     moving = made?;
                     if !late {

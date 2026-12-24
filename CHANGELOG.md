@@ -4,6 +4,9 @@
 
 ### The engine (`engine/`)
 
+- **Replies are written some 1.5% faster** (±0.1% on an RX 7900 GRE, the same bits). The graphics card stands still for some 50 millionths of a second between two portions of work,
+  and each pass came in four of them. It comes in one now, the next pass's draft steps with it ([results/writing.md](results/writing.md#a-pass-in-one-submission-2026-12-24), "A pass in one
+  submission"; `KEYHOLE_ONE_SUBMIT=1`: as before).
 - **Replies are written a little faster on AMD's cards** (0.65% ±0.10% on an RX 7900 GRE, the same bits). Between two steps of a pass the driver
   no longer empties the card's second-level cache: the engine now names the memory each step has to wait for, where it had named all of it
   ([results/writing.md](results/writing.md#a-runs-barriers-name-the-buffers-they-are-for-2026-12-24), "A run's barriers name the buffers they are for").

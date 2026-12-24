@@ -1,6 +1,7 @@
 //! The head (`--head`): its drafts, a pass that checks them in one run of the model, and that
 //! run in two halves (`Split`).
 
+use super::reels::Tail;
 use super::*;
 
 /// Whether a pass's moves are packed beside its draft steps (`Qwen4::drafts`); with
@@ -186,6 +187,15 @@ pub(super) struct Head {
     pub(super) chain: Option<Chain>,
 }
 
+impl Head {
+    /// A token's row of the head's embedding, of `d` floats.
+    fn row(&self, token: u32, d: usize) -> Vec<f32> {
+        let len = d / 32 * if self.q8 { 34 } else { 18 };
+        let decode = if self.q8 { cpu::q8_row } else { cpu::q4_row };
+        decode(&self.table[token as usize * len..][..len])
+    }
+}
+
 /// Whether the next pass's further draft steps run on the GPU behind its first on the guess, with
 /// no word from the CPU between two of them (`Chain`). KEYHOLE_CHAIN=0: each waits for the CPU to
 /// read the step before and give it its token, as before.
@@ -284,8 +294,8 @@ pub(super) struct Chain {
     /// Encoded in the output's shadow as the chain is sent, 120 kernels took the CPU some 0.2 to
     /// 0.5 ms, and the logits and the guess came late by as much.
     pub(super) ahead: Vec<Option<wgpu::CommandBuffer>>,
-    /// With KEYHOLE_STEP_SHAPES' `chain=raw`, `calls` again, for calls.rs to record past wgpu's checks.
-    pub(super) raw: Option<Vec<crate::calls::Call>>,
+    /// With KEYHOLE_STEP_SHAPES' `chain=raw`, a further step's kernels (`step`) past wgpu's checks of their workgroups (crate::reel).
+    pub(super) raw: Option<crate::reel::Reel>,
     /// With KEYHOLE_TIMES, the GPU's clock around a chain's steps, and what it said of them so far.
     pub(super) clock: Option<vk::QueryPool>,
     pub(super) took: ChainTook,
@@ -324,7 +334,16 @@ impl ChainTook {
     }
 }
 
+/// A chain's draft step after its first, for a reel: `calls`, each on its workgroups in `args`.
+pub(super) fn chain_step(calls: &[(usize, wgpu::BindGroup)], args: &Buffer, pipes: &[ComputePipeline]) -> Vec<crate::reel::Act> {
+    calls.iter().enumerate().map(|(i, (kernel, bind))| crate::reel::Act::Told(pipes[*kernel].clone(), bind.clone(), args.clone(), 12 * i as u64)).collect()
+}
+
 impl Chain {
+    pub(super) fn step(&self, pipes: &[ComputePipeline]) -> Vec<crate::reel::Act> {
+        chain_step(&self.calls, &self.args, pipes)
+    }
+
     /// Command buffer `k` of `ahead`, where it is not made. False where it is.
     fn encode(&mut self, gpu: &Gpu, pipes: &[ComputePipeline], k: usize) -> bool {
         if self.ahead[k].is_some() {
@@ -337,12 +356,7 @@ impl Chain {
                 gpu.kernels_done(&mut enc, self.events[k / 2]);
                 self.clock.iter().for_each(|&clock| gpu.stamp(&mut enc, clock, k as u32 + 2, None));
             }
-            _ if self.raw.is_some() => {
-                use crate::calls::Groups;
-                let raw: Vec<&crate::calls::Call> = self.raw.iter().flatten().collect();
-                let calls: Vec<_> = crate::calls::by_level(&raw).into_iter().map(|i| (raw[i], Groups::From(12 * i as u64))).collect();
-                crate::calls::record(gpu, &mut enc, &calls, Some(&self.args));
-            }
+            _ if self.raw.is_some() => self.raw.iter().for_each(|step| gpu.play(&mut enc, step)),
             _ => {
                 let mut pass = enc.begin_compute_pass(&Default::default());
                 for (i, (kernel, bind)) in self.calls.iter().enumerate() {
@@ -420,6 +434,9 @@ pub(super) struct Guessing {
     /// byte GIVEN the token's row of the head's embedding. The GPU copies them in.
     pub(super) given: Buffer,
     pub(super) given_at: *mut u8,
+    /// In RAM, for the head's catch-up in the run's own submission (reels.rs `Tail`): its run's `Pos` and its fan's, each in 16
+    /// bytes; then from byte CAUGHT the tokens' rows of the head's embedding.
+    pub(super) caught: (Buffer, *mut u8),
     /// Set by the GPU once the best are in RAM; by the CPU once `given` is filled; by the GPU once
     /// the step's ten are in RAM (`Head::top_host`'s place, under an event of their own).
     pub(super) events: [vk::Event; 3],
@@ -427,6 +444,9 @@ pub(super) struct Guessing {
 
 /// Where the embedding's row starts in `Guessing::given`.
 pub(super) const GIVEN: usize = 48;
+
+/// Where the embedding's rows start in `Guessing::caught`.
+pub(super) const CAUGHT: usize = 32;
 
 /// Whether the next pass's first draft step runs behind a pass's output on a guess (`guess_step`;
 /// results/drafting.md, "The thirteenth pass"). KEYHOLE_GUESS=0: as before; and not where
@@ -1102,10 +1122,7 @@ impl Qwen4 {
         }
         self.copying.extend(copying);
         if into_vram {
-            // What the packer wrote into the slots, seen by the checking run (`Gpu::host_barrier`).
-            let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-            self.gpu.host_barrier(&mut enc);
-            self.gpu.submit([enc.finish()]);
+            self.gpu.copies_landed(); // what the packer wrote into the slots, seen by the checking run
         }
         if let Some(e) = failed {
             return Err(e);
@@ -1345,7 +1362,9 @@ impl Qwen4 {
     fn take_back(&mut self, run: &[u32], kept: usize, before: [Option<u32>; 2]) -> io::Result<()> {
         let (count, layers, used, d) = (run.len(), self.layers, self.used, self.d);
         let first = self.pos - count;
-        self.replay(count, kept);
+        // What the GPU does for it goes with the next run's commands (`Gpu::later`).
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        let mut given = self.replay(&mut enc, count, kept) || self.hist_kept.is_some();
         // In halves (`Split`), each half moved the copies on as a run of its own.
         self.ring = match self.split.as_ref().and_then(|s| s.last) {
             Some(h) if kept > h => k::ring(k::ring(self.ring, h, h, self.copies), count - h, kept - h, self.copies),
@@ -1371,24 +1390,23 @@ impl Qwen4 {
             self.gpu.submit([again.finish()]);
             self.head_run(at, &run[at - first..][..n], 1, false, None, 0);
         }
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        let history = self.layer.get(self.hist.0).map(|layer| &layer.mixer[self.hist.1..self.hist.1 + 1]);
-        if let Some(mixer) = history {
-            // The n-gram history.
-            self.gpu.queue.write_buffer(&self.params, 0, &k::pos(first, kept));
-            dispatch(&mut enc.begin_compute_pass(&Default::default()), &self.pipes, mixer, kept);
+        if let Some((history, params)) = &self.hist_kept {
+            // The n-gram history, by a `Pos` of its own, not the next run's.
+            self.gpu.queue.write_buffer(params, 0, &k::pos(first, kept));
+            dispatch(&mut enc.begin_compute_pass(&Default::default()), &self.pipes, std::slice::from_ref(history), kept);
         }
-        if behind() {
+        if behind() && self.guess.is_none_or(|(at, _, after)| !after || at != first + kept) {
             // The head's catch-up ran behind the output, every position as if it stays
             // (`step_inner`): the entries of those that stay are what a catch-up of them alone
             // writes, and the others are written again before anything reads them, as a draft
-            // step's are. `last` is the residual of the last that stays, as the run left it; in
-            // one submission with the history's.
+            // step's are. `last` is the residual of the last that stays, as the run left it: the step
+            // on a guess of as many positions has made it so already (`Guessing::last_row`).
             let (head, row) = (self.head.as_ref().expect("a pass has its head"), (16 * d) as u64);
             enc.copy_buffer_to_buffer(&head.saved, (kept - 1) as u64 * row, &head.last, 0, row);
+            given = true;
         }
-        if behind() || history.is_some() {
-            self.gpu.submit([enc.finish()]);
+        if given {
+            self.gpu.later(enc.finish());
         }
         (self.pos, self.stats.tokens) = (first + kept, self.stats.tokens - (count - kept));
         self.unkept = self.routed.split_off(kept * layers * used); // the moves count them too (moves.rs `Rule::back`)
@@ -1429,14 +1447,27 @@ impl Qwen4 {
         if !behind() || self.pos + count >= self.ctx || self.head.as_ref().is_none_or(|head| head.guessing.is_none()) {
             return false;
         }
-        // The last guess's step is seen done before its events are cleared for this one: on a
-        // guess that held its ten were read behind its event, and on one that did not, the steps
-        // after it are done, and it before them.
-        let out = std::mem::take(&mut self.guess_out);
-        // So are the steps of a chain behind it (`Chain`), its last event the last of its commands.
+        self.guess_done();
+        let g = self.head.as_ref().and_then(|head| head.guessing.as_ref()).expect("found above");
+        // Made during the run where it could be (`Behind`).
+        let made = self.behind_made.as_mut().and_then(|b| b.found.take()).filter(|(of, _)| *of == (count, checked));
+        let commands = match made {
+            Some((_, commands)) => commands,
+            None => best_commands(&self.gpu, &self.pipes, &g.jobs[checked as usize], g.events[0], count),
+        };
+        self.send(commands);
+        true
+    }
+
+    /// The last guess's step is seen done and its events are cleared for the next one: on a guess that held its ten were
+    /// read behind its event, and on one that did not, the steps after it are done, and it before them. So are the steps of
+    /// a chain behind it (`Chain`), its last event the last of its commands.
+    fn guess_done(&mut self) {
+        let (out, mut chained) = (std::mem::take(&mut self.guess_out), false);
         if let Some(c) = self.head.as_mut().and_then(|head| head.chain.as_mut()) {
             let sent = std::mem::take(&mut c.sent);
-            if sent > 0 {
+            chained = sent > 0;
+            if chained {
                 self.gpu.wait_for_gpu(c.events[sent - 1]);
                 if let Some(clock) = c.clock {
                     // Safety: the chain's flags, which the GPU wrote before the last event.
@@ -1448,18 +1479,43 @@ impl Qwen4 {
         }
         self.chain_now = None;
         let g = self.head.as_ref().and_then(|head| head.guessing.as_ref()).expect("found above");
-        if out {
-            self.gpu.wait_for_gpu(g.events[2]);
+        if out && !chained {
+            self.gpu.wait_for_gpu(g.events[2]); // a step alone; in a run's own submission one with a chain sets none (reels.rs)
         }
         g.events.iter().for_each(|&e| self.gpu.reset(e));
-        // Made during the run where it could be (`Behind`).
-        let made = self.behind_made.as_mut().and_then(|b| b.found.take()).filter(|(of, _)| *of == (count, checked));
-        let commands = match made {
-            Some((_, commands)) => commands,
-            None => best_commands(&self.gpu, &self.pipes, &g.jobs[checked as usize], g.events[0], count),
-        };
-        self.send(commands);
-        true
+    }
+
+    /// A pass's run of `tokens` is on its way with `tail` behind it (reels.rs `Tail`), which waits for the guess (`guess_drawn`,
+    /// `guess_given`): what `guess_found`, `head_run` for the catch-up and `guess_step` do on the CPU. Before the CPU's part of
+    /// the run's first layer, which the GPU waits for: it reads the catch-up's rows behind that part, and sets the events
+    /// cleared here only after it.
+    pub(super) fn tail_sent(&mut self, tail: Tail, tokens: &[u32], checked: bool) {
+        let head = self.head.as_ref().expect("the run's tail is the head's");
+        let caught = head.guessing.as_ref().expect("the tail has a guess").caught.1;
+        let (d, n) = (self.d, tokens.len() - 1);
+        if checked {
+            let pos = self.pos + 1;
+            let given = [k::run(pos, n, 0, 0), k::pos(pos, 4 * n)].concat();
+            // Safety: `caught`'s memory holds a short run's rows; the run before, which read it last, is done.
+            unsafe { std::ptr::copy_nonoverlapping(given.as_ptr(), caught, CAUGHT) };
+            for (i, &t) in tokens[1..].iter().enumerate() {
+                unsafe { std::ptr::copy_nonoverlapping(bytes(&head.row(t, d)).as_ptr(), caught.add(CAUGHT + 4 * i * d), 4 * d) };
+            }
+            crate::gpu::wrote_host();
+        }
+        self.guess_done();
+        self.guess = None;
+        if let Some(c) = self.head.as_mut().and_then(|head| head.chain.as_mut()).filter(|_| tail.steps > 1) {
+            c.sent = tail.steps;
+        }
+    }
+
+    /// The step on the guess behind a run of `count` positions is of no use (the pass failed): let go on the GPU, at the position after
+    /// the run's, whose entry in the head's cache is written again before anything reads it.
+    pub(super) fn guess_let_go(&mut self, count: usize, checked: bool) {
+        self.guess_set(0, count, checked);
+        self.guess = None;
+        self.chain_halt();
     }
 
     /// Commands submitted, or held for the one submission behind a run's last layer (`behind_last`).
@@ -1590,8 +1646,7 @@ impl Qwen4 {
             token = pick(kept, kept - 1);
         }
         if kept < tokens.len() && token == tokens[kept] {
-            // The run's logits stop short of its positions: the most likely token's guess.
-            return self.guess_given(tokens, checked);
+            return self.guess_let_go(tokens.len(), checked); // no pass's run: its logits stop short of its positions
         }
         self.guess_set(token, kept, checked);
     }
@@ -1604,9 +1659,7 @@ impl Qwen4 {
         let head = self.head.as_ref().expect("guess_found found the head");
         let g = head.guessing.as_ref().expect("guess_found found it");
         let pos = self.pos + kept;
-        let len = d / 32 * if head.q8 { 34 } else { 18 };
-        let decode = if head.q8 { cpu::q8_row } else { cpu::q4_row };
-        let embedding = decode(&head.table[token as usize * len..][..len]);
+        let embedding = head.row(token, d);
         let given = [k::run(pos, 1, 1, 0), k::pos(pos, 4), k::pos(kept - 1, 0)].concat();
         // Safety: `given`'s memory, which the GPU reads only after the event below, and the last
         // guess's step is done (`guess_found`).
@@ -1731,7 +1784,7 @@ impl Qwen4 {
             if let Some((_, commands)) = self.behind_made.as_mut().and_then(|b| b.head.take()).filter(|(of, _)| *of == (count, keep, back)) {
                 match self.behind_last.as_mut() {
                     Some(held) => held.push(commands),
-                    None => _ = queue.submit([commands]),
+                    None => _ = self.gpu.submit([commands]),
                 }
                 return;
             }
@@ -1739,7 +1792,7 @@ impl Qwen4 {
         // A draft step's commands encoded while the CPU waited for the one before (`Head::ahead`).
         if let (Some(commands), Some((_, event))) = (ahead, head.top_host) {
             self.gpu.reset(event);
-            queue.submit([commands]);
+            self.gpu.submit([commands]);
             return;
         }
         // With KEYHOLE_TIMES, the GPU's clock around a draft step (read by `head_top`).
@@ -1795,7 +1848,7 @@ impl Qwen4 {
         // Held for the run's one submission (`behind_last`), but where the profile waits for it below.
         match self.behind_last.as_mut().filter(|_| mode == 0) {
             Some(held) => held.push(enc.finish()),
-            None => _ = queue.submit([enc.finish()]),
+            None => _ = self.gpu.submit([enc.finish()]),
         }
         if mode > 0 {
             let submitted = Instant::now();

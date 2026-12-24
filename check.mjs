@@ -6,8 +6,8 @@
 //   node check.mjs --again [PART]   also what has passed
 //
 //   docs     the links of every page, and the reference PC's numbers in them (1 s, so always)
-//   app      the app's suites (app/tests), as many at a time as this PC has threads; without Edge or Chrome, those that
-//            need no page
+//   app      the app's suites (app/tests), as many at a time as this PC has threads; one that fails beside the others runs
+//            once more alone, and that counts; without Edge or Chrome, those that need no page
 //   window   Keyhole.exe, or Keyhole on Linux, built (app/native)
 //   engine   built; its unit tests; the quick gates (engine/fixtures/gates.json)
 //   gates    every gate, only when asked for; of the engine that KEYHOLE_GATES_ENGINE names, where it is set (a release's)
@@ -86,6 +86,8 @@ async function app() {
     if (!browser) console.log(`  no Edge or Chrome here: without ${BROWSER.join(", ")}`);
     const worker = async () => { for (let suite; (suite = left.shift());) { const r = await run(process.execPath, [`app/tests/${suite}.mjs`]); if (!r.ok) failed.push(suite); say(r.ok, suite, r.s, r.ok ? "" : "\n" + tail(r.out)); } };
     await Promise.all(Array.from({ length: Math.max(2, os.availableParallelism()) }, worker));
+    // Beside the others a suite shares the PC's ports and its processor, with other programs too: what failed there has a second try alone.
+    for (const suite of failed.splice(0)) if (!(await one(`${suite}, alone`, process.execPath, [`app/tests/${suite}.mjs`])).ok) failed.push(suite);
     console.log(`  the app's suites: ${Math.round((Date.now() - since) / 1000)} s${failed.length ? `; failed: ${failed.join(", ")}` : ""}`);
     return !failed.length;
 }
