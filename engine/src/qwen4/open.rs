@@ -786,6 +786,7 @@ impl Qwen4 {
         };
         // The router, with the shared expert's gate as its last row: f32 in the file, read as bf16 where every weight is one (`load_halved`).
         let route = [[product(&mut make, "router", k::f32s, experts + 1, d, 1); 2], bf16(&mut make, "router", experts + 1, d)];
+        let send = (super::batch::long_x_asked() && super::batch::send_groups(false) > 0).then(|| make(small, (k::send(), vec![("D4", f(d / 4))])));
         let pick = make("router's picks", (k::pick(), vec![("EXPERTS", f(experts)), ("USED", f(used)), ("SIZE", f(k::pick_size(experts)))]));
         let pick_host = encode::hand().then(|| make("router's picks", (k::pick_host(), vec![("EXPERTS", f(experts)), ("USED", f(used)), ("SIZE", f(k::pick_size(experts))), ("D", f(d))])));
         let expert_constants = || vec![("COLS", f(d)), ("FF", f(ff))];
@@ -1243,7 +1244,7 @@ impl Qwen4 {
         // A long piece's h′ into RAM the CPU reads it from (batch.rs `LongX`): 8 KB a position for each of a pair's two pieces.
         let long_x = (super::batch::long_x_asked() && max >= super::LONG).then(|| super::batch::LongX {
             host: [0, 1].map(|_| {
-                let (buffer, at) = gpu.host((max * d * 4) as u64, true);
+                let (buffer, at) = gpu.host_storage((max * d * 4) as u64, true);
                 (buffer, at as usize)
             }),
         });
@@ -1564,7 +1565,8 @@ impl Qwen4 {
             if fetches() && fetch_input {
                 mixer.push(fetch_job(fetch_in, &input_w, FETCH_IN));
             }
-            layer.push(Layer { mixer, rest, vram: shared, guess: vec![], hand: None });
+            let sent = send.zip(long_x.as_ref()).map(|(send, lx)| job(send, &[&params, &hm, &lx.host[0].0], [super::batch::send_groups(false), 1, 1], Per::None));
+            layer.push(Layer { mixer, rest, vram: shared, guess: vec![], send: sent.into_iter().collect(), hand: None });
             read.extend([down, up, router.clone()]);
             reads.push(read);
             routers.push((route, router));
@@ -2398,6 +2400,9 @@ impl Qwen4 {
                     if let Some((sum2, ..)) = &cpu_in2 {
                         own.push((&cpu_in, sum2));
                     }
+                    if let Some(lx) = &long_x {
+                        own.push((&lx.host[0].0, &lx.host[1].0));
+                    }
                     let layer_mask = wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &mask, offset: l as u64 * MASKS, size: wgpu::BufferSize::new(MASK) });
                     let entries = [route2.as_entire_binding(), picked2.as_entire_binding(), slots[l].as_entire_binding(), routed2.as_entire_binding(), layer_mask, rule.as_entire_binding()];
                     let entries: Vec<_> = entries.into_iter().enumerate().map(|(i, resource)| wgpu::BindGroupEntry { binding: i as u32, resource }).collect();
@@ -2410,7 +2415,7 @@ impl Qwen4 {
                             })
                             .collect()
                     };
-                    Layer { mixer: on(&jobs.mixer), rest: on(&jobs.rest), vram: on(&jobs.vram), guess: on(&jobs.guess), hand: None }
+                    Layer { mixer: on(&jobs.mixer), rest: on(&jobs.rest), vram: on(&jobs.vram), guess: on(&jobs.guess), send: on(&jobs.send), hand: None }
                 })
                 .collect();
             let on2 = |l: usize, w: &Buffer| {
@@ -2698,6 +2703,7 @@ impl Qwen4 {
             cpu_out,
             cpu_bar,
             long_x,
+            sending: super::batch::Sending::new(&gpu),
             logits: vec![0.0; vocab],
             sum: vec![0.0; short * d],
             stats: Stats::default(),

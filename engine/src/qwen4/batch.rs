@@ -120,6 +120,41 @@ pub(super) fn long_x_asked() -> bool {
     *ON.get_or_init(|| std::env::var_os("KEYHOLE_LONG_X").is_none_or(|v| v != "0"))
 }
 
+/// The workgroups of the kernel that writes a long piece's h′ into RAM (k::send, `Sending`): beside the router, which it should
+/// not outlast, and beside VRAM's experts, which it should not hold up. On an RX 7900 GRE a layer of a piece of 1,024 up to its picks,
+/// h′ in RAM, took 7.10 ms with the queue's copy and 6.99, 6.95, 7.00, 7.03 and 7.07 with 8, 16, 32, 64 and 256 beside the router; a
+/// pair's layer 21.97 with that copy and 22.28, 21.68, 21.52, 21.52 and 21.68 with 2, 3, 4, 8 and 16 beside the experts.
+/// KEYHOLE_SEND=N: so many in both; 0: a copy by the queue behind the picks, as before.
+pub(super) fn send_groups(later: bool) -> u32 {
+    static GROUPS: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    GROUPS.get_or_init(|| std::env::var("KEYHOLE_SEND").ok().and_then(|v| v.parse().ok())).unwrap_or(if later { 8 } else { 16 })
+}
+
+/// How a long piece's h′ gets into the RAM the CPU's experts read it from (`LongX`): by a kernel (k::send) that runs beside
+/// others, where a copy by the queue behind the picks had the shader cores idle for its 0.33 ms a layer of a piece of 1,024. A
+/// piece alone writes it beside the router. In a pair, whose other piece computes its VRAM experts next, it goes beside those: the
+/// CPU needs it only for its own experts, a while after the picks, and waits for the event that says it is there.
+pub(super) struct Sending {
+    /// [run of a pair]: set once its h′ is in RAM.
+    there: [vk::Event; 2],
+    /// The run whose h′ the next VRAM experts by expert take along, and its layer.
+    waiting: std::cell::Cell<Option<(usize, usize)>>,
+    /// Whether the piece under way is one of a pair's.
+    pub(super) paired: bool,
+}
+
+impl Sending {
+    pub(super) fn new(gpu: &Gpu) -> Sending {
+        Sending { there: [gpu.event(), gpu.event()], waiting: Default::default(), paired: false }
+    }
+}
+
+/// KEYHOLE_SEND_LATER=0: a pair's pieces write their h′ beside the router too.
+fn send_later() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KEYHOLE_SEND_LATER").is_none_or(|v| v != "0"))
+}
+
 /// The first `to.len()` 4-byte words of `back` into `to`, bytes as they are (a GPU's buffer and
 /// this machine are both little-endian: what `from_le_bytes` gives).
 fn copy_words<T: Copy>(back: &[u8], to: &mut [T]) {
@@ -437,6 +472,7 @@ pub(super) struct Part {
     pub(super) rows_due: bool, // its n-gram rows are still on their way (`rows_due`)
     x: Vec<f32>,         // [position][d]: h′ of the layer
     xin: Option<(usize, usize)>, // or where the GPU copied it in RAM (`LongX`): its address and floats
+    later: bool,         // where that is on its way still, behind the picks (`Sending`)
     guessing: bool,      // the layer's guesses for the next were made (`Qwen4::guess_needed`)
     guesses: [usize; 2], // with KEYHOLE_TIMES: the layers whose guesses were left out, and of them those made late
     pub(super) picks: Vec<u32>, // [position][3 used]: the layer's picks, their weights, the wanted
@@ -1017,7 +1053,7 @@ impl Qwen4 {
             let (embedding, ngram) = (take(&mut embedding, n), take(&mut ngram, n));
             // h′'s list and the CPU's sums' are made where a layer first fills them (`layer_picks`, `layer_experts`):
             // a long piece's are mostly in RAM the GPU writes (`LongX`) and in VRAM the CPU writes (`piece_bar`).
-            parts.push(Part { who, pos: self.pos + first, count: n, first, whole: n, other: 0, embedding, ngram, rows_due: due, x: vec![], xin: None, guessing: true, guesses: [0; 2], picks: vec![0; n * 3 * used], sums: vec![], guessed: vec![], laps: [0.0; 10], split: [0.0; 2], moved: [0; 3], since });
+            parts.push(Part { who, pos: self.pos + first, count: n, first, whole: n, other: 0, embedding, ngram, rows_due: due, x: vec![], xin: None, later: false, guessing: true, guesses: [0; 2], picks: vec![0; n * 3 * used], sums: vec![], guessed: vec![], laps: [0.0; 10], split: [0.0; 2], moved: [0; 3], since });
             ring = k::ring(ring, n, n, self.copies);
             first += n;
         }
@@ -1143,6 +1179,12 @@ impl Qwen4 {
             self.gpu.stamp(&mut enc, pool, 4 * l as u32, (l == 0).then_some(4 * layers as u32));
         }
         self.gpu_moment(&mut enc, l, p.who, "up begins");
+        // A long piece's h′ to the CPU: beside the router, or in a pair beside the other piece's VRAM experts, which go next (but
+        // at the first piece's first layer), unless something reads it with the picks (`layer_picks`).
+        let sends = count >= self.long && !jobs.send.is_empty();
+        p.later = sends && send_later() && self.sending.paired && (p.who > 0 || l > 0) && !self.record && self.scores.is_none();
+        let (most, last) = jobs.rest.split_at(jobs.rest.len() - 2); // the router and the picks
+        let send: &[Job] = if sends && !p.later { &jobs.send } else { &[] };
         // KEYHOLE_TIMES=3: each kernel in a pass of its own, the clock after it (`Kinds`).
         let kinds = (self.times.is_some() && kinds_timed()).then(|| {
             KINDS.with(|k| {
@@ -1163,8 +1205,8 @@ impl Qwen4 {
                 }
                 {
                     let mut pass = enc.begin_compute_pass(&Default::default());
-                    super::kvram::rest(self.kvram.as_ref(), &self.gpu, &mut pass, &self.pipes, l, (p.who, p.pos), &jobs.rest, count);
-                    dispatch(&mut pass, &self.pipes, guess, count);
+                    super::kvram::rest(self.kvram.as_ref(), &self.gpu, &mut pass, &self.pipes, l, (p.who, p.pos), most, count);
+                    [send, last, guess].iter().for_each(|jobs| dispatch(&mut pass, &self.pipes, jobs, count));
                 }
             }
             Some((pool, mut names)) => {
@@ -1175,8 +1217,8 @@ impl Qwen4 {
                     enc.copy_buffer_to_buffer(&self.h, 0, &self.record_buffer, ((l * self.recorded() + p.first) * d * 4) as u64, (count * d * 4) as u64);
                 }
                 let mut timed = super::encode::Timed { gpu: &self.gpu, enc: &mut enc, pool, names: &mut names, places: KIND_PLACES, layer: l };
-                super::kvram::rest(self.kvram.as_ref(), &self.gpu, &mut timed, &self.pipes, l, (p.who, p.pos), &jobs.rest, count);
-                super::encode::Runs::run(&mut timed, &self.pipes, guess, count);
+                super::kvram::rest(self.kvram.as_ref(), &self.gpu, &mut timed, &self.pipes, l, (p.who, p.pos), most, count);
+                [send, last, guess].iter().for_each(|jobs| super::encode::Runs::run(&mut timed, &self.pipes, jobs, count));
                 KINDS.with(|k| k.borrow_mut().names[p.who.min(1)] = names);
             }
         }
@@ -1191,6 +1233,8 @@ impl Qwen4 {
         // The picks, h′ and the guesses back to the CPU: a long piece's h′ into RAM the CPU reads it from (`LongX`).
         enc.copy_buffer_to_buffer(picked, 0, staging[0], 0, (count * 3 * used * 4) as u64);
         match self.long_x.as_ref().filter(|_| count >= self.long) {
+            Some(_) if p.later => {}
+            Some(_) if sends => self.gpu.kernels_seen(&mut enc),
             Some(lx) => {
                 enc.copy_buffer_to_buffer(hm, 0, &lx.host[p.who.min(1)].0, 0, (count * d * 4) as u64);
                 self.gpu.copies_seen(&mut enc);
@@ -1202,6 +1246,10 @@ impl Qwen4 {
         }
         self.gpu_moment(&mut enc, l, p.who, "picks copied back");
         self.gpu.submit([enc.finish()]);
+        if p.later {
+            self.gpu.reset(self.sending.there[p.who.min(1)]);
+            self.sending.waiting.set(Some((p.who, l)));
+        }
         moment(l, p.who, "up to the picks submitted");
     }
 
@@ -1476,6 +1524,7 @@ impl Qwen4 {
         if bar.is_none() {
             p.sums.resize(count * d, 0.0);
         }
+        self.h_there(p);
         // Safety: h′ as `Part::h` gives it, which nothing writes until the run's next layer is submitted.
         let x = unsafe { std::slice::from_raw_parts(p.h().as_ptr(), p.h().len()) };
         let ids = self.cpu_layer(p.who, l, x, &p.picks, count, &ahead, &sent, &lent, &mut p.sums, bar);
@@ -2359,9 +2408,15 @@ impl Qwen4 {
                 }
             }
         };
-        if rounds.is_empty() && (begun.is_some() || clock.is_some()) {
+        // The other piece's h′ goes along (`Sending`), beside gate and up.
+        let along = if on == On::Hot { self.sending.waiting.take() } else { None };
+        if rounds.is_empty() && (begun.is_some() || clock.is_some() || along.is_some()) {
             let mut enc = begun.take().unwrap_or_else(|| self.gpu.device.create_command_encoder(&Default::default()));
-            (before(&mut enc), after(&mut enc));
+            before(&mut enc);
+            if let Some(whose) = along {
+                self.send_in(&mut enc, whose);
+            }
+            after(&mut enc);
             self.gpu.submit([enc.finish()]);
         }
         for (i, chunk) in rounds.iter().enumerate() {
@@ -2391,19 +2446,29 @@ impl Qwen4 {
                 before(&mut enc);
             }
             {
-                let mut pass = enc.begin_compute_pass(&Default::default());
-                let mut run = |kernel: usize, bind: &BindGroup, x: usize, [y, z]: [u32; 2]| {
+                let run = |pass: &mut wgpu::ComputePass, kernel: usize, bind: &BindGroup, x: usize, [y, z]: [u32; 2]| {
                     pass.set_pipeline(&self.pipes[kernel]);
                     pass.set_bind_group(0, bind, &[]);
                     pass.dispatch_workgroups(x as u32, y, z);
                 };
                 let down = columns_down.as_ref().unwrap_or(&columns).len() / 4;
                 let columns = columns.len() / 4;
-                run(parts[0], &binds[0], columns, tiles[0]);
-                run(parts[1], &binds[1], columns, tiles[0]);
-                run(g.kernels[3], &g.act, self.store.ff / 64, [chunk.len() as u32, 1]);
-                run(parts[2], &binds[2], down, tiles[1]);
-                run(g.kernels[4], sum, self.d / 64, [count as u32, 1]);
+                let along = along.filter(|_| i == 0);
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                if let Some(whose) = along {
+                    self.send_beside(&mut pass, whose);
+                }
+                run(&mut pass, parts[0], &binds[0], columns, tiles[0]);
+                run(&mut pass, parts[1], &binds[1], columns, tiles[0]);
+                if let Some((who, _)) = along {
+                    // What follows waits for gate and up in any case.
+                    drop(pass);
+                    self.gpu.kernels_done(&mut enc, self.sending.there[who.min(1)]);
+                    pass = enc.begin_compute_pass(&Default::default());
+                }
+                run(&mut pass, g.kernels[3], &g.act, self.store.ff / 64, [chunk.len() as u32, 1]);
+                run(&mut pass, parts[2], &binds[2], down, tiles[1]);
+                run(&mut pass, g.kernels[4], sum, self.d / 64, [count as u32, 1]);
             }
             if i + 1 == rounds.len() {
                 after(&mut enc);
@@ -2411,6 +2476,38 @@ impl Qwen4 {
             self.gpu.submit([enc.finish()]);
         }
         total
+    }
+
+    /// The kernel that writes h′ of a pair's run at a layer where the CPU reads it (`Sending`), beside VRAM's experts.
+    fn send_beside(&self, pass: &mut wgpu::ComputePass, (who, l): (usize, usize)) {
+        let jobs = match who {
+            0 => &self.layer[l],
+            _ => &self.pair.as_ref().expect("a pair's second piece").jobs[l],
+        };
+        let send = &jobs.send[0];
+        pass.set_pipeline(&self.pipes[send.kernel]);
+        pass.set_bind_group(0, &send.bind, &[]);
+        pass.dispatch_workgroups(send_groups(true), 1, 1);
+    }
+
+    /// That kernel by itself, and the word that h′ is there.
+    fn send_in(&self, enc: &mut wgpu::CommandEncoder, whose: (usize, usize)) {
+        self.send_beside(&mut enc.begin_compute_pass(&Default::default()), whose);
+        self.gpu.kernels_done(enc, self.sending.there[whose.0.min(1)]);
+    }
+
+    /// Waits until the piece's h′ of the layer is where `Part::h` reads it.
+    fn h_there(&self, p: &mut Part) {
+        if !std::mem::take(&mut p.later) {
+            return;
+        }
+        // No VRAM experts went between: by itself then.
+        if let Some(whose) = self.sending.waiting.take() {
+            let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+            self.send_in(&mut enc, whose);
+            self.gpu.submit([enc.finish()]);
+        }
+        self.gpu.wait_for_gpu(self.sending.there[p.who.min(1)]);
     }
 
     /// The CPU's part of a batch's layer `l`: the picked experts VRAM does not hold, and those of

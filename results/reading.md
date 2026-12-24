@@ -10,6 +10,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - In a long piece RDNA3's and RDNA4's cards compute most products in 32-bit floats, off the matrix units; other AMD cards keep them on the units, and so do NVIDIA's where the load's own check passes ([f32](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22), [NVIDIA](cards.md#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18)).
 - On the RX 7700 XT to the RX 7900 XTX most of those products decode a weight once for 64 positions, the same bits ([the form](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24); `KEYHOLE_SHARED=0`: again for every 16).
 - UD-IQ4_XS on an RX 7900 GRE as the app starts the engine reads 100,000 tokens at 2,200.57 and 2,176.81 tok/s, and a chat's reads of 43 to 3,000 tokens in 68 to 1,405 ms ([the last gain](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
+- A long piece's h′ goes to the CPU by a kernel beside others, not by a copy that idles the shader cores ([how](#a-pieces-h-to-the-cpu-beside-other-kernels-2026-12-24); `KEYHOLE_SEND=0`).
 - The card is at its power limit while it reads: an operation less is worth its cycle and some clock ([measured](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
 - A long read's last bits are not a step's: in a long piece the CPU takes some of VRAM's experts that RAM holds ([the balance](#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)). Its picks are the reference's.
 - With the K-quant kernels a short piece computes its experts by expert from 32 positions ([short pieces](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22)), in the submission of the kernels before them; a read or a rest of 17 to 48 tokens goes as written runs of up to 16 ([both](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
@@ -3062,6 +3063,32 @@ The 48 replies between them took 79.83 s for 79.92.
 - The largest parts of a long read as it is now, us a position of some 416 on the GPU (`KEYHOLE_TIMES=3`, 40,960 tokens): VRAM's experts by
   expert 111, Q5_K's products 60.7, Q8_0's rows of 4,096 on the units 46.5, the attention 39.4, the mixers' down products 30.1.
 - What did not pay on the way is in `docs/negative-results.md`, "Prompts" and "Small things on the GPU".
+
+### A piece's h′ to the CPU beside other kernels (2026-12-24)
+
+A layer's h′ goes to the CPU, whose experts read it: 8 KB a position. The queue copied it into RAM behind the picks, and the shader
+cores stood still meanwhile: on the GPU's clock 0.33 ms of each layer of a piece of 1,024, twice in a pair's layer of 22 ms
+(`KEYHOLE_TIMELINE=20`; "The reads" and the variables as in the section before, "before" being its build).
+
+- **By a kernel** (`k::send`, `qwen4/batch.rs` `Sending`), which only reads h′ and writes RAM, so that it runs beside others: in a
+  pair beside gate and up of the other piece's VRAM experts, which go next on the GPU. The CPU needs a piece's h′ only for its own
+  experts, a while after the picks, and waits for an event that says it is there. A piece alone, and a pair's first layer, send it beside
+  the router, which reads the same rows; the picks then wait for the longer of the two.
+- **A pair's layer**, ms, by the workgroups that send (each takes positions one after another), in the GPU's order, the median of eight pairs:
+  21.97 with the queue's copy; beside the other piece's experts 22.28, 21.68, 21.52, 21.59, 21.52 and 21.68 with 2, 3, 4, 6, 8 and
+  16; beside the router alone 21.72 with 16. Eight are taken there: with fewer the experts wait for them, with more the
+  experts slow (by expert 3.11 ms for 2.98).
+- **The read**: 40,960 tokens three times each way, the pairs after the first: 22.14, 22.27 and 22.24 ms a layer before, 21.91, 21.76 and
+  21.68 after, their middle ones 22.1 and 21.65 (-2.0%). In tok/s, which the drive's part of a run moves by more than that, 2,185.09,
+  2,132.92 and 2,149.19 for 2,162.97, 2,179.77 and 2,200.27.
+- **A chat's reads** (`lab/readcycle.py`'s cycle, three runs of each in the order before, after, after, before, before, after): 40,000 tokens
+  18.54 s for 18.71, 700 389 ms for 402, 2,048 and 3,000 within 0.5%, the 24 together 0.7% shorter. Sent so for shorter pieces
+  too, reads of 43 to 330 tokens took as long as before: those keep the staging buffer.
+- **The bits**: the numbers saved from 8,830 tokens read and 16 written are the same in pieces of 1,024 and 2,048
+  (`8513aef91ee7e1dc`, `8decd1a4b93a7657`). All 29
+  gates (`node check.mjs gates`) print their hashes of record; Flash-Next's and the 8-bit file's pieces go this way too.
+- **Switches**: `KEYHOLE_SEND=0` (the queue's copy), `=N` (so many workgroups); `KEYHOLE_SEND_LATER=0` (beside the router in a pair too).
+- **Not checked**: any card but the RX 7900 GRE, though every card's pieces send so now; the other files' reads, and Linux.
 
 ## Qwen4-35B-A3B on the engine: the gate and the first speeds
 

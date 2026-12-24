@@ -96,7 +96,9 @@ gives it (`engine/src/qwen4/step.rs`, `step_inner`). Without the head a pass is 
   copy instead). The GPU waits for each layer's CPU sum on a Vulkan event inside one submission: between two
   submissions this GPU spends some 49 µs whatever the CPU does (`kbench gaps`). A prompt's piece has a submission a layer or two,
   its VRAM experts by expert behind the layer's own kernels in one (`KEYHOLE_ONE_SUBMISSION=0`: in one of their own); and a
-  prompt's last 17 to 48 tokens behind its pieces go as written runs of up to 16, a submission each (`KEYHOLE_AS_RUNS=0`).
+  prompt's last 17 to 48 tokens behind its pieces go as written runs of up to 16, a submission each (`KEYHOLE_AS_RUNS=0`). A long
+  piece's h′ is written into the CPU's RAM by a kernel that runs beside others, in a pair beside the other piece's VRAM experts, and an
+  event tells the CPU (`batch.rs`, `Sending`; `KEYHOLE_SEND=0`: copied by the queue behind the picks).
 - **A run's commands.** A written run's commands are the same for every run of its length: what changes, the kernels
   read from buffers. So the engine keeps them as a list of the driver's own commands, made at the second run of a length, and
   a thread records the list anew into one of wgpu's command buffers while the run before it is computed (`engine/src/reel.rs`,

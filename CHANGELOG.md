@@ -14,7 +14,8 @@
   weight decoded once for 64 positions"). On UD-IQ4_XS and an RX 7900 GRE as the app starts the engine: 40,000 tokens in 18.4 s
   for 18.9, and what a chat reads between replies, 43 to 3,000 tokens, 9 to 3% sooner. The same
   bits. The graphics card unpacks each weight of a long prompt once for 64 tokens, where it did for every 16, on the RX 7700 XT
-  to the RX 7900 XTX; it is given its work in fewer portions, on every card; and a read's last few tokens go the way written ones do.
+  to the RX 7900 XTX; it is given its work in fewer portions, on every card; it no longer stands still while a long prompt's numbers cross to the
+  processor, which every card gains from; and a read's last few tokens go the way written ones do.
   An RX 9000 card takes the first with `KEYHOLE_SHARED=1` (Settings, "Further switches"), unmeasured.
 - **RDNA4's cards (RX 9000) read long prompts faster, an RX 9070 XT some 4%** (#30; [results/reading.md](results/reading.md#asked-for-on-a-card-the-placed-kernels-do-not-fit-2026-12-23), "Asked for on a card
   the placed kernels do not fit"). They read them as an RX 7600 to 7900 does since 0.1.24, most of a long piece's products in

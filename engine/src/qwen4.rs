@@ -1226,6 +1226,8 @@ struct Layer {
     rest: Vec<Job>,
     vram: Vec<Job>,
     guess: Vec<Job>,
+    /// A long piece's h′ to the CPU (batch.rs `Sending`).
+    send: Vec<Job>,
     hand: Option<Job>,
 }
 
@@ -1496,6 +1498,7 @@ pub struct Qwen4 {
     cpu_out: *mut u8,
     cpu_bar: Option<*mut u8>, // cpu_in where it is in VRAM the CPU writes: a run in one piece's CPU part writes its sums there (encode.rs `join_bar`)
     long_x: Option<batch::LongX>, // a long piece's h′ to the CPU by the copy engine (batch.rs `LongX`)
+    sending: batch::Sending,      // and the kernel that writes it there, beside others
     events: Vec<[vk::Event; 2]>, // [layer]: h′ and the picks are in x_host; the CPU's sum is in cpu_host
     warm_up: Option<WarmUp>,     // the next layer's weights read into the card's cache while the GPU would wait for the CPU
     run_experts: Option<run_experts::RunExperts>, // a written run's VRAM experts by expert

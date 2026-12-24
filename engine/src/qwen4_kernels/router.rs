@@ -284,6 +284,30 @@ pub fn pick() -> String {
     [kernels::ROUTED, PICK].concat()
 }
 
+/// A run's h′ into RAM the CPU reads it from (qwen4/batch.rs `LongX`), beside the router's product, which reads the same rows:
+/// neither waits for the other, where a copy behind the picks had the shader cores idle for as long as it took. A few workgroups
+/// with a position after another each, so that the kernel beside them has the rest of the card. Dispatch (workgroups, 1, 1).
+const SEND: &str = r#"
+override D4: u32;   // vec4 of a position's h'
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> h: array<vec4<f32>>;            // [position][D4]
+@group(0) @binding(2) var<storage, read_write> sent: array<vec4<f32>>;   // [position][D4], in RAM
+
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+    for (var t = group.x; t < pp.count; t += groups.x) {
+        for (var i = lane; i < D4; i += 64u) {
+            sent[t * D4 + i] = h[t * D4 + i];
+        }
+    }
+}
+"#;
+
+pub fn send() -> String {
+    [POS, SEND].concat()
+}
+
 /// PICK for a step's or short run's hand-off (qwen4/encode.rs `encode_layer`): its position's
 /// picks also go straight into the hand-off's memory in RAM (`host`, bound as storage), and its h′
 /// too where the CPU computes one of its picks (VRAM lacks one), laid out as the hand-off's two

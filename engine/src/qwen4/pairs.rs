@@ -170,6 +170,7 @@ impl Qwen4 {
             self.rows_ahead_of(following); // the rows were taken before the first layer
         }
         let begun = t0.elapsed().as_secs_f64();
+        self.sending.paired = true;
         self.layer_up(&mut first, 0);
         self.layer_up(&mut second, 0);
         let mut logits = vec![];
@@ -225,6 +226,7 @@ impl Qwen4 {
                 self.layer_settle(&mut second, settling)?;
             }
         }
+        self.sending.paired = false;
         let (count, looped) = (a.len() + b.len(), t0.elapsed().as_secs_f64());
         self.pieces_touch(count);
         // B's rows of its own into the run's, and B's `Pos` for the output's products, as a
