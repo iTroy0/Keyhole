@@ -17,7 +17,9 @@
 //! lately, whose block goes to the pool, and moves both over the link (`gather`); files the run's keys
 //! and values in their slots (the cache's `prep`, moved after the indexer, which reads none of them),
 //! and attends through the table. A run longer than a part (`KvRam::part`) has its attention in parts,
-//! so that the blocks a part reads always fit the cache. Going back to a position within the cache's
+//! so that the blocks a part reads always fit the cache; and as positions near each other read much the
+//! same blocks, up to BIG parts go as one where theirs do fit it together, which a kernel counts first
+//! (k::fits): both ways are recorded, and the one that is not to run returns at once. Going back to a position within the cache's
 //! rows puts every block before it at its own row again and the attention's own kernels return (`clear`,
 //! `stage`, `unstage`); going back to one past them forgets the blocks taken back (`clear`). The numbers
 //! the attention reads, and their order, are the same: so are the bits. The pool's RAM is taken from
@@ -42,6 +44,16 @@ use super::*;
 /// positions of Qwen4-35B-A3B's 4-bit-experts file a cache of 10,496 slots read the prompt 7.1%
 /// slower than the keys in VRAM, one of 20,480 as fast (results/long-context.md, "Ported").
 pub(super) const SLOTS: usize = 20_480;
+
+/// Parts of a run's attention that go as one where their blocks fit the cache together. A part is 39 positions at SLOTS, 78 workgroups
+/// of the attention for an RX 7900 GRE's 80 compute units, which hold two each; four are 312. KEYHOLE_KVRAM_BIG=N: so many, 1: none.
+const BIG: usize = 4;
+
+/// `BIG`, or as KEYHOLE_KVRAM_BIG says.
+fn big_parts() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("KEYHOLE_KVRAM_BIG").ok().and_then(|v| v.parse().ok()).unwrap_or(BIG).max(1))
+}
 
 /// The context past which the switch is on unless KEYHOLE_KVRAM=0 (module documentation):
 /// Qwen4-35B-A3B's modes' largest, the most whose keys and values fit VRAM in 16 bits.
@@ -191,6 +203,8 @@ pub(super) struct Kernels {
     prep: usize,
     own: [usize; 4],     // the attention's own: attend_scores, attend, attend_class, attend_group
     through: [usize; 4], // the same, reading through the table
+    fits: usize,         // whether several parts' blocks fit the cache together
+    either: [usize; 3],  // `resolve`, `prep` and `through`'s attend_group, run where the word of `fits` is as their `Pos` says
 }
 
 impl Kernels {
@@ -202,8 +216,15 @@ impl Kernels {
         let f = |v: usize| v as f64;
         let vec = || vec![("VEC", f(block_vec4s))];
         let [prep, scores, attend, class, group] = sources;
+        let counts = || vec![("BUDGET", f(budget)), ("SLOTS", f(slots)), ("WORDS", f(words(ctx)))];
         Kernels {
-            resolve: make("kv cache", (resolve_source(ctx, slots), vec![("BUDGET", f(budget)), ("SLOTS", f(slots)), ("WORDS", f(words(ctx)))])),
+            fits: make("kv cache", (k::fits(slots, words(ctx)), vec![("BUDGET", f(budget))])),
+            either: [
+                make("kv cache", (k::only_where(resolve_source(ctx, slots)), counts())),
+                make("attention", (k::only_where(k::kvram_prep(prep.0.clone())), prep.1.clone())),
+                make("attention", (k::only_where(k::kvram_attend(group.0.clone(), true)), group.1.clone())),
+            ],
+            resolve: make("kv cache", (resolve_source(ctx, slots), counts())),
             gather: make("kv cache", (k::gather(), vec![("VEC", f(block_vec4s)), ("GROUPS", k::GATHER_GROUPS as f64)])),
             clear: make("kv cache", (k::clear(), vec![("SLOTS", f(slots)), ("BLOCKS", f(ctx.div_ceil(4)))])),
             stage: make("kv cache", (k::stage(), vec())),
@@ -257,7 +278,11 @@ pub(super) struct KvRam {
     caches: Vec<Cache>,                             // [sparse layer]
     of: Vec<Option<At>>,                            // [layer]
     subs: [Vec<Buffer>; 2],                         // [who][part]: each part's `Pos`
+    bigs: [Vec<Buffer>; 2],                         // [who][big part]: and of so many parts as one (`big_parts`)
     parts: [Vec<Vec<Vec<Job>>>; 2],                 // [who][sparse layer][part]: `resolve`, `gather`, `prep`, `attend_group` on that part's `Pos`
+    /// [who][sparse layer]: of each big part `fits` and the four of a part on its `Pos`, and of each part the four that run where
+    /// the big one does not.
+    either: [Vec<[Vec<Vec<Job>>; 2]>; 2],
     written: [std::sync::Mutex<(usize, usize)>; 2], // [who]: the run (first position, positions) the parts' `Pos` hold
     forget: Buffer,                                 // `clear`'s and `unstage`'s uniform
     pool: u64,                                      // the pools' bytes
@@ -291,7 +316,7 @@ impl KvRam {
         let (blocks, pool_slots) = (ctx.div_ceil(4), pool_slots(ctx, slots));
         let caches: Vec<Cache> = (0..sparse)
             .map(|_| Cache {
-                table: gpu.weights(&vec![0xff; blocks * 4]),
+                table: gpu.weights(&vec![0xff; blocks * 4 + 4]), // and `fits`' word
                 owner: gpu.weights(&vec![0xff; slots * 4]),
                 stamp: gpu.storage(slots as u64 * 4),
                 state: gpu.storage(64),
@@ -305,8 +330,9 @@ impl KvRam {
         let pool = (2 * sparse * pool_slots * 4 * key_bytes) as u64;
         let uniform = || gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         let subs = [0, 1].map(|_| (0..most.div_ceil(part)).map(|_| uniform()).collect());
+        let bigs = [0, 1].map(|_| (0..most.div_ceil(part * big_parts())).map(|_| uniform()).collect());
         println!("  KEYHOLE_KVRAM: in VRAM a cache of {slots} blocks of 4 positions a layer, {:.0} MB in all, in use once the context passes {} positions; in RAM the blocks it does not hold, {:.2} GB; a run's attention there in parts of {part} positions", (2 * sparse * slots * 4 * key_bytes) as f64 / 1e6, 4 * slots, pool as f64 / 1e9);
-        KvRam { kernels, slots, pool_slots, part, caches, of: vec![None; layers], subs, parts: [vec![], vec![]], written: Default::default(), forget: uniform(), pool, key_bytes, blocks, past: false, spills: 0, saver: std::sync::OnceLock::new() }
+        KvRam { kernels, slots, pool_slots, part, caches, of: vec![None; layers], subs, bigs, parts: [vec![], vec![]], either: [vec![], vec![]], written: Default::default(), forget: uniform(), pool, key_bytes, blocks, past: false, spills: 0, saver: std::sync::OnceLock::new() }
     }
 
     /// Positions a layer's keys take in VRAM from the first on at most: the cache's rows.
@@ -435,9 +461,36 @@ impl KvRam {
                     vec![on(k.resolve, resolve(sub), [1, 1, 1], Per::None), again(&gather), on(k.prep, with(prep, sub, &[&c.table]), prep.grid, prep.per), on(k.through[3], with(group, sub, &[&c.table]), group.grid, Per::Y)]
                 })
                 .collect();
+            let on = |kernel: usize, buffers: Vec<Buffer>, grid: [u32; 3], per: Per| Job { kernel, bind: gpu.bind(&pipes[kernel], &buffers.iter().collect::<Vec<&Buffer>>()), grid, per, bytes: 0, batch: None, alt: None };
+            let four = |pos: &Buffer| vec![on(k.either[0], resolve(pos), [1, 1, 1], Per::None), again(&gather), on(k.either[1], with(prep, pos, &[&c.table]), prep.grid, prep.per), on(k.either[2], with(group, pos, &[&c.table]), group.grid, Per::Y)];
+            let fits = |pos: &Buffer| on(k.fits, [pos, chosen, &c.table].map(|b| b.clone()).to_vec(), [1, 1, 1], Per::None);
+            let either = match big_parts() {
+                1 => [vec![], vec![]],
+                _ => [self.bigs[who].iter().map(|pos| std::iter::once(fits(pos)).chain(four(pos)).collect()).collect(), self.subs[who].iter().map(four).collect()],
+            };
             self.parts[who].push(parts);
+            self.either[who].push(either);
         }
         jobs
+    }
+
+    /// The jobs of a run in parts (longer than one) of sparse layer `a`, each list with the positions it is dispatched for: up to
+    /// `big_parts` parts as one, then the same one by one, of which the one or the others run; a part left over alone, as it is.
+    fn in_parts(&self, who: usize, a: usize, count: usize) -> Vec<(&[Job], usize)> {
+        let big = self.part * big_parts();
+        let of = |first: usize, most: usize| most.min(count - first);
+        let mut lists: Vec<(&[Job], usize)> = vec![];
+        for (b, first) in (0..count).step_by(big).enumerate() {
+            let parts = (first..first + of(first, big)).step_by(self.part).map(|at| (at / self.part, of(at, self.part)));
+            if of(first, big) <= self.part || big == self.part {
+                lists.extend(parts.map(|(i, n)| (&self.parts[who][a][i][..], n)));
+            } else {
+                let [bigs, small] = &self.either[who][a];
+                lists.push((&bigs[b], of(first, big)));
+                lists.extend(parts.map(|(i, n)| (&small[i][..], n)));
+            }
+        }
+        lists
     }
 
     /// The parts' `Pos` for a run of `count` positions from `pos` on (`who`: a pair's second
@@ -448,7 +501,11 @@ impl KvRam {
             return;
         }
         for (i, first) in (0..count).step_by(self.part).enumerate() {
-            gpu.queue.write_buffer(&self.subs[who][i], 0, &k::run(pos, self.part.min(count - first), first, 0));
+            gpu.queue.write_buffer(&self.subs[who][i], 0, &k::run(pos, self.part.min(count - first), first, 2)); // 2, 1: k::only_where
+        }
+        let big = self.part * big_parts();
+        for (i, first) in (0..count).step_by(big).enumerate() {
+            gpu.queue.write_buffer(&self.bigs[who][i], 0, &k::run(pos, big.min(count - first), first, 1));
         }
     }
 
@@ -535,8 +592,8 @@ pub(super) fn rest(kv: Option<&KvRam>, gpu: &Gpu, pass: &mut impl super::encode:
         pass.run(pipes, &rest[cache..after], count);
     } else {
         kv.write_parts(gpu, who, pos, count);
-        for (i, first) in (0..count).step_by(kv.part).enumerate() {
-            pass.run(pipes, &kv.parts[who][at.a][i], kv.part.min(count - first));
+        for (jobs, n) in kv.in_parts(who, at.a, count) {
+            pass.run(pipes, jobs, n);
         }
     }
     pass.run(pipes, &rest[after..], count);
@@ -559,8 +616,8 @@ pub(super) fn listed<'a>(kv: Option<&'a KvRam>, gpu: &Gpu, l: usize, (who, pos):
         jobs.extend(whole(&rest[cache..after]));
     } else {
         kv.write_parts(gpu, who, pos, count);
-        for (i, first) in (0..count).step_by(kv.part).enumerate() {
-            jobs.extend(kv.parts[who][at.a][i].iter().map(|j| (j, kv.part.min(count - first))));
+        for (part, n) in kv.in_parts(who, at.a, count) {
+            jobs.extend(part.iter().map(|j| (j, n)));
         }
     }
     jobs.extend(whole(&rest[after..]));

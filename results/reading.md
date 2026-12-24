@@ -11,6 +11,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - On the RX 7700 XT to the RX 7900 XTX most of those products decode a weight once for 64 positions, the same bits ([the form](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24); `KEYHOLE_SHARED=0`: again for every 16).
 - UD-IQ4_XS on an RX 7900 GRE as the app starts the engine reads 100,000 tokens at 2,258.77 and 2,287.24 tok/s, and a chat's reads of 43 to 3,000 tokens in 68 to 1,351 ms ([the last gain](#a-long-reads-attention-with-keys-in-16-bits-2026-12-24)).
 - Past a context of 131,072 a long piece's attention has a kernel of its own on the RX 7700 XT to the RX 7900 XTX on Windows, the same bits in 54% of the time ([the kernel](#a-long-reads-attention-with-keys-in-16-bits-2026-12-24); `KEYHOLE_ATTEND16=0`).
+- Past 81,920 positions, where old positions' keys are in RAM, four parts of a piece's attention go as one where the blocks they read fit the cache together: a layer of a pair 2.2% shorter ([how](#past-the-cache-of-old-positions-four-parts-of-a-pieces-attention-as-one-2026-12-24); `KEYHOLE_KVRAM_BIG=1`).
 - A long piece's h′ goes to the CPU by a kernel beside others, not by a copy that idles the shader cores ([how](#a-pieces-h-to-the-cpu-beside-other-kernels-2026-12-24); `KEYHOLE_SEND=0`).
 - The card is at its power limit while it reads: an operation less is worth its cycle and some clock ([measured](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
 - A long read's last bits are not a step's: in a long piece the CPU takes some of VRAM's experts that RAM holds ([the balance](#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)). Its picks are the reference's.
@@ -3133,6 +3134,40 @@ group~16 attend16~16`, `KBENCH_COUNT=N kbench attnparts DIR 15 one,u16,16` for i
 - **With 32-bit keys** (contexts up to 131,072) the same form takes `attend_group`'s time: 4.19 ms for 4.21. What lost beside it is in
   `docs/negative-results.md`, "A long read's attention with 16-bit keys in other forms".
 - **Not checked**: other cards, Linux, and Flash-Next, whose twelve query heads a key head this kernel is not written for.
+
+### Past the cache of old positions, four parts of a piece's attention as one (2026-12-24)
+
+**Status:** On for every card where old positions' keys are in RAM (past 81,920 positions in a context of more than 131,072). The same bits;
+a pair's layer there takes 2.2% less.
+
+Past 81,920 positions a piece's attention goes in parts of 39 positions, the most whose blocks (512 a position, chosen by the indexer) fit the
+cache of 20,480 blocks in VRAM whatever they are ([long-context.md](long-context.md)). A part of 39 is 78 workgroups of the attention for the RX
+7900 GRE's 80 compute units, which hold two each: half of the card waits, and every part waits for the one before it. But positions next to
+each other choose much the same blocks: a part found 3,206 in the cache and read 13 from RAM.
+
+So a kernel counts first which blocks four parts read together (`k::fits`, a bit a block, some microseconds a layer), and writes into the table's last word
+whether they have room in the cache at once. The four go as one where they do and one by one where they do not. Both ways are in the piece's
+commands, which are made before the blocks are known; the kernels of the way that is not to run look at the word and return
+(`k::only_where`). In a read of 100,000 tokens every four parts fit: 5,983 blocks of the 20,480, 124 runs of the cache for 477.
+
+| a read of 100,000 tokens, UD-IQ4_XS as the app starts it at a context of 262,144 | parts of 39 (`KEYHOLE_KVRAM_BIG=1`) | four as one |
+|---|---:|---:|
+| a pair's layer past 81,920 positions, ms, the median of its nine pairs, two runs each way | 22.5, 22.6 | 22.1, 22.0 |
+| the whole read, tok/s | 2,319.47, 2,273.36 | 2,291.30, 2,312.96 |
+
+The whole read does not show it: nine of its 49 pairs lie past 81,920 positions, and two runs differ by more. (Where the text turns to another subject a pair
+moves up to 28 MB of experts a layer for the usual 2 and takes 1 to 6 ms a layer more, both ways: hence the median.) A longer chat has more of it.
+
+The first form lost: a pair's layer 23.3 ms for 22.6, though the parts themselves were faster. In `attend16`, the attention with 16-bit keys, the test at
+the kernel's start took two registers more, 193 of the 192 that two workgroups a compute unit leave each. The test now sets the number of
+keys to zero and the kernel returns before it reads its values: 189.
+
+**The bits.** `cargo test a_kernel_of_the_cache_runs_only_where` holds the count to the block and every word a `resolve` leaves, run and not run. In the engine
+the numbers saved from 12,000 and 40,000 tokens read, on caches of 1,500, 2,000 and 9,000 blocks where some of the four fit and some do not, are
+the same with parts of 39, of 78, of 156 and of 312 positions at most (`266c5d3bca59576f`, `261a37a3a7133057`, `79d9fb154518fda4`), and those of
+90,000 tokens at the app's settings are as before (`93fe42b7b601510f`).
+
+**Not checked:** another card; Linux; a chat whose turns choose blocks far apart, where the four may not fit and the kernels that return cost some 0.5 ms a pair's layer.
 
 ## Qwen4-35B-A3B on the engine: the gate and the first speeds
 

@@ -440,6 +440,77 @@ pub fn resolve_words(slots: usize, words: usize) -> String {
     source.replace("&hist[", "&need[")
 }
 
+/// Whether all the blocks a run reads, as `resolve` marks them, fit a cache of SLOTS at once: into the table's last word, behind the
+/// blocks', 1 where they do and 0 where not, for the kernels of `only_where`. Dispatch (1).
+const FITS: &str = r#"
+override BUDGET: u32;   // complete blocks of 4 the indexer keeps
+const WG = 1024u;
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> chosen: array<u32>;            // [position][BUDGET]
+@group(0) @binding(2) var<storage, read_write> table: array<u32>;       // [block], and the word
+
+var<workgroup> need: array<atomic<u32>, WORDS>; // the run's blocks, a bit each
+var<workgroup> all: atomic<u32>;
+
+fn mark(b: u32) {
+    atomicOr(&need[b / 32u], 1u << (b % 32u));
+}
+
+@compute @workgroup_size(WG)
+fn main(@builtin(local_invocation_index) lane: u32) {
+    for (var i = lane; i < WORDS; i += WG) {
+        atomicStore(&need[i], 0u);
+    }
+    if (lane == 0u) {
+        atomicStore(&all, 0u);
+    }
+    workgroupBarrier();
+THE_MARKS    workgroupBarrier();
+    var mine = 0u;
+    for (var w = lane; w < WORDS; w += WG) {
+        mine += countOneBits(atomicLoad(&need[w]));
+    }
+    if (mine > 0u) {
+        atomicAdd(&all, mine);
+    }
+    workgroupBarrier();
+    if (lane == 0u) {
+        table[arrayLength(&table) - 1u] = select(0u, 1u, atomicLoad(&all) + 2u <= SLOTS);
+    }
+}
+"#;
+
+/// `FITS` for a cache of `slots` in a context whose blocks take `words` words of a bitmap.
+pub fn fits(slots: usize, words: usize) -> String {
+    let (from, to) = ("    // The blocks the run reads, and those it files.\n", "    workgroupBarrier();\n    // The blocks in place are stamped");
+    let marks = RESOLVE.split_once(from).and_then(|(_, rest)| rest.split_once(to)).expect("resolve's marks of the blocks a run reads").0;
+    [POS, &format!("const SLOTS = {slots}u;\nconst WORDS = {words}u;\n"), &FITS.replace("THE_MARKS", &[from, marks].concat())].concat()
+}
+
+/// A kernel of the cache (`resolve`, `kvram_prep`'s or `kvram_attend`'s) that runs only where `FITS`' word is as its `Pos` says:
+/// with `slot` of 1 where the blocks fit, with 2 where they do not. A `resolve` that does not run leaves an empty list, so that the
+/// `gather` behind it moves nothing.
+pub fn only_where(source: String) -> String {
+    let (head, body) = source.split_once("fn main(").and_then(|(head, main)| Some((head, main.split_once("{\n")?))).map(|(head, (args, body))| ([head, "fn main(", args, "{\n"].concat(), body)).expect("a kernel's main");
+    let other = "(table[arrayLength(&table) - 1u] == 1u) != (pp.slot == 1u)";
+    // `attend16` fits two workgroups a compute unit to the register, and a return at its start takes two more: a run that is not to
+    // be has no keys there, and returns before its values, which takes none.
+    const KEYS: &str = "    let n = select(p + 1u, 4u * BUDGET + (p + 1u) % 4u, sparse);\n";
+    const VALUES: &str = "    let d = lane % D4;\n    let part = lane / D4; // a thread adds every fourth position\n";
+    if source.contains(VALUES) {
+        let none = format!("    let n = select(select(p + 1u, 4u * BUDGET + (p + 1u) % 4u, sparse), 0u, {other});\n");
+        assert!(source.matches(KEYS).count() == 1, "attend16's keys");
+        return source.replace(KEYS, &none).replace(VALUES, &["    if (n == 0u) {\n        return;\n    }\n", VALUES].concat());
+    }
+    let test = match source.contains("var<storage, read_write> table") {
+        // The word is read by one thread for all: the compiler does not take what another kernel writes for the same in every thread.
+        true => format!("    if (lane == 0u) {{\n        wide_total = u32({other});\n    }}\n    if (workgroupUniformLoad(&wide_total) == 1u) {{\n        if (lane == 0u) {{\n            state[2] = 0u;\n        }}\n        return;\n    }}\n"),
+        false => format!("    if ({other}) {{\n        return;\n    }}\n"),
+    };
+    [&head, &test as &str, body].concat()
+}
+
 /// The blocks `resolve` listed moved over the card's link, keys and values: the one a slot held
 /// to its slot in the pool, and the one coming in from its slot there, both read before either is
 /// written (they may share the pool's slot). GROUPS workgroups, each listed block by one of them in
@@ -709,4 +780,69 @@ pub fn kvram_attend(source: String, shift: bool) -> String {
     out += &format!("\n@group(0) @binding({binding}) var<storage, read> table: array<u32>;\n");
     assert!(out.matches("fn place_in_context(").count() == 1 && out.matches("place_in_context(at, i, sparse, blocks)").count() == 1 && (!shift || out.matches("group.y + pp.shift").count() == 1), "not the attention as kvram_attend expects it");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::Gpu;
+    use crate::search::bench::read_back;
+    use std::collections::BTreeSet;
+    use wgpu::BufferUsages as U;
+
+    /// `fits` says of a part of a run whether the blocks it reads and files have room in the cache at once, to the block; and a
+    /// `resolve` that is to run where they do, or where they do not, leaves every word that `resolve` leaves there, and elsewhere an
+    /// empty list and the rest as it was.
+    #[test]
+    fn a_kernel_of_the_cache_runs_only_where_a_runs_blocks_fit() {
+        let Some(gpu) = Gpu::of_a_test() else { return };
+        let (budget, blocks, most, pos) = (8usize, 2048usize, 6usize, 4001usize);
+        let mut r = crate::mma::check::Rng::new(11);
+        // The blocks each position reads: some it shares with the others, some its own.
+        let mut row = |t: usize| -> Vec<u32> {
+            let mut row = BTreeSet::new();
+            while row.len() < budget {
+                let among = if row.len() < 5 { 12 } else { 900 };
+                row.insert((r.next() % among) as u32);
+            }
+            assert!(row.iter().all(|&b| (b as usize) < (pos + t + 1) / 4), "blocks before the position");
+            row.into_iter().collect()
+        };
+        let rows: Vec<Vec<u32>> = (0..most).map(&mut row).collect();
+        let whole = |words: &[u32]| gpu.weights(&words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
+        let chosen = whole(&rows.concat());
+        for (shift, count) in [(0usize, most), (2, 3)] {
+            let mut read: BTreeSet<u32> = rows[shift..shift + count].iter().flatten().copied().collect();
+            read.extend((shift..shift + count).map(|t| ((pos + t) / 4) as u32));
+            for slots in [read.len() + 1, read.len() + 2, read.len() + 40] {
+                let fit = slots >= read.len() + 2;
+                let constants = [("BUDGET", budget as f64), ("SLOTS", slots as f64), ("WORDS", (blocks / 32) as f64)];
+                let count_them = gpu.kernel_as(&fits(slots, blocks / 32), &constants[..1], true);
+                let (plain, only) = (gpu.kernel_as(&resolve(slots), &constants, true), gpu.kernel_as(&only_where(resolve(slots)), &constants, true));
+                // `which`: None as `resolve` is, 1 the one for blocks that fit, 2 the one for those that do not.
+                let left = |which: Option<usize>| -> Vec<Vec<u32>> {
+                    let at = gpu.buffer(16, U::UNIFORM | U::COPY_DST);
+                    gpu.queue.write_buffer(&at, 0, &run(pos, count, shift, which.unwrap_or(0)));
+                    let table = whole(&vec![u32::MAX; blocks + 1]);
+                    let (owner, stamp) = (whole(&vec![u32::MAX; slots]), whole(&vec![0; slots]));
+                    let state = whole(&(0..16).map(|i| if i == 8 { blocks as u32 } else if i == 2 { 77 } else { 0 }).collect::<Vec<_>>());
+                    let (list, free, queue) = (whole(&vec![0; 4 * slots]), whole(&(0..blocks as u32).collect::<Vec<_>>()), whole(&vec![0; slots]));
+                    let counted = gpu.bind(&count_them, &[&at, &chosen, &table]);
+                    let word = read_back(&gpu, &[(&count_them, &counted, (1, 1, 1))], &table, blocks + 1);
+                    assert_eq!(word[blocks], fit as u32, "{} blocks in {slots} slots", read.len());
+                    assert!(word[..blocks].iter().all(|&w| w == u32::MAX), "the blocks' places as they were");
+                    let kernel = if which.is_some() { &only } else { &plain };
+                    let bind = gpu.bind(kernel, &[&at, &chosen, &table, &owner, &stamp, &state, &list, &free, &queue]);
+                    let state_left = read_back(&gpu, &[(kernel, &bind, (1, 1, 1))], &state, 16);
+                    [vec![state_left]].into_iter().flatten().chain([(&table, blocks + 1), (&owner, slots), (&stamp, slots), (&list, 4 * slots)].map(|(b, n)| read_back(&gpu, &[], b, n))).collect()
+                };
+                let (all, runs, rests) = (left(None), left(Some(if fit { 1 } else { 2 })), left(Some(if fit { 2 } else { 1 })));
+                assert_eq!(all, runs, "the one that is to run leaves what resolve leaves");
+                assert!(all[0][2] > 0 && all[1][..blocks].iter().any(|&s| (s as usize) < slots), "blocks were given slots");
+                assert_eq!(rests[0][2], 0, "the other one's list is empty");
+                assert!(rests[0].iter().enumerate().all(|(i, &w)| w == if i == 8 { blocks as u32 } else { 0 }));
+                assert!(rests[1][..blocks].iter().chain(&rests[2]).all(|&w| w == u32::MAX) && rests[3].iter().chain(&rests[4]).all(|&w| w == 0), "and the rest as it was");
+            }
+        }
+    }
 }

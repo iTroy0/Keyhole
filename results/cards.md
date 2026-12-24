@@ -7,6 +7,7 @@ What ran on other cards and PCs, on Linux, and on a processor without AVX-512. T
 Where a section further down says otherwise, this list is the later word. What was replaced or did not pay is in the [history](archive/cards-history.md).
 
 - RDNA4 (RX 9000): the driver computed loops over arrays wrong, so the engine probes for that at the load and writes them out ([the fault](#the-unit-tests-on-this-card-five-of-the-gpus-failed-and-why)). It reads long prompts as RDNA3 does since 2026-12-23 ([its default](reading.md#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22)).
+- The RX 7600 and the Radeon 740M to 890M have two thirds of the RX 7900 GRE's registers: by AMD's compiler a written run's delta rule spills to memory there, and the other kernels fit ([the count](#the-engines-kernels-on-other-radeon-chips-by-amds-compiler-2026-12-24)). Not measured on such a card.
 - NVIDIA's cards take their matrix units where the load's own check gives every output the CPU's bits: an RTX 3070 Laptop GPU read 8,192 tokens at 549.53 and 550.67 tok/s for 391.90 ([there](#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18)). An RTX 3090 wrote UD-IQ4_XS at 245.5 and 249.2 ([there](#what-it-measured)).
 - Without AVX-512 the CPU takes AVX2 kernels with the same bits, 3 to 5% slower where forced on the reference PC ([AVX2](archive/cards-history.md#the-cpus-kernels-with-avx2-the-same-bits-3-to-5-slower-on-the-reference-pc)); a Ryzen 9 5900X runs on them.
 - On Linux a card that fills up during a pass can hang and reset the GPU; keeping it from filling makes that rarer, not impossible ([what is left](#what-this-does-not-do)).
@@ -637,6 +638,33 @@ no AVX-512, so `ram`, `pcie` and `kq` run here. One rig job:
 
 So the kernel of a call of 8 runs at about 0.9x the plain read's time an expert: the CPU's experts
 are close to RAM's ceiling already, and what a call costs beyond that is its fixed 29 to 34 us.
+
+## The engine's kernels on other Radeon chips, by AMD's compiler (2026-12-24)
+
+**Status:** Read from machine code, no speed. The RX 9070 XT's chip holds every kernel as the RX 7900 GRE's does. On the smaller chips (RX 7600,
+Radeon 740M to 780M, 840M to 890M) one kernel of every written pass runs out of registers.
+
+A chip of this kind runs a kernel's threads in subgroups that stay in place until they are done, as many at once as its vector registers hold: 1,536 for
+32 threads on Navi 31 and 32, on RDNA4 and on Strix Halo, 1,024 on the others. A workgroup has to fit a compute unit whole. So a kernel shaped for the first may have half of its
+workgroups at once on the second, or not enough registers for one: then the compiler keeps values in memory (scratch), a store and a load for each.
+
+The 262 kernels that a start of UD-IQ4_XS gives the driver on an RX 7900 GRE at the app's settings, a prompt of 1,354 tokens read and 200 written, were built by the
+Radeon GPU Analyzer 2.15.1 (`rga -s vk-spv-offline -c CHIP -a STATISTICS.csv --comp KERNEL.spv`), 257 of them for all four:
+
+| chip | cards | two workgroups or more a compute unit | one |
+|---|---|---:|---:|
+| gfx1100 | RX 7900 GRE to 7900 XTX | 248 | 9 |
+| gfx1201 | RX 9070, 9070 XT | 248 | 9 |
+| gfx1150 | Radeon 880M, 890M | 241 | 16 |
+| gfx1103 | Radeon 740M, 760M, 780M | 241 | 16 |
+
+**The one that runs out** is the delta rule of a written run (`k::delta_relay` and its like, 512 threads, thirty layers of forty): 184 registers where they are, and
+128 with 208 bytes of scratch a thread on gfx1102 (RX 7600), gfx1103, gfx1150 and gfx1152. Its other two shapes, which `engine tune` tries, do not
+help: with 8 groups of threads a column 64 registers and 144 to 160 bytes there, with 2 groups 256 and 352 to 368, on every chip. On the RX 7900 GRE
+the compiler's 184 are the driver's own, as AMD's profiler shows them.
+
+**Not checked:** what it costs on such a card. Another compiler may do otherwise: Mesa's on Linux, where the 890M's and the 880M's tunes ran, is not this one. A shape that
+holds fewer rows in registers was not written.
 
 ## The GPU reset on Linux when the card fills during a pass (an RX 9070 XT, 2026-12-17 and 18)
 
