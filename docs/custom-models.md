@@ -2,11 +2,12 @@
 
 The engine runs files of the architecture qwen4exp: Qwen4-35B-A3B and Qwen3.8-Flash-Next as the catalog has them, and
 other people's files of the same models, fine-tunes among them, in the packings the engine computes (F32, F16, BF16,
-Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K and IQ4_XS: from 4 to 8 bits). Such a file is given by its path; three things
-then differ from a file of the catalog, each with a flag, and `engine inspect` says what a start would find before
-anything loads. The app's "Use own model" takes the same files and asks `inspect` first ([app.md](app.md)). A fine-tune
-the catalog lists, Swift-Qwen4-35B-A3B's files in unsloth's recipes, needs none of this: the app downloads and starts
-them as a model of its own, with the stock model's head and vision file ([qwen4-35b.md](qwen4-35b.md), section 11).
+Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K and IQ4_XS, and under 4 bits Q2_0, Q2_K, Q3_K and the IQ packings from
+IQ1_S to IQ3_S: [quants.md](quants.md)). Such a file is given by its path; three things then differ from a file of the
+catalog, each with a flag, and `engine inspect` says what a start would find before anything loads. The app's "Use own
+model" takes the same files and asks `inspect` first ([app.md](app.md)). A fine-tune the catalog lists,
+Swift-Qwen4-35B-A3B's files in unsloth's recipes, needs none of this: the app downloads and starts them as a model of
+its own, with the stock model's head and vision file ([qwen4-35b.md](qwen4-35b.md), section 11).
 
 The record of what was measured is [results/files.md](../results/files.md#other-peoples-model-files---ple-repacking---mtp).
 
