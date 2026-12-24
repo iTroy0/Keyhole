@@ -374,7 +374,7 @@ The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`,
 `KEYHOLE_KQ_SHAPE` (the VRAM experts' kernels of unsloth's files, the same bits: `0` as built, `1` with fewer threads a row,
 two shapes as `32x4/gather+16x2` with each input read once for several rows, or a list by packing as a tune keeps it,
 `in:iq4xs=32x1g32,in:q5k=32x1g32,out=16x2`; unless it is set the load chooses by card and packing,
-[results/writing.md](../results/writing.md#by-card-and-packing-each-input-read-once-for-several-rows-2026-12-17), "By card and packing", or by this card's tune, [above](#tune-for-this-card)), `KEYHOLE_MMA_FLOATS`, `KEYHOLE_TURN`, `KEYHOLE_SHARED`, `KEYHOLE_ATTEND16`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
+[results/writing.md](../results/writing.md#by-card-and-packing-each-input-read-once-for-several-rows-2026-12-17), "By card and packing", or by this card's tune, [above](#tune-for-this-card)), `KEYHOLE_MMA_FLOATS`, `KEYHOLE_TURN`, `KEYHOLE_SHARED`, `KEYHOLE_ATTEND16`, `KEYHOLE_RAW_RUNS`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or

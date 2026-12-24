@@ -7,7 +7,8 @@
 - **Replies are written faster, most where a file is written again** ([results/writing.md](results/writing.md#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24), "A
   pass's commands past wgpu"). On UD-IQ4_XS and an RX 7900 GRE as the app starts the engine, the same tokens by 0.1.25 and
   by this build: a file written again 563 tok/s for 437, the code prompt 240 for 230, an edit 235 for 229, a chat 217 for 207, with the same
-  bits. A pass's commands go to the graphics driver without a second check of each, which spares a slow processor the most;
+  bits. A pass's commands go to the graphics driver without a second check of each, which spares a slow processor the most (a driver that
+  freezes or resets on it: `KEYHOLE_RAW_RUNS=0`, in Settings, "Further switches");
   where a layer waits for the processor's experts the GPU reads the next layer's weights into its cache, on any card whose
   cache is worth it; and a pass copies up to 15 tokens that the chat already holds, where 7 were the most.
 - **Prompts are read faster, a chat's reads some 8% in a context of 262,144 tokens and some 4% in one of up to 131,072** ([results/reading.md](results/reading.md#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24), "A
