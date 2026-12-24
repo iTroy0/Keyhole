@@ -26,6 +26,7 @@ Anthropic's API. Windows 11, and Linux ([docs/linux-app.md](docs/linux-app.md));
 | `engine/fixtures/` | Small tracked inputs: warm-ups, prompts, the tokenizer's and chat format's fixtures. |
 | `app/` | The Keyhole app, a part a file: `main.mjs` starts it; `host/` holds the conversation and serves the page (`start.mjs` wires the parts; `updates.mjs` and `update-install.mjs` update a release in place, its signature checked by `update-key.mjs`); `tools/` are the model's tools; `app.mjs` owns the engine and `engine/` starts it with no shell (`modes.mjs` turns a file and mode into the engine's flags as `chat.sh` does, `serve.mjs` runs and stops it, `rig.mjs` takes the rig's lock, `watch.mjs` stops it if the app is gone); `cli.mjs` is `keyhole-cli`, the models listed, downloaded and served and Keyhole updated without the window; `settings.mjs` keeps the settings, `checks.mjs` looks at this PC, `fit.mjs` reckons this PC's defaults, `models/` lists the model files (`catalog.mjs`), downloads them one at a time (`download.mjs`) and has the engine make the ones made on this PC (`make.mjs`); `mcp/` links the chat window to the MCP servers switched on (where they come from, how each is reached, the protocol's client, what the model is offered) and `mcp.mjs` gives them to Claude Code; `web/` is the page (`ui/` the frame and the chat, `screens/` the Start page with the settings and the models, `pane/` the preview pane beside the chat: a file, its changes, a page run sandboxed, `styles/`); `claude/tools-server.mjs` gives Claude Code web search and a file writer; `native/` is `Keyhole.exe` (Rust, WebView2; `Keyhole` on Linux, WebKitGTK) and `release/` packs the release's zip (`pack-linux.mjs` the Linux `.tar.gz`; `sign.mjs` signs both); `pc.mjs` reads this PC for the panels (`pc-linux.mjs` on Linux); `tests/` are its checks (`node app/tests/NAME.mjs`; `preview.mjs` draws every screen). |
 | `chat.sh`, `code.sh`, `serve.sh` | The launchers from a terminal. `chat.sh` turns a mode's word (`qwen`, `qwen4-35b-iq4xs`, ...) into the engine's files and flags; the app has the same table in `app/engine/modes.mjs`. `code.sh` runs Claude Code on the engine (its tools' servers in `code-mcp.json`). |
+| `check.mjs` | `node check.mjs`: the checks a change needs before it goes in (the pages' links, the app's suites, the window, the engine with its unit tests and quick gates), without those that passed with the same files. |
 | `rig.sh`, `refresh.sh` | `rig.sh` runs a build, test or benchmark as the machine's one job; `refresh.sh` writes a model's large files anew, in order, where the drive has slowed reading them. |
 | `Keyhole.cmd` | The double-click start on Windows: the Keyhole app (`app/native`'s `Keyhole.exe` where it is built, else an Edge window). |
 | `keyhole-cli.cmd` | `keyhole-cli` in a terminal: `app/cli.mjs`, on a release's own Node.js or the one on the PATH. |
@@ -66,11 +67,15 @@ Anthropic's API. Windows 11, and Linux ([docs/linux-app.md](docs/linux-app.md));
 ## Build, test, measure
 
 ```
-cargo build --release --offline --manifest-path engine/Cargo.toml     # about 20 s once built before
+node check.mjs                                                        # what your change needs, and nothing that has passed already
+cargo build --release --offline --manifest-path engine/Cargo.toml     # 6 to 12 s after a change; 2 to 3 minutes the first time
 cargo test --release --offline --manifest-path engine/Cargo.toml      # every line "0 failed"
 ```
 
-Both through `rig.sh`. The gates are in `CONTRIBUTING.md`; the variables the records' commands use
+`check.mjs` takes the rig by itself; the other two go through `rig.sh`. It knows a part (the app, the window, the engine)
+by its files' contents, so a branch it has passed is not checked again once it is merged with nothing else changed. A
+one-line change to the engine takes it 83 s with the quick gates, one to the app some two minutes. Every gate:
+`node check.mjs gates`, about 6 minutes, before a release. The gates are in `CONTRIBUTING.md`; the variables the records' commands use
 (`E`, `MFLASH`, `C`, ...) in `results/README.md`. `KEYHOLE_TIMES=1` makes `run` print where a
 token's time went; `python -I lab/logparts.py results/cache/code.log` turns a Claude Code session's
 log into a table by context length. Compare two builds back to back in one sitting, never against

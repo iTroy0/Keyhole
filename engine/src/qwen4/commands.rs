@@ -153,7 +153,8 @@ fn report(what: &str, s: &Stats, seconds: f64) {
 /// a batch then trades by what was written (`standing`), with experts a step moved. CHECK.bin (`python lab/qwen4.py model-check`): six u32 (layers, tokens, width, vocabulary,
 /// experts used, experts), the tokens, then for every token and layer h′ (f32), for every token
 /// and layer the picks (u16, best first), for every token and layer h (f32), for every token the
-/// log-softmax of the logits.
+/// log-softmax of the logits. With --ways N,N,... the tokens go once in pieces of up to each N, from position 0 and in the one
+/// load, which takes some 20 times as long as 46 tokens do; each way prints what a run with --batch N prints.
 fn verify(args: &[String], warm: &Path, check: &Path) -> io::Result<()> {
     let file = std::fs::read(check)?;
     let word = |i: usize| u32::from_le_bytes(file[4 * i..4 * i + 4].try_into().unwrap()) as usize;
@@ -172,7 +173,10 @@ fn verify(args: &[String], warm: &Path, check: &Path) -> io::Result<()> {
     assert_eq!(file.len(), logp + 4 * window * vocab, "{} is not a qwen4exp model check file{}", check.display(), if from > 0 { format!(" whose values start at position {from}") } else { String::new() });
     // --ctx N: a context of N positions, for the experts that share the keys' buffers (`Qwen4::make_room`).
     let ctx = args.iter().position(|a| a == "--ctx").map_or(0, |i| args[i + 1].parse().expect("--ctx needs a number"));
-    let mut m = open(args, warm, tokens.max(64).max(ctx), 1)?;
+    let ways: Vec<usize> = args.iter().position(|a| a == "--ways").map_or(vec![], |i| args[i + 1].split(',').map(|n| n.parse().expect("--ways needs numbers with commas between: 1,8,46")).collect());
+    let one_way = ["--batch", "--steps", "--from", "--picks", "--values", "--picture"];
+    assert!(ways.is_empty() || (args.iter().any(|a| a == "--still") && !args.iter().any(|a| one_way.contains(&a.as_str()))), "--ways goes with --still, so that each finds the experts where the last did, and without {}", one_way.join(", "));
+    let mut m = open(args, warm, tokens.max(64).max(ctx), ways.iter().copied().max().unwrap_or(1))?;
     assert!((m.layers, m.d, m.vocab, m.used, m.experts) == (layers, d, vocab, used, experts), "the check file is from another model");
     // --picture ROWS.bin: the check file's prompt holds a picture (lab/qwen4.py's pass of an
     // image prompt), whose rows stand where its tokens are, the first run of the picture's
@@ -186,6 +190,39 @@ fn verify(args: &[String], warm: &Path, check: &Path) -> io::Result<()> {
         m.see(vec![Picture { at, nx, ny, rows: std::rc::Rc::new(gguf::f32s(&file[8..])) }]);
         println!("  a picture of {nx} x {ny} tokens at place {at}: its rows from {}", args[i + 1]);
     }
+    let reference = Reference { file: &file, ids: &ids, layers, tokens, d, vocab, used, from, window, inputs, picks, mixed, logp };
+    if ways.is_empty() {
+        return hold(args, &mut m, &reference);
+    }
+    for way in ways {
+        m.reset();
+        (m.batch_max, m.stats) = (way, Stats::default());
+        hold(args, &mut m, &reference)?;
+    }
+    Ok(())
+}
+
+/// A check file of `verify`'s: its bytes, its tokens, the model's sizes, the first position whose values it holds and how many
+/// it holds, and where in it each part begins.
+struct Reference<'a> {
+    file: &'a [u8],
+    ids: &'a [u32],
+    layers: usize,
+    tokens: usize,
+    d: usize,
+    vocab: usize,
+    used: usize,
+    from: usize,
+    window: usize,
+    inputs: usize,
+    picks: usize,
+    mixed: usize,
+    logp: usize,
+}
+
+/// The check file's tokens through the model from position 0, held against the file (`verify`).
+fn hold(args: &[String], m: &mut Qwen4, reference: &Reference) -> io::Result<()> {
+    let &Reference { file, ids, layers, tokens, d, vocab, used, from, window, inputs, picks, mixed, logp } = reference;
     let t0 = Instant::now();
     let first = args.iter().position(|a| a == "--steps").map_or(0, |i| args[i + 1].parse::<usize>().expect("--steps needs a number").min(tokens));
     assert!(from == 0 || first == 0, "--from and --steps do not go together");

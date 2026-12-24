@@ -37,7 +37,9 @@ try {
     // 0.84 GB); on Linux the app reads it from the driver's mem_info_vram files (amdgpu's), which a PC without such a card
     // lacks, GitHub's runner among them: there the records' 1.0 GB stands in, and the picks are the same.
     await go("Models");
-    await page.until(`document.querySelector(".models-pc") && document.querySelector(".mfiles")`, "the Models screen");
+    // On a busy PC that watch answers a moment after the screen is there.
+    const watched = process.platform === "linux" ? "true" : `/held by other programs/.test(document.querySelector(".models-pc").textContent)`;
+    await page.until(`document.querySelector(".models-pc") && document.querySelector(".mfiles") && ${watched}`, "the Models screen");
     const held = "(, [\\d.]+ GB of it held by other programs)" + (process.platform === "linux" ? "?" : "");
     assert.match(await page.run(`document.querySelector(".models-pc").textContent`),
         new RegExp(`^This PC: NVIDIA GeForce RTX 3070 Laptop GPU, 8 GB${held}; 16 GB of RAM, 10 GB of it for experts\\. Fit is reckoned at a context of 49,152\\.$`));

@@ -83,7 +83,7 @@ const crashLog = path.join(repo, "results", "cache", "logs", "app-2026-12-18-120
 fs.mkdirSync(path.dirname(crashLog), { recursive: true });
 fs.writeFileSync(crashLog, "app: the host ends on a failure that nothing caught: Error: a check's\n");
 const host = await start({ engine: `http://127.0.0.1:${free}`, ctx: 0, effort: "medium", log, bash: gitBash(), chats: path.join(home, "chats"), quiet: true, claudeConfig,
-    app: { repo, bash: gitBash(), settings, opens, engine, events, nics: () => adapters, crashed: { since: crashSince, log: crashLog }, shows: (target, file) => shown.push([target, file]) } });
+    app: { repo, bash: gitBash(), settings, opens, engine, events, nics: () => adapters, every: { networks: 400, saved: 400 }, crashed: { since: crashSince, log: crashLog }, shows: (target, file) => shown.push([target, file]) } });
 const state = empty(), stop = new AbortController();
 listen(host.url, host.token, e => apply(state, e), stop.signal).catch(() => {});
 const post = (route, body) => call(host.url, host.token, route, body);
@@ -614,7 +614,7 @@ try {
     adapters = HOME;
     await until(s => s.status.served?.lan?.open?.[0]?.address === "192.168.1.23", "the cable's address again");
     assert.deepStrictEqual([since().length, since().at(-1), state.status.served.lan.closed, state.app.stale], [3, { key: true, at: ["192.168.1.23"] }, closedHome, false]);
-    await sleep(3500); // the next look finds nothing changed, and tells the engine nothing
+    await sleep(1200); // the next looks find nothing changed, and tells the engine nothing
     assert.strictEqual(since().length, 3);
     // A new key counts at once too: the engine that runs is given it with the addresses, and no start is asked for. (This
     // check said before that the engine kept the key it was started with, and passed on a moment's state.)

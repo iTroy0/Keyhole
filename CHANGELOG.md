@@ -7,8 +7,8 @@
 - **RDNA4's cards (RX 9000) read long prompts faster, an RX 9070 XT some 4%** (#30; [results/qwen-read.md](results/qwen-read.md), "Asked for on a card
   the placed kernels do not fit"). They read them as an RX 7600 to 7900 does since 0.1.24, most of a long piece's products in
   32-bit floats off the card's matrix units, which 0.1.25 did there only with `KEYHOLE_MMA_FLOATS=1`. An RX 9070 XT on
-  Windows with UD-IQ4_XS, one run each way: 16,384 tokens at 2,531 tok/s for 2,444 and pieces of 300 at 1,413 for 1,379, with 78 fewer experts
-  in VRAM, and a reply written as fast. The RX 9070, 9060 XT and 9060 and the Radeon AI PRO cards take it unmeasured. A long
+  Windows with UD-IQ4_XS, two runs each way: 16,384 tokens at 2,531 and 2,655 tok/s for 2,444 and 2,537, pieces of 300 at 1,413
+  and 1,645 for 1,379 and 1,610, and a reply written as fast, with 61 to 78 fewer experts in VRAM. The RX 9070, 9060 XT and 9060 and the Radeon AI PRO cards take it unmeasured. A long
   piece's last bits are others than before there, as on RDNA3's cards; `KEYHOLE_MMA_FLOATS=0` keeps every product on the units.
 
 ## 0.1.25 (2026-12-23)

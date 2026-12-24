@@ -33,6 +33,9 @@ import { apply, call, empty, listen } from "../web/state.js";
 import { difference, inline, paint, parse, partial, visible } from "../web/text.js";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** What takes its time to show, or must not have happened by then: looked at once the rest of the check is done, no sooner than
+ *  `ms` from now, so that the check does not stand still meanwhile. */
+const looks = [], atTheEnd = (ms, look) => looks.push([Date.now() + ms, look]);
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64"); // one pixel
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "keyhole-chat-")), folder = path.join(home, "project"), outside = path.join(home, "outside"), chats = path.join(home, "chats");
@@ -251,12 +254,12 @@ try {
         setTimeout(() => halt.abort(), 300);
         await assert.rejects(run("Bash", { command: "(sleep 2; echo leak > leak-2.txt) & sleep 20" }, { ...jobbed, signal: halt.signal }), /\[stopped by the user\]/);
         t0 = Date.now();
-        assert.strictEqual(await run("Bash", { command: "(sleep 2; echo late > late.txt) & echo started" }, jobbed), "started\n");
+        assert.strictEqual(await run("Bash", { command: "(sleep 2; echo late > late-0.txt) & echo started" }, jobbed), "started\n");
         assert.ok(Date.now() - t0 < 3000, `in the job, a command that left a job in the background came back in ${Date.now() - t0} ms`);
         await exact(jobbed); // through the job's runner, which quotes its arguments by the same rule
         job.end(); // the host's end
-        await wait(3500);
-        assert.deepStrictEqual(["leak-1.txt", "leak-2.txt", "late.txt"].filter(f => fs.existsSync(f)), [], "what the commands started ended with them, or with the job");
+        const started = ["leak-1.txt", "leak-2.txt", "late-0.txt"].map(f => path.resolve(f));
+        atTheEnd(3500, () => assert.deepStrictEqual(started.filter(f => fs.existsSync(f)), [], "what the commands started ended with them, or with the job"));
     }
     // What a command leaves listening on a port is told in a later result, once to each conversation, and so is its end
     // (tools/listening.mjs): a listening line is known by its remote address, whatever the word for its state.
@@ -808,8 +811,8 @@ try {
         other.quit();
         await other.ended;
         assert.ok(Date.now() - from9 < 6000, "the host took longer to end than the job runs: this PC is too busy for this check");
-        await sleep(from9 + 7000 - Date.now());
-        assert.strictEqual(fs.existsSync("late.txt"), false, "a background job outlived its host");
+        const late = path.resolve("late.txt");
+        atTheEnd(from9 + 7000 - Date.now(), () => assert.strictEqual(fs.existsSync(late), false, "a background job outlived its host"));
         assert.ok(!fs.readdirSync(chats).some(name => name.startsWith(path.basename(path.dirname(lateOut)))), "the deleted conversation's file");
     }
 
@@ -1408,7 +1411,8 @@ try {
     // The window gone: a host whose page's stream has ended quits by itself, 5 s later (a reload comes back sooner).
     const s = await page(windowed);
     s.close();
-    assert.strictEqual(await Promise.race([windowed.ended.then(() => "quit"), sleep(9000).then(() => "still there")]), "quit");
+    const gone = Promise.race([windowed.ended.then(() => "quit"), sleep(9000).then(() => "still there")]);
+    atTheEnd(0, async () => assert.strictEqual(await gone, "quit"));
     // A host without a window stays until it is told to go (a scripted client's way to end it).
     const told = await begin();
     assert.strictEqual(await Promise.race([told.ended.then(() => "quit"), sleep(600).then(() => "still there")]), "still there");
@@ -1458,6 +1462,7 @@ try {
     assert.deepStrictEqual(partial('{"file_path": "x", "replace_all": true, "limit": 12, "old_string": "a'), { file_path: "x", replace_all: true, limit: 12, old_string: "a" });
     for (const whole of [{ file_path: "a b.txt", content: "tab\there, quote \" and \\ and é\n" }, { command: "echo 'x'", timeout: 30 }]) assert.deepStrictEqual(partial(JSON.stringify(whole)), whole); // and when it is whole
 
+    for (const [at, look] of looks) { await sleep(at - Date.now()); await look(); }
     console.log("ok");
 } finally {
     for (const host of hosts) host.quit();

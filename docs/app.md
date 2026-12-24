@@ -1134,6 +1134,8 @@ window", has these rules whole. Besides:
 
 ### Checking it
 
+`node check.mjs app`, from Keyhole's folder, runs all of these that need no model, side by side.
+
 ```
 node app/tests/host.mjs          # the host: tools, questions, the server's refusals, the last message sent again or edited, compaction, background commands, a dev server started and ended by its Stop and by the quit
 node app/tests/mcp.mjs           # MCP servers: where they come from, ${VAR}, a pasted snippet; the client by stdio, streamable HTTP and SSE, of each revision; the offer and its search; several in a host; the server for Claude Code
@@ -1146,7 +1148,8 @@ node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start'
 node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused, its tune line), a pull, a pull's JSON lines (a download stopped and resumed, its check, files here, a make), and a tune (its JSON lines, its short lines, --share, --check, --forget, a stop, refused while an engine answers and on the battery)
 node app/tests/tune.mjs          # Tune for this card in the app: each file's account from engine inspect, refusals, a tune, a re-check, a stop, a failure, a tune while the engine runs (stopped and started again), Forget, a driver update
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
-node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text; Try again and Edit; an MCP tool's question
+node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text; Try again and Edit
+node app/tests/page-line.mjs     # the chat's status line, a context that fills and one the engine makes room in, an MCP tool's question, the same way
 node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, the MCP servers' card, Engine (and its settings for other programs, the switch for other devices, its addresses and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report, Tune for this card from the Start page and Settings), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory

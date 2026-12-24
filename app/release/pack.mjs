@@ -7,8 +7,8 @@
 // It packs what is built; it builds nothing (builds go through rig.sh). Before it, the engine and Keyhole.exe (the
 // app's window, app/native), in a folder of their own and with the builder's home folder written as ~ in the source
 // paths a build keeps (the crates' panic messages name the files they were built from):
-//   RUSTFLAGS="--remap-path-prefix=$USERPROFILE=~" cargo build --release --offline --manifest-path engine/Cargo.toml --target-dir results/cache/release/target
-//   RUSTFLAGS="--remap-path-prefix=$USERPROFILE=~" cargo build --release --offline --manifest-path app/native/Cargo.toml --target-dir results/cache/release/target
+//   CARGO_INCREMENTAL=0 RUSTFLAGS="--remap-path-prefix=$USERPROFILE=~" cargo build --release --offline --manifest-path engine/Cargo.toml --target-dir results/cache/release/target
+//   CARGO_INCREMENTAL=0 RUSTFLAGS="--remap-path-prefix=$USERPROFILE=~" cargo build --release --offline --manifest-path app/native/Cargo.toml --target-dir results/cache/release/target
 // The app's files are those git tracks. Every file packed is looked through for the home folder's path, and nothing
 // is zipped if one holds it. Node.js comes from nodejs.org's own zip of the version pinned below, checked by its
 // SHA-256, kept in results/cache/release after the first time. The zip is then signed (sign.mjs): the app updates itself
@@ -40,7 +40,7 @@ const sha = file => crypto.createHash("sha256").update(fs.readFileSync(file)).di
 const need = (file, how) => { if (!fs.existsSync(file)) { console.error(`${path.relative(KEYHOLE, file)} is not there: ${how}`); process.exit(1); } };
 
 const built = "results/cache/release/target/release"; // the programs, built as said above
-const build = manifest => `RUSTFLAGS="--remap-path-prefix=$USERPROFILE=~" cargo build --release --offline --manifest-path ${manifest} --target-dir results/cache/release/target`;
+const build = manifest => `CARGO_INCREMENTAL=0 RUSTFLAGS="--remap-path-prefix=$USERPROFILE=~" cargo build --release --offline --manifest-path ${manifest} --target-dir results/cache/release/target`;
 need(at(...built.split("/"), "keyhole-engine.exe"), build("engine/Cargo.toml"));
 need(at(...built.split("/"), "Keyhole.exe"), build("app/native/Cargo.toml"));
 

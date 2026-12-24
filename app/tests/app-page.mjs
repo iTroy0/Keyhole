@@ -238,7 +238,7 @@ try {
     assert.deepStrictEqual(await page.run(`[${BENCH}.open, ${BENCH}.querySelector(".mono")?.textContent, ${BENCH}.querySelector('[data-name="bench-go"]').textContent]`),
         [false, "Qwen4-35B-A3B-UD-IQ4_XS", "Measure"]);
     await page.run(`${BENCH}.querySelector("summary").click()`);
-    process.env.FAKE_RUN_MS = "3000"; // each run's load 1.5 s, and as long again for the run itself
+    process.env.FAKE_RUN_MS = "1400"; // each run's load 0.7 s, and as long again for the run itself
     await page.run(`${BENCH}.querySelector('[data-name="bench-go"]').click()`);
     const benchSays = `${BENCH}.querySelector('[role="status"]')?.textContent ?? ""`;
     await page.until(`/^Run 1 of 3: loading the model… \\d+ s$/.test(${benchSays})`, "the first run's load");
@@ -503,7 +503,7 @@ try {
     // move, and the screen is drawn again once it is let go.
     await page.run(`(() => { const n = window.held = document.querySelector('[data-name="connect"] .fact dd span'), r = document.createRange();
         r.selectNodeContents(n); getSelection().removeAllRanges(); getSelection().addRange(r); })()`);
-    await sleep(2500);
+    await sleep(1500);
     assert.deepStrictEqual(await page.run(`[window.held.isConnected, getSelection().toString() === window.held.textContent]`), [true, true]);
     await page.run(`getSelection().removeAllRanges()`);
     await page.until(`!window.held.isConnected`, "the Engine screen drawn again once the selection is let go");

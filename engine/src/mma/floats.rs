@@ -11,7 +11,7 @@
 //! on rows of 256 and 512 (1.6e-8 to 2.3e-8 for 1.0e-8 to 1.4e-8).
 //!
 //! On RDNA3's cards (`CARDS`), measured on an RX 7900 GRE, and on RDNA4's (`RDNA4`), measured on an RX 9070 XT: its units
-//! make 2.6 times the int8 products of the other's a second (results/rx9070xt.md), and yet it read 16,384 tokens 3.6% faster
+//! make 2.6 times the int8 products of the other's a second (results/rx9070xt.md), and yet it read 16,384 tokens 4.1% faster
 //! so (results/qwen-read.md, "Asked for on a card the placed kernels do not fit"). An integrated GPU reads the weights, here
 //! again for every 16 positions, from the machine's RAM and keeps its units, unless KEYHOLE_MMA_FLOATS=1 asks for these.
 

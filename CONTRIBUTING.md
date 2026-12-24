@@ -17,20 +17,20 @@ Thank you for looking. Keyhole has three rules, and the rest of this page is how
 On a PC set up as in [docs/setup.md](docs/setup.md):
 
 ```
-cargo build --release --manifest-path engine/Cargo.toml       # 30 to 60 s on the reference PC once the crates are there
-cargo test --release --manifest-path engine/Cargo.toml        # about 10 s there; runs the GPU's kernels too
+node check.mjs                                                # what your change needs, and nothing that has passed already
+cargo build --release --manifest-path engine/Cargo.toml       # 2 to 3 minutes the first time on the reference PC, then 6 to 12 s after a change
+cargo test --release --manifest-path engine/Cargo.toml        # as long, and about 10 s to run; runs the GPU's kernels too
 ```
 
-(The times are `docs/setup.md`'s, step 5.) The tests also check the GPU and its driver. Every
-`test result:` line must say `0 failed`. The lab is Python 3.12 with torch and numpy
+`node check.mjs` looks at which parts' files are not those it last passed with, and runs what they need: the pages' links;
+the app's checks, side by side; the window; the engine, with its tests and the quick gates of the models that are there. Run it before you send a change. The tests also
+check the GPU and its driver. Every `test result:` line must say `0 failed`. The lab is Python 3.12 with torch and numpy
 (`docs/setup.md`, step 3); run its scripts with `python -I`.
 
 Every push and pull request is built on GitHub's machines, on Windows and on Linux
-(`.github/workflows/build.yml`): the engine and its tests that need no GPU, the app's window, the
-app's checks (`app/tests/`: first those that need no browser, then those that drive the page in the
-Chrome or Edge those machines have; each runs to its end, and the step names those that failed), and
-the documents' links. Before you send a change to the app, run the checks of what it touches:
-`node app/tests/NAME.mjs`; [docs/app.md](docs/app.md), "Checking it", says what each covers.
+(`.github/workflows/build.yml`): the engine, its tests that need no GPU, the app's window and the app's checks
+(`node check.mjs app`; those that need a page drive the Chrome or Edge those machines have) side by side, and the documents'
+links. A part whose files are those it last passed with is not done again. One of the app's checks alone is `node app/tests/NAME.mjs`; [docs/app.md](docs/app.md), "Checking it", says what each covers.
 
 Only one engine fits in the PC's memory, and a build or a run beside a measurement makes the
 measurement wrong: run one thing at a time. `bash rig.sh WHO SECONDS COMMAND ...` queues jobs so
@@ -38,6 +38,10 @@ that they do: it waits up to 4 minutes for its turn, runs the command for at mos
 most), and WHO is any name of yours, which keeps your place in the queue.
 
 ## The gates
+
+`node check.mjs gates` runs those of `engine/fixtures/gates.json`: each file of the models that is there, a token at a time, in
+runs of 8 and as a batch, in one load (`verify ... --ways 1,8,46`), about 6 minutes for all of them on the reference PC. A
+change to the engine runs the quick ones with `node check.mjs`. By hand:
 
 `results/README.md` says how to read the records: the variables their commands use (`E`,
 `MFLASH`, `C` below), the gates with their hashes, how far a timing can be trusted, and that

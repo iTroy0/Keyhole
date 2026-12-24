@@ -4804,12 +4804,20 @@ the units, as an RX 9070 XT has them: the 46 tokens of UD-IQ4_XS in a long piece
 
 Without the variable every card reads as before (the gates of UD-IQ4_XS and UD-Q5_K_M a token at a time and with `--batch 46`,
 of the 8-bit and the IQ4_NL-experts files with `--batch 46`; `cargo test`: 346 and 14 passed, 0 failed, 1 ignored). An RX
-9070 XT ran it on Windows with release 0.1.25 the same day, one run each way
-([issue #30](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8006807144)): 16,384 tokens at 2,530.5 tok/s with both variables for
-2,443.7 without, pieces of 300 at 1,412.9 for 1,378.6, the code prompt at 1,287.0 for 1,263.7, writing at 317.0 for 318.6, with
-5,469 experts in VRAM for 5,547. It was faster in all three reads with fewer experts in VRAM, and so both are the default on
-RDNA4's cards since (`floats::wanted`; PCI devices 0x7550, 0x7551 and 0x7590). Not checked: the gates on that card, a second run
-there, an RX 9070 XT on Linux, and RDNA4's other cards (RX 9070, 9070 GRE, 9060 XT and 9060, Radeon AI PRO R9700 and R9600D).
+9070 XT ran it on Windows with release 0.1.25 the same day, two runs each way in the order without, with, with, without
+([issue #30](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8006807144), [the second pair](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8009440901)):
+
+| tok/s | without | with both variables | the means |
+|---|---|---|---|
+| 16,384 tokens | 2,443.7, 2,536.8 | 2,530.5, 2,654.9 | +4.1% |
+| pieces of 300 | 1,378.6, 1,609.9 | 1,412.9, 1,645.4 | +2.3% |
+| the code prompt | 1,263.7, 1,678.1 | 1,287.0, 1,726.2 | +2.4% |
+| writing | 318.6, 322.4 | 317.0, 324.6 | +0.1% |
+| experts in VRAM | 5,547, 5,948 | 5,469, 5,887 | |
+
+It was faster in every read of both pairs, with fewer experts in VRAM, and so both are the default on
+RDNA4's cards since (`floats::wanted`; PCI devices 0x7550, 0x7551 and 0x7590). Not checked: the gates on that card,
+an RX 9070 XT on Linux, and RDNA4's other cards (RX 9070, 9070 GRE, 9060 XT and 9060, Radeon AI PRO R9700 and R9600D).
 
 ### Not done, not checked
 

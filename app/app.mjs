@@ -209,8 +209,8 @@ export function linuxTerminal({ starter, script, effort, folder, env }) {
  *  `updates`: the check for a newer release of Keyhole (host/updates.mjs), whose finding the page is told; `crashed`: the
  *  app's last run, where it ended without closing ({ since, log }: app/logs.mjs, `lastRun`), else null; `shows`: what opens
  *  a log on this PC (`showLog`; the checks give their own); `nics`: this PC's network adapters, as os.networkInterfaces()
- *  gives them, none where it fails (`switchLan`). */
-export function owner({ repo, bash, settings, log, hooks, opens, updates, crashed = null, shows = showLog, engine = [engineExe(repo)], get = httpGet, dialog = pick, events = wevtutil, nics = () => { try { return os.networkInterfaces(); } catch { return {}; } } }) {
+ *  gives them, none where it fails (`switchLan`); `every`: the ms between two looks at them, and at the chats kept. */
+export function owner({ repo, bash, settings, log, hooks, opens, updates, crashed = null, shows = showLog, engine = [engineExe(repo)], get = httpGet, dialog = pick, events = wevtutil, nics = () => { try { return os.networkInterfaces(); } catch { return {}; } }, every = { networks: 3000, saved: 5000 } }) {
     let phase = "idle"; // idle, waiting (for the rig), starting, loading, ready, stopping, ended
     let child = null, winpid = 0, holder = "", why = "", since = 0, ran = null, said = [], next = null, attempt = null;
     let advised = null; // what to do after a start that ended or could not begin, by its words (engine/advice.mjs), or null
@@ -416,8 +416,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     /** With the setting off and no engine that still keeps chats, what was kept goes. */
     const tidySaved = () => (settings.get().saved || (child && +(JSON.parse(used || "{}").env?.KEYHOLE_SAVED_GB ?? 0) > 0) ? saved.look() : saved.empty());
     tidySaved().catch(() => {});
-    setInterval(() => { if (settings.get().saved) saved.look().catch(() => {}); }, 5000).unref();
-    setInterval(() => { switchLan(true); lookNear().catch(() => {}); }, 3000).unref();
+    setInterval(() => { if (settings.get().saved) saved.look().catch(() => {}); }, every.saved).unref();
+    setInterval(() => { switchLan(true); lookNear().catch(() => {}); }, every.networks).unref();
     lookNear().catch(() => {});
     /** `lan` for an engine at `port` that lets other devices in with `key` on the open addresses of `found` (lan.mjs,
      *  `addresses`), where it did not refuse them (`refused`, its answer's "ADDRESS:PORT: why"). */

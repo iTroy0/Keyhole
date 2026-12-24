@@ -8,8 +8,8 @@
 //
 // The file is then signed on the release PC (sign.mjs): the app updates itself to no other.
 // It packs what is built; it builds nothing. Before it, the engine and the window, with the home folder written as ~:
-//   RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --manifest-path engine/Cargo.toml --target-dir results/cache/release/target
-//   RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --manifest-path app/native/Cargo.toml --target-dir results/cache/release/target
+//   CARGO_INCREMENTAL=0 RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --manifest-path engine/Cargo.toml --target-dir results/cache/release/target
+//   CARGO_INCREMENTAL=0 RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --manifest-path app/native/Cargo.toml --target-dir results/cache/release/target
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -35,7 +35,7 @@ const need = (file, how) => { if (!fs.existsSync(file)) { console.error(`${path.
 const run = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: "utf8" }); if (r.status !== 0) { console.error(`${cmd} failed: ${r.stderr || r.error}`); process.exit(1); } return r.stdout; };
 
 const built = "results/cache/release/target/release";
-const build = manifest => `RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --manifest-path ${manifest} --target-dir results/cache/release/target`;
+const build = manifest => `CARGO_INCREMENTAL=0 RUSTFLAGS="--remap-path-prefix=$HOME=~" cargo build --release --manifest-path ${manifest} --target-dir results/cache/release/target`;
 need(at(...built.split("/"), "keyhole-engine"), build("engine/Cargo.toml"));
 need(at(...built.split("/"), "Keyhole"), build("app/native/Cargo.toml"));
 

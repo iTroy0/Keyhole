@@ -689,6 +689,8 @@ try {
         assert.strictEqual(read(path.join(native, "results", "cache", "app.log")), "update: 9.9.9 put in place; restarting\n");
         const said8 = [];
         tidy(native, { version: "9.9.9", say: line => said8.push(line) });
+        // Windows may hold a program that has just ended for a moment: what is in use then, a later start deletes.
+        for (let i = 0; fs.existsSync(up) && i < 100; i++) { await new Promise(r => setTimeout(r, 100)); tidy(native, { version: "9.9.9", say: line => said8.push(line) }); }
         assert.deepStrictEqual([/9\.9\.9 put in place at this start/.test(said8[0]), fs.existsSync(up)], [true, false], said8.join("\n"));
     }
 
