@@ -153,12 +153,18 @@ pub fn isa(args: &[String]) {
         let extensions = [ash::amd::shader_info::NAME.as_ptr()];
         let priorities = [1.0f32];
         let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(0).queue_priorities(&priorities)];
-        let mut zeroed = vk::PhysicalDeviceVulkan13Features::default().shader_zero_initialize_workgroup_memory(true);
+        let mut zeroed = vk::PhysicalDeviceVulkan13Features::default().shader_zero_initialize_workgroup_memory(true).subgroup_size_control(true);
         let device = instance.create_device(physical, &vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&extensions).push_next(&mut zeroed), None).expect("a device with VK_AMD_shader_info");
         let shader = device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&words), None).expect("a shader module");
         let sets = [device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings), None).expect("a set's layout")];
         let layout = device.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&sets), None).expect("a pipeline's layout");
-        let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(shader).name(c"main");
+        // KBENCH_WAVE=32: with subgroups of so many threads, not the driver's choice.
+        let wave = std::env::var("KBENCH_WAVE").ok().map(|v| v.parse::<u32>().expect("KBENCH_WAVE: threads of a subgroup"));
+        let mut asked = vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo::default().required_subgroup_size(wave.unwrap_or(64));
+        let mut stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(shader).name(c"main");
+        if wave.is_some() {
+            stage = stage.push_next(&mut asked);
+        }
         let pipeline = device.create_compute_pipelines(vk::PipelineCache::null(), &[vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout)], None).expect("a pipeline")[0];
         let amd = ash::amd::shader_info::Device::new(&instance, &device);
         let text = amd.get_shader_info_disassembly(pipeline, vk::ShaderStageFlags::COMPUTE).expect("the disassembly");
@@ -313,7 +319,7 @@ pub fn scan(dir: &std::path::Path) {
         let extensions = [ash::amd::shader_info::NAME.as_ptr()];
         let priorities = [1.0f32];
         let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(0).queue_priorities(&priorities)];
-        let mut zeroed = vk::PhysicalDeviceVulkan13Features::default().shader_zero_initialize_workgroup_memory(true);
+        let mut zeroed = vk::PhysicalDeviceVulkan13Features::default().shader_zero_initialize_workgroup_memory(true).subgroup_size_control(true);
         let device = instance.create_device(physical, &vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&extensions).push_next(&mut zeroed), None).expect("a device with VK_AMD_shader_info");
         let amd = ash::amd::shader_info::Device::new(&instance, &device);
         for line in list.lines() {

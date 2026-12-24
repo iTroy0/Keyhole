@@ -587,6 +587,20 @@ fn a_lone_piece_and_a_short_last_one_go_as_two_even_pieces() {
     assert_eq!(lengths(700, 650), [650, 50]);
 }
 
+/// A read's small rest goes as written runs (`rest_as_runs`): one longer than a run and no longer than three, behind pairs or
+/// alone; the pieces before it stay.
+#[test]
+fn a_small_rest_goes_as_written_runs() {
+    let lengths = |n: usize| -> Vec<usize> {
+        let items: Vec<u32> = (0..n as u32).collect();
+        let cut = super::rest_as_runs(super::pieces(&items, 1_024, 512), 16, 48);
+        assert_eq!(cut.concat(), items, "the runs hold the tokens in order");
+        cut.iter().map(|run| run.len()).collect()
+    };
+    assert_eq!([16, 17, 40, 48, 49].map(lengths), [vec![16], vec![16, 1], vec![16, 16, 8], vec![16; 3], vec![49]]);
+    assert_eq!([2_048 + 43, 2_048 + 55, 2_048 + 5, 0].map(lengths), [vec![1_024, 1_024, 16, 16, 11], vec![1_024, 1_024, 55], vec![1_024, 1_024, 5], vec![]]);
+}
+
 /// Where a prompt goes on from a sequence that shares its start: the sequence's end, or the latest checkpoint where the
 /// two part, or nowhere. The places are a served session's (VS Code's side requests, results/long-context.md).
 #[test]

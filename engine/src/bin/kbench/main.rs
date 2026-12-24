@@ -81,6 +81,7 @@
 //!   kbench mma mixer MODEL [ROUNDS] [FORM ...]   a long piece's whole mixer, its positions at once and in turns (mixer.rs)
 //!   kbench mma parts MODEL [ROUNDS]     where the units' time goes in those products: limbs made ahead, parts cut out (units.rs)
 //!   kbench xpeak | xtile                the card's pace of fused multiply-adds in the experts' form (xmany.rs)
+//!   kbench fma [CASE ...]               the cycles a SIMD spends on each operation of a product's inner loop (fma.rs)
 //!   kbench xmany MODEL [ROUNDS] [SHAPE ...]   a layer's experts by expert in kquant_many's kernels against the read's (xmany.rs)
 //!   kbench attn DIR [ROUNDS] [FORMS...]   a long piece's attention on a real read's numbers (engine run with KEYHOLE_DUMP_ATTN=DIR), by form (attn.rs)
 //!   kbench attnscores DIR [ROUNDS] [FORMS...]   that attention's scores alone, into a buffer, by form: each, keyUxW (attn.rs)
@@ -244,6 +245,8 @@ mod deltat;
 #[cfg(windows)]
 mod uplong;
 #[cfg(windows)]
+mod fma;
+#[cfg(windows)]
 mod xmany;
 #[cfg(windows)]
 mod turned;
@@ -346,6 +349,7 @@ fn main() {
         Some("mma") if args.get(1).is_some_and(|a| a == "shapes") => units::shapes(std::path::Path::new(&args[2]), num(3, 5)),
         Some("mma") if args.get(1).is_some_and(|a| a == "parts") => units::parts(std::path::Path::new(&args[2]), num(3, 5)),
         Some("xpeak") => xmany::peak(),
+        Some("fma") => fma::run(args.get(1..).unwrap_or(&[])),
         Some("xtile") => xmany::tile(),
         Some("kqturned") => turned::runs(std::path::Path::new(&args[1]), std::path::Path::new(&args[2]), num(3, 16), num(4, 5), args.get(5..).unwrap_or(&[])),
         Some("xmany") => xmany::many(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),

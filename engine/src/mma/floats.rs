@@ -17,6 +17,7 @@
 
 use super::Codes;
 use crate::kquant_many::{self as km, Many, Way};
+use crate::kquant_shared as shared;
 
 /// A kernel as the load's kernel maker takes it (qwen4/open.rs `make`: its source and constants), and its grid: the
 /// positions a workgroup takes, then its workgroups in y and z.
@@ -70,8 +71,12 @@ pub fn rule(codes: Codes, cols: usize) -> Option<(Many, Way)> {
 }
 
 /// The kernel of a long piece's product over `rows` rows of `cols` in `codes`, its rows written from element `at` on of a
-/// position's `row`, where `rule` has a form for it.
+/// position's `row`: with each weight decoded once for 64 positions (crate::kquant_shared) where the card takes that and it is
+/// faster, the same bits; else where `rule` has a form for it.
 pub fn product(codes: Codes, rows: usize, cols: usize, row: usize, at: usize) -> Option<Kernel> {
+    if super::way().shared && shared::faster(codes, cols) {
+        return Some(((shared::dense(codes, cols, row, at), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)]), shared::grid(rows)));
+    }
     let (shape, way) = rule(codes, cols)?;
     let source = match codes.kq() {
         Some(kq) => km::dense(kq, cols, shape, row, at, way),

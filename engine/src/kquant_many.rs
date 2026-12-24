@@ -491,7 +491,7 @@ fn add(a: f32, b: f32, zero: u32) -> f32 {
 "#;
 
 /// The bindings of a dense matrix's product for a run's positions: kquant_kernels::product's.
-const RUN: &str = r#"
+pub(crate) const RUN: &str = r#"
 override ROWS: u32;
 override BLOCKS: u32;          // blocks of 256 weights in a row
 
@@ -544,14 +544,14 @@ fn place(u: u32, i: u32) -> u32 {
 
 /// What a matrix's weights are packed in.
 #[derive(Clone, Copy)]
-enum Packed {
+pub(crate) enum Packed {
     Kq(Kq),
     Q8,
 }
 
 impl Packed {
     /// Vec4 v of a unit's input from its first one's, as the packing's `place` has it.
-    fn from(self, v: usize) -> usize {
+    pub(crate) fn from(self, v: usize) -> usize {
         match self {
             Packed::Kq(kq) => kk::from_first(kq, v),
             Packed::Q8 => v,
@@ -559,7 +559,7 @@ impl Packed {
     }
 
     /// `text` with the packing's decoding before it.
-    fn decoded(self, text: &str) -> String {
+    pub(crate) fn decoded(self, text: &str) -> String {
         match self {
             Packed::Kq(kq) => kk::with_decode(kq, text),
             Packed::Q8 => [crate::qwen4_kernels::POS, kk::DOT4, Q8, text].concat(),

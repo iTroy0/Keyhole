@@ -23,7 +23,9 @@
 //!                                      against the experts' form in f32, a thread a row (kquant_many::dense and
 //!                                      dense_q8), in each SHAPE ("16x1x512/w8"; with :y behind it a column's tiles of rows
 //!                                      one after another, else a tile's columns; with :b an address of its own for each
-//!                                      position), pieces of 512, 1,024 and 2,048; and how
+//!                                      position; with :s32 in subgroups of 32 threads), and against the form that decodes a
+//!                                      weight once for 64 positions (kquant_shared), Q5_K's matrices turned as the engine
+//!                                      holds them (KBENCH_TURNED=0: not), pieces of 512, 1,024 and 2,048; and how
 //!                                      far each one's outputs are from f64's sums, over Σ|w x|, at some rows and positions
 
 use keyhole_engine::mma::check as emulate;
@@ -816,7 +818,7 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
     let began = Instant::now();
     let Some(mut st) = setup(path) else { return };
     let gpu = &st.gpu;
-    let shapes: Vec<(km::Many, km::Way, String)> = match asked.is_empty() {
+    let shapes: Vec<(km::Many, km::Way, String, u32)> = match asked.is_empty() {
         true => ["12x1x256/w4", "16x1x256/w4", "16x1x512/w8"].iter().flat_map(|s| ["", ":y", ":b", ":y:b"].map(|way| format!("{s}{way}"))).collect(),
         false => asked.to_vec(),
     }
@@ -825,12 +827,14 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
         let mut parts = name.split(':');
         let shape = parts.next().unwrap_or_default().parse().unwrap_or_else(|e| panic!("{e}"));
         let ways: Vec<&str> = parts.collect();
-        (shape, km::Way { by_column: ways.contains(&"y"), apart: ways.contains(&"b"), few: false }, name.clone())
+        // s32: in subgroups of 32 threads, not the driver's choice.
+        let wave = ways.iter().find_map(|w| w.strip_prefix('s')?.parse().ok()).unwrap_or(0);
+        (shape, km::Way { by_column: ways.contains(&"y"), apart: ways.contains(&"b"), few: false }, name.clone(), wave)
     })
     .collect();
     let most = COUNTS[3];
     println!("{}: {rounds} rounds, the median; ms a piece of 512, 1,024 and 2,048 (T multiply-adds a second); the errors' largest and mean", gpu.name);
-    let mut layer = vec![[0f64; 4]; shapes.len() + 2]; // the units, each shape, the fastest of each product
+    let mut layer = vec![[0f64; 4]; shapes.len() + 3]; // the units, each shape, the shared form, the fastest of each product
     for (seed, p) in st.products.iter().enumerate() {
         let (codes, kind) = codes_of(p);
         let (rows, cols) = (p.rows, p.cols);
@@ -844,7 +848,21 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
         let units = gpu.spirv_kernel(&words, &[true, false, false, false]);
         let mut all = vec![Timed { name: format!("the units, {shape}"), runs: (0..4).map(|n| (gpu.bind(&units, &[&params[n], &wb, &xb, &y]), { let g = shape.grid(rows, COUNTS[n]); (g[0], g[1], g[2]) })).collect(), kernel: units, pre: None }];
         let mut slots = vec![0];
-        for (k, (s, way, name)) in shapes.iter().enumerate() {
+        // The matrix as the engine holds it: Q5_K's of 2,048 a row turned (kquant_kernels::turn), unless KBENCH_TURNED=0.
+        let turned = std::env::var_os("KBENCH_TURNED").is_none_or(|v| v != "0") && p.kind.is_some_and(|kq| kk::turns(kq, rows, cols));
+        let wt = if turned { buffer(gpu, &emulate::words(&kk::turn(p.kind.unwrap(), rows, cols, &packed))) } else { wb.clone() };
+        let lies = |source: String| if turned { kk::turned(p.kind.unwrap(), source) } else { source };
+        let mut form = |name: String, slot: usize, source: String, wave: u32, [positions, gy, gz]: [u32; 3]| {
+            let kernel = keyhole_engine::reel::in_subgroups_of(wave, || gpu.kernel_as(&lies(source), &[("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)], false));
+            let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&params[n], &wt, &xb, &y]), (COUNTS[n].div_ceil(positions as usize) as u32, gy, gz))).collect();
+            all.push(Timed { name: format!("{name}{}", if turned { ", turned" } else { "" }), kernel, runs, pre: None });
+            slots.push(slot);
+        };
+        // Each weight decoded once for 64 positions (kquant_shared), in the last place of a layer's sums.
+        if cols % 2048 == 0 && codes != mma::Codes::Iq4 {
+            form("shared".to_string(), shapes.len() + 1, keyhole_engine::kquant_shared::dense(codes, cols, rows, 0), 0, keyhole_engine::kquant_shared::grid(rows));
+        }
+        for (k, (s, way, name, wave)) in shapes.iter().enumerate() {
             if (cols / 32).min(32) % s.parts != 0 || !s.runs_on(&gpu.device.limits()) {
                 continue;
             }
@@ -852,11 +870,7 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
                 Some(kq) => km::dense(kq, cols, *s, rows, 0, *way),
                 None => km::dense_q8(cols, *s, rows, 0, *way),
             };
-            let kernel = gpu.kernel_as(&source, &[("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)], !kr::uncleared(&source));
-            let [positions, gy, gz] = km::dense_grid(*s, rows);
-            let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&params[n], &wb, &xb, &y]), (COUNTS[n].div_ceil(positions as usize) as u32, gy, gz))).collect();
-            all.push(Timed { name: name.clone(), kernel, runs, pre: None });
-            slots.push(k + 1);
+            form(name.clone(), k + 1, source, *wave, km::dense_grid(*s, rows));
         }
         // Each one's outputs of the piece of 150 at some rows and positions against f64's sums of the weights as the file has them.
         let positions = [0usize, 1, 15, 16, 63, 64, 100, 149];
@@ -893,10 +907,11 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
     println!("the fixed products of a layer, us a position in pieces of 512, 1,024 and 2,048:");
     let line = |v: &[f64; 4]| v[1..].iter().map(|v| format!("{v:>9.3}")).collect::<String>();
     println!("    {:<24}{}", "the units", line(&layer[0]));
-    for (k, (_, _, name)) in shapes.iter().enumerate() {
+    for (k, (_, _, name, _)) in shapes.iter().enumerate() {
         println!("    {name:<24}{}", line(&layer[k + 1]));
     }
-    println!("    {:<24}{}", "the fastest of each", line(&layer[shapes.len() + 1]));
+    println!("    {:<24}{} (where it goes)", "shared", line(&layer[shapes.len() + 1]));
+    println!("    {:<24}{}", "the fastest of each", line(&layer[shapes.len() + 2]));
     println!("({:.0} s)", began.elapsed().as_secs_f64());
 }
 

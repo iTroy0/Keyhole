@@ -145,8 +145,31 @@ unsafe extern "system" fn module(device: vk::Device, info: *const vk::ShaderModu
     result
 }
 
+thread_local! {
+    static WAVE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The kernels `f` makes on this thread run in subgroups of `threads`, not in the driver's choice of them (0: its choice), on a
+/// watched device.
+pub fn in_subgroups_of<R>(threads: u32, f: impl FnOnce() -> R) -> R {
+    let before = WAVE.with(|w| w.replace(threads));
+    let made = f();
+    WAVE.with(|w| w.set(before));
+    made
+}
+
 unsafe extern "system" fn pipelines(device: vk::Device, cache: vk::PipelineCache, count: u32, infos: *const vk::ComputePipelineCreateInfo<'_>, allocator: *const vk::AllocationCallbacks<'_>, made: *mut vk::Pipeline) -> vk::Result {
-    let result = (driver().pipelines)(device, cache, count, infos, allocator, made);
+    let result = match WAVE.with(|w| w.get()) {
+        0 => (driver().pipelines)(device, cache, count, infos, allocator, made),
+        threads => {
+            assert!(count == 1, "wgpu makes a pipeline a call");
+            let mut info = *infos;
+            let asked = vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo { required_subgroup_size: threads, p_next: info.stage.p_next as *mut c_void, ..Default::default() };
+            info.stage.p_next = (&raw const asked).cast();
+            info.stage.flags &= !vk::PipelineShaderStageCreateFlags::ALLOW_VARYING_SUBGROUP_SIZE;
+            (driver().pipelines)(device, cache, 1, &info, allocator, made)
+        }
+    };
     if result == vk::Result::SUCCESS {
         noted(|n| {
             for i in 0..count as usize {

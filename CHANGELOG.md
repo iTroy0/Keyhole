@@ -10,6 +10,12 @@
   bits. A pass's commands go to the graphics driver without a second check of each, which spares a slow processor the most;
   where a layer waits for the processor's experts the GPU reads the next layer's weights into its cache, on any card whose
   cache is worth it; and a pass copies up to 15 tokens that the chat already holds, where 7 were the most.
+- **Prompts are read faster, a chat's reads some 4%** ([results/reading.md](results/reading.md#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24), "A
+  weight decoded once for 64 positions"). On UD-IQ4_XS and an RX 7900 GRE as the app starts the engine: 40,000 tokens in 18.4 s
+  for 18.9, and what a chat reads between replies, 43 to 3,000 tokens, 9 to 3% sooner. The same
+  bits. The graphics card unpacks each weight of a long prompt once for 64 tokens, where it did for every 16, on the RX 7700 XT
+  to the RX 7900 XTX; it is given its work in fewer portions, on every card; and a read's last few tokens go the way written ones do.
+  An RX 9000 card takes the first with `KEYHOLE_SHARED=1` (Settings, "Further switches"), unmeasured.
 - **RDNA4's cards (RX 9000) read long prompts faster, an RX 9070 XT some 4%** (#30; [results/reading.md](results/reading.md#asked-for-on-a-card-the-placed-kernels-do-not-fit-2026-12-23), "Asked for on a card
   the placed kernels do not fit"). They read them as an RX 7600 to 7900 does since 0.1.24, most of a long piece's products in
   32-bit floats off the card's matrix units, which 0.1.25 did there only with `KEYHOLE_MMA_FLOATS=1`. An RX 9070 XT on

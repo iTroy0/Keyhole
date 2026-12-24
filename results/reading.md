@@ -8,9 +8,11 @@ Where a section further down says otherwise, this list is the later word. What w
 
 - A prompt goes in pieces of up to 2,048 positions; two pieces of 512 or more go through the layers as a pair ([why](#two-pieces-a-layer-at-a-time-2026-12-04); `KEYHOLE_PAIRS=0` turns it off).
 - In a long piece RDNA3's and RDNA4's cards compute most products in 32-bit floats, off the matrix units; other AMD cards keep them on the units, and so do NVIDIA's where the load's own check passes ([f32](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22), [NVIDIA](cards.md#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18)).
-- UD-IQ4_XS on an RX 7900 GRE reads 100,000 tokens at 2,160.83 and 2,133.54 tok/s ([the last gain](#the-mixers-down-products-each-subgroup-by-itself-and-a-mixers-first-two-kernels-in-turns-2026-12-23)).
+- On the RX 7700 XT to the RX 7900 XTX most of those products decode a weight once for 64 positions, the same bits ([the form](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24); `KEYHOLE_SHARED=0`: again for every 16).
+- UD-IQ4_XS on an RX 7900 GRE as the app starts the engine reads 100,000 tokens at 2,200.57 and 2,176.81 tok/s, and a chat's reads of 43 to 3,000 tokens in 68 to 1,405 ms ([the last gain](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
+- The card is at its power limit while it reads: an operation less is worth its cycle and some clock ([measured](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
 - A long read's last bits are not a step's: in a long piece the CPU takes some of VRAM's experts that RAM holds ([the balance](#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)). Its picks are the reference's.
-- With the K-quant kernels a short piece computes its experts by expert from 32 positions ([short pieces](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22)).
+- With the K-quant kernels a short piece computes its experts by expert from 32 positions ([short pieces](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22)), in the submission of the kernels before them; a read or a rest of 17 to 48 tokens goes as written runs of up to 16 ([both](#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24)).
 - Where RAM holds every expert VRAM lacks, a piece of fewer than 1,024 positions trades none; its moves go by the card's copy engine ([a session's reads](#a-sessions-reads-after-its-replies-2026-12-14), [the moves](#a-long-pieces-moves-by-the-copy-engine-2026-12-12)).
 - The n-gram rows read lately are held in 64 MB of RAM ([the rows](#a-prompts-n-gram-rows-held-asked-for-first-and-before-the-experts-that-leave-2026-12-22)).
 - Judge a change on a replay of a session with its replies written (`KEYHOLE_READS=@KINDS`): one without them misled ([how](#a-sessions-reads-after-its-replies-2026-12-14)).
@@ -2892,6 +2894,174 @@ for 0.4), 5.8% of the units' time, short of the 8% that a long piece's 2% asks f
 - Flash-Next's read with them: its gate and its product's size in kbench alone.
 - A load with two sets of shapes (the tune's verdict) keeps a piece's positions together.
 - The other files' reads, the app's configuration, reads past 100,000 tokens and Linux.
+
+### A weight decoded once for 64 positions, a piece's experts in the submission before them, and small rests as written runs (2026-12-24)
+
+UD-IQ4_XS on the PC of `rig.json` as the app starts the engine: a context of 262,144, 14 GB for the experts in RAM, pieces of up
+to 1,024 positions, and the variables of `ENV`. "Before" is commit 979e00ae, "after" this section's build. `KEYHOLE_TUNED=0`
+was not needed: no tune was saved.
+
+```
+ENV="KEYHOLE_SPARE_GB=0.6 KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0
+     KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=card KEYHOLE_PARK=2
+     KEYHOLE_KV16=1 KEYHOLE_KVRAM=1"
+head -c 163840 $C/lead/p100k.bin > p40k.bin                                                # and all of it, 100,000 tokens
+env $ENV KEYHOLE_TIMES=1 $E run $MUX $C4/warm-wiki-1200.bin p40k.bin --tokens 2 --ctx 262144 --batch 1024 --ram-gb 14 --head $HEAD4Q --draft 8   # KEYHOLE_SHARED=0: without
+$K fma                                                                                     # what a SIMD spends on an operation
+$K mma forms $MUX 9 16x1x512/w8:y 16x1x512/w8 16x1x256/w4:y:b                              # the products in f32, the shared form with them
+$K isa FILE.wgsl ROWS=12288 BLOCKS=8                                                       # a kernel's machine code and registers
+```
+
+**In short:**
+- **The form** (`engine/src/kquant_shared.rs`): eight subgroups over the same 64 rows decode a matrix's weights once for the 64 positions
+  they have together, where a kernel decoded them again for every 16. T multiply-adds a second in pieces of
+  1,024: Q5_K 12.9 for 11.4, Q6_K 10.2 for 8.1, IQ4_XS 11.9 for 10.9, Q8_0 12.5 for 9.4. The same sums in the same order, so the same
+  bits.
+- **In the engine**: 40,960 tokens at 2,197.47 and 2,129.54 tok/s for 2,155.92 and 2,100.87, 100,000 at 2,200.57 and 2,176.81
+  for 2,153.62 and 2,139.66 (+2.0%); on UD-Q5_K_M, whose largest matrices are in Q6_K, 40,960 at 1,997.73 and 1,990.14
+  for 1,958.04 and 1,911.55 (+3.0%).
+- **A chat's reads**: 24 reads after replies of 300 tokens 4.4% shorter, from 3.0% at 3,000 tokens to 9.3% at 43, the replies as
+  long. From the form, from a piece's VRAM experts in the submission of the kernels before them, and from small rests that go as written
+  runs of up to 16 tokens.
+- **Switches**: `KEYHOLE_SHARED=0` (the form before), `=1` (on any AMD card whose long pieces go in f32), `=all` (Q8_0's rows
+  of 4,096 too, whose last bits are others then); `KEYHOLE_ONE_SUBMISSION=0`; `KEYHOLE_AS_RUNS=0`.
+
+#### What an operation costs, and the card's power
+
+`kbench fma` times loops in registers alone. Cycles of a SIMD (at 2,245 MHz) for an operation of 64 threads, in subgroups of 64 as
+the driver makes them and of 32:
+
+| operation | subgroups of 64 | of 32 |
+|---|---|---|
+| a multiply-add of an input the subgroup shares, a thread's weight and its sum | 0.92 to 0.98 | 1.42 to 1.83 |
+| a multiply-add of three of a thread's own | 1.72 | 1.85 |
+| an addition | 1.36 | 1.38 |
+| and; a shift | 1.97; 1.79 | 2.00; 1.83 |
+| a bit field | 1.79 | 3.54 |
+| a byte or a u32 to f32 | 1.79 | 1.79 |
+
+So the card's second unit serves a multiply-add whose input the whole subgroup shares, and nothing that takes a weight out of its
+packing. A sum's work in the kernel of 2026-12-22 (64 weights for 16 positions, `kbench isa`) is 1,012 such multiply-adds and
+391 other operations, which cost it nearly as much. Without the decode (its numbers wrong) Q5_K's 12,288 rows of 2,048 ran at
+13.4 T for 10.1, without the reads of the inputs at 9.6, without both at 16.0.
+
+The card is at its power limit while it reads. Its sensors, read every 20 ms beside a read of 40,960 tokens, gave 290 W and a
+core clock of 2,190 MHz in the median, where it runs at 2,560 with little to do; beside 40 rounds of the products alone 2,000 to
+2,100 MHz at 300 W and more. So an operation less is worth its cycle and some clock.
+
+#### The form
+
+A workgroup is eight subgroups of 64 threads over the same 64 rows, a thread a row, each subgroup with eight positions of its own.
+The walk over a row goes in steps of 64 weights, a row's sum j of 32 (units j and j + 32). For each step every subgroup decodes eight of
+the 64 weights into workgroup memory, and after a barrier all of them read all 64. The next step's are decoded before that
+barrier, into the other half of the 32 KB, so that a step has one. Two halves of a row's sums are added as `fma(p, one, a)` with a one
+the compiler cannot know: one operation where the addition and the OR that keeps it in its place were two.
+
+What decides is how many threads a compute unit holds. The kernel takes 93 registers a thread, and up to 96 two workgroups fit a compute
+unit. T multiply-adds a second on Q5_K's 12,288 rows of 2,048, a piece of 1,024, and the registers:
+
+| form | T | registers |
+|---|---|---|
+| 8 subgroups x 8 positions | 10.8 | 94 |
+| 8 x 10 | 6.9 | over 96 |
+| 8 x 12 | 8.1 | over 96 |
+| 8 x 16 | 8.7 | 141 |
+| 8 x 6, 8 x 4 | 9.4, 7.2 | |
+| 16 x 8, 4 x 16 | 8.9, 9.7 | |
+| 8 x 8, two vec4 of an input at once | 6.0 | 97 |
+| 8 x 8, a unit of 32 weights a step | 8.6 | 87 |
+| 8 x 8, one step held, two barriers a step | 9.9 | 88 |
+| 8 x 8, a tile of rows for all the positions before the next tile | 5.4 (8 x 16) | |
+
+(Five sittings, the form before at 9.8 to 10.2 in each; the matrix in the file's order.) A column of positions takes all the rows' tiles one
+after another, so that the workgroups of a pair of compute units read the same inputs, which its 16 KB of scalar cache then still
+holds. Without the barrier the subgroups drift apart and read the weights' lines again: 6.2 T.
+
+IQ4_XS's sixteen levels lie in workgroup memory in the other kernels, and this one has none left. They are made by arithmetic: a
+polynomial of the fourth degree in the code is within 0.44 of every level, so the nearest whole number is the level. (In the experts'
+kernels, where the table fits, it stays the faster: 9.7 T for 8.6.)
+
+The race, T multiply-adds a second in pieces of 512, 1,024 and 2,048, the best of the forms before (or the matrix units, where they
+have the product) and this one:
+
+| product | file | before | the shared form |
+|---|---|---|---|
+| Q5_K, 12,288 x 2,048, turned in VRAM | UD-IQ4_XS | 11.3, 11.4, 11.6 | 11.7, 12.9, 12.5 |
+| Q6_K, 12,288 x 2,048 | UD-Q5_K_M | 8.0, 8.1, 8.0 | 9.8, 10.2, 10.3 |
+| Q4_K, 12,288 x 2,048 | GSQ-RCO IQ2_S | 10.4, 10.5, 10.3 | 10.9, 11.0, 11.3 |
+| IQ4_XS, 12,288 x 2,048 | GSQ-RCO IQ2_S | 10.7, 10.9, 10.8 | 11.7, 11.9, 11.7 |
+| Q8_0, 8,192 x 2,048 | UD-IQ4_XS | 9.2, 9.4, 9.5 | 12.3, 12.5, 12.5 |
+| Q8_0, 512 x 2,048 | GSQ-RCO IQ2_S | 6.6, 7.5, 8.2 | 7.6, 9.6, 8.7 |
+| IQ4_XS, 2,048 x 4,096 | GSQ-RCO IQ2_S | 8.7, 9.4, 9.6 | 9.1, 10.8, 11.3 |
+| Q6_K, 2,048 x 4,096 | GSQ-RCO IQ2_S | 6.4, 7.2, 8.0 | 6.7, 8.5, 9.0 |
+| Q5_K, 2,048 x 4,096: stays | GSQ-RCO IQ2_S | 7.7, 8.0, 8.0 | 5.2, 6.8, 7.6 |
+| Q4_K, 2,048 x 4,096: stays | GSQ-RCO IQ2_S | 8.8, 8.9, 8.8 | 5.7, 7.1, 7.8 |
+| Q8_0, 2,048 x 4,096: the units keep it | UD-IQ4_XS | 6.5, 8.3, 8.4 | 8.1, 9.6, 10.3 |
+
+The load takes it where it is faster (`kquant_shared::faster`): rows of 2,048 weights in Q5_K, Q4_K, Q6_K, IQ4_XS and Q8_0, of 4,096 in
+Q6_K and IQ4_XS. It does so on RDNA3's cards with 1,536 registers a SIMD (the RX 7700 XT to the 7900 XTX); an RX 7600 has 1,024, where
+two workgroups would not fit.
+
+**Q8_0's rows of 4,096** (`ssm_out` and `attn_output`, 46.5 of the GPU's 416 us a position) are the matrix units', in another arithmetic.
+With `KEYHOLE_SHARED=all` they go in f32 too: the 40,960 tokens at 2,227.30 and 2,217.89 tok/s, 4.4% over the form before where the
+default gives 1.6%. A long read's last bits are then others, so it is off.
+
+#### The experts in the submission before them
+
+Between two submissions this GPU idles some 49 us whatever the CPU does (`kbench gaps`). A piece's layer sent its VRAM experts by expert
+in one of their own, and with `KEYHOLE_TIMES` two more for the clock around them. Now they go behind the layer's own kernels in one,
+where the CPU lists the pairs sooner than the gap lasts (a short piece's) or the GPU has a pair's other piece meanwhile, and the clock
+with them. 24 reads after replies of 300 tokens (`lab/readcycle.py`, "A session's reads after its replies"), two runs each: 12.62 and
+12.64 s for 13.12 and 13.25 (-4.2%), 29,568 submissions for 36,288.
+
+#### Small rests as written runs
+
+A read past whole pairs leaves a rest, 5 to 90 tokens in 24 of 36 reads of four recorded sessions, which went as a pair of halves
+with a hand-off a layer. A rest (or a read) of 17 to 48 tokens now goes as written runs of up to 16, each one submission. ms, 20,000 tokens
+deep, the median of two after one untimed, the same in both rounds to 2 ms (`KEYHOLE_READS`):
+
+| tokens | 18 | 20 | 24 | 28 | 32 | 36 | 40 | 45 | 48 | 56 | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| in pieces | 45 | 41 | 45 | 50 | 46 | 66 | 68 | 72 | 68 | 71 | 75 |
+| in runs | 39 | 35 | 40 | 46 | 44 | 57 | 62 | 67 | 66 | 82 | 89 |
+
+#### A chat's reads, all three together
+
+`lab/readcycle.py`'s cycle: 40,000 tokens read, then 24 times a reply of 300 tokens and a read; two runs of each build, before, after,
+after, before; ms a read, the mean (shortest to longest):
+
+| tokens read | before | after | |
+|---|---|---|---|
+| 40,000 | 18,916 | 18,362 | -2.9% |
+| 3,000 | 1,448.8 (1,426 to 1,484) | 1,405.4 (1,380 to 1,486) | -3.0% |
+| 2,048 | 970.9 (940 to 1,030) | 923.9 (905 to 969) | -4.8% |
+| 700 | 413.2 (387 to 458) | 390.0 (369 to 439) | -5.6% |
+| 330 | 245.1 (235 to 272) | 230.8 (228 to 234) | -5.8% |
+| 96 | 106.4 (104 to 110) | 97.9 (96 to 101) | -8.0% |
+| 43 | 74.6 (71 to 81) | 67.6 (63 to 78) | -9.3% |
+
+The 48 replies between them took 79.83 s for 79.92.
+
+#### The bits
+
+- `cargo test`: `kquant_shared`'s test holds every word of the form against the kernels it stands for on the GPU, for Q5_K (turned in VRAM
+  too), Q4_K, Q6_K, IQ4_XS and Q8_0, rows of 2,048 and 4,096, numbers of rows that end inside a tile, runs of 37, 64 and 150 positions,
+  and rows written into a longer row.
+- The first 8,830 tokens of the long prompt and 16 written, every position's numbers saved (`--ctx 32768 --vram-gb 9 --ram-gb 16 --save
+  RUN.bin`, 15.9 MB): the SHA-256 begins `8513aef91ee7e1dc` in pieces of 1,024 and `8decd1a4b93a7657` of 2,048, before and after; on
+  UD-Q5_K_M `f882e57fa85ad7f2` and `baeb86872bb66705`, before and after. With `KEYHOLE_SHARED=all` they are others (`4e3a3af231ce42b0`,
+  `70c5d78e01880d9b`).
+- All 29 gates (`node check.mjs gates`) print their hashes of record. Those of a long piece's kernels (`KEYHOLE_MMA_FROM=16 ... --batch 46
+  --long 1`: UD-IQ4_XS `8f8134b1e8640777`) go through the form, their runs of 46 positions shorter than its 64.
+
+#### Not done, not checked
+
+- Any card but the RX 7900 GRE. The RX 7700 XT to the 7900 XTX take the form unmeasured; RDNA4's do not, unless `KEYHOLE_SHARED=1`
+  asks for it.
+- The other files' reads but UD-Q5_K_M's, and Linux.
+- The largest parts of a long read as it is now, us a position of some 416 on the GPU (`KEYHOLE_TIMES=3`, 40,960 tokens): VRAM's experts by
+  expert 111, Q5_K's products 60.7, Q8_0's rows of 4,096 on the units 46.5, the attention 39.4, the mixers' down products 30.1.
+- What did not pay on the way is in `docs/negative-results.md`, "Prompts" and "Small things on the GPU".
 
 ## Qwen4-35B-A3B on the engine: the gate and the first speeds
 

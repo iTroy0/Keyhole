@@ -622,6 +622,16 @@ pub fn pieces<T>(items: &[T], most: usize, pairs: usize) -> Vec<&[T]> {
     }
     cut
 }
+
+/// `pieces`' last one cut into written runs of up to `short` positions, where it has more and no more than `most` (batch.rs
+/// AS_RUNS).
+fn rest_as_runs<T>(mut cut: Vec<&[T]>, short: usize, most: usize) -> Vec<&[T]> {
+    if let Some(rest) = cut.pop_if(|rest| (short + 1..=most).contains(&rest.len())) {
+        cut.extend(rest.chunks(short));
+    }
+    cut
+}
+
 const SCRATCH_FROM: usize = 32;
 /// The same where the copy engine copies the scratch's experts from RAM and the CPU packs none
 /// (qwen4/direct.rs, unless KEYHOLE_SCRATCH_RAM=0; `scratch_threshold`), where no balance sizes the

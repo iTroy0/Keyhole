@@ -544,6 +544,25 @@ pub(super) struct Settling {
     long: bool,
 }
 
+/// The longest read, or rest of one behind its pairs, that goes as written runs of up to SHORT positions (`Qwen4::cuts`): three
+/// of them. A run is submitted once with all its layers, where a piece or a pair of halves has a submission and more a layer. On
+/// an RX 7900 GRE, 20,000 tokens deep as the app starts the engine, reads of 18, 24, 32, 36, 40, 45 and 48 tokens took 39, 40,
+/// 44, 57, 62, 67 and 66 ms so and 45, 45, 46, 66, 68, 72 and 68 in pieces; of 56 and 64, 82 and 89 for 71 and 75.
+/// KEYHOLE_AS_RUNS=N: up to N; 0: none, as before.
+const AS_RUNS: usize = 48;
+
+fn as_runs() -> usize {
+    static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| std::env::var("KEYHOLE_AS_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(AS_RUNS))
+}
+
+/// Whether a piece's experts by expert join the submission of the kernels before them (`Qwen4::layer_experts`);
+/// KEYHOLE_ONE_SUBMISSION=0: a submission of their own, as before.
+fn one_submission() -> bool {
+    static ONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONE.get_or_init(|| std::env::var_os("KEYHOLE_ONE_SUBMISSION").is_none_or(|v| v != "0"))
+}
+
 /// Whether RAM's room after a layer is made before the next layer is submitted, as it was
 /// (KEYHOLE_SETTLE_FIRST=1, to compare), rather than after it (`layer_settle`).
 pub(super) fn settle_first() -> bool {
@@ -561,6 +580,15 @@ pub(super) struct FirstUsed {
     left: Vec<u32>,
     guessed: Vec<u32>,
     joint: bool, // the first half of a piece that trades (`Joint`)
+}
+
+/// The GPU's clock around a layer's experts by expert (`Qwen4::by_expert_clock`): in the submission that computes them, for one
+/// of its own costs the GPU some 49 us of idling (docs/architecture.md, "The hand-off").
+struct Around {
+    pool: vk::QueryPool,
+    first: u32, // the place before them; the one after them is the next
+    clear: Option<u32>,
+    last: Option<(vk::QueryPool, u32)>,
 }
 
 /// `Qwen4::gpu_moment` where parts of the model are borrowed: with `timed` (KEYHOLE_TIMES) and
@@ -661,7 +689,7 @@ impl Qwen4 {
         // and a short last one cut into a pair (`pieces`). A short one goes as a step does
         // (`step_inner`): a piece pays some 24 ms of hand-offs that a step does not (48 round trips
         // of a layer).
-        let runs: Vec<&[u32]> = pieces(tokens, self.most(), self.pair_from());
+        let runs: Vec<&[u32]> = self.cuts(tokens);
         // The tokens the caller's next call starts with (`batch_next`), whose n-gram rows this
         // call's last piece reads ahead.
         let hinted = self.ngram_reader().hinted();
@@ -830,17 +858,13 @@ impl Qwen4 {
         Some(columns.len() / 4)
     }
 
-    /// With KEYHOLE_TIMES, the GPU's clock at place `index` of the pool that times the VRAM experts
-    /// by expert (2 l before a layer's, 2 l + 1 after them, as `long_experts` stamps it), of a piece
-    /// or a pair's first: `piece_times` prints them.
-    fn by_expert_stamp(&mut self, who: usize, index: usize) {
+    /// With KEYHOLE_TIMES, the GPU's clock around layer `l`'s VRAM experts by expert (`Around`), of a piece or a pair's first:
+    /// `piece_times` prints them. The pool is the one a step's run uses after the prompt (`step_inner`): of its size, its
+    /// places copied into RAM. `last`: a place of another pool stamped with the second.
+    fn by_expert_clock(&mut self, who: usize, l: usize, last: Option<(vk::QueryPool, u32)>) -> Option<Around> {
         let layers = self.layers as u32;
-        let Some(pool) = self.times.as_mut().filter(|_| who == 0).map(|t| *t.pool.get_or_insert_with(|| self.gpu.stamps_in_ram(3 * layers + 3))) else {
-            return;
-        };
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        self.gpu.stamp(&mut enc, pool, index as u32, (index == 0).then_some(3 * layers + 2));
-        self.gpu.submit([enc.finish()]);
+        let pool = self.times.as_mut().filter(|_| who == 0).map(|t| *t.pool.get_or_insert_with(|| self.gpu.stamps_in_ram(3 * layers + 3)))?;
+        Some(Around { pool, first: 2 * l as u32, clear: (l == 0).then_some(3 * layers + 2), last })
     }
 
     /// Positions a piece of `batch` takes at most: as the buffers hold, and with `record` as the
@@ -849,11 +873,22 @@ impl Qwen4 {
         self.batch_max.clamp(1, if self.record { RECORDED.min(self.made) } else { self.made })
     }
 
+    /// How `batch` cuts these tokens: into pieces (`pieces`), and a last one of AS_RUNS positions or fewer, past a pair or alone,
+    /// into runs that go as a step does (`step_inner`), where the load has room for the longest of them. The same bits either way
+    /// (a run that records goes as its caller cuts it).
+    fn cuts<'a>(&self, tokens: &'a [u32]) -> Vec<&'a [u32]> {
+        let cut = pieces(tokens, self.most(), self.pair_from());
+        match self.short >= SHORT && !self.record {
+            true => rest_as_runs(cut, self.short, as_runs()),
+            false => cut,
+        }
+    }
+
     /// How many of `tokens` a call of `batch` with them takes into its first piece, or its first
     /// pair: the tokens whose n-gram rows it asks for first.
     /// And how many of them are the first of the two pieces they go in, if they do (`Next`).
     fn first_rows(&self, tokens: &[u32]) -> (usize, usize) {
-        self.first_call(&pieces(tokens, self.most(), self.pair_from()))
+        self.first_call(&self.cuts(tokens))
     }
 
     /// `first_rows` of a call's pieces from one of them on.
@@ -1406,26 +1441,26 @@ impl Qwen4 {
             self.gpu.stamp(&mut enc, pool, 4 * l as u32 + 3, None);
         }
         self.gpu_moment(&mut enc, l, p.who, "shared and VRAM experts done");
-        self.gpu.submit([enc.finish()]);
+        // The experts by expert go in the same submission where the CPU lists their pairs sooner than the GPU goes from one
+        // submission to the next (a short piece's), or where the GPU has the pair's other piece to run meanwhile.
+        let joins = ((by_expert && !gate_up_only) || (long && !matches!(with, Settle::Alone))) && timeline().is_none() && one_submission();
+        let mut enc = Some(enc);
+        if !joins {
+            self.gpu.submit(enc.take().map(|enc| enc.finish()));
+        }
         if by_expert && !gate_up_only {
             // Every pair of a position in one round, so that its experts are added in the order of
             // its picks from zero, as the step's kernel adds them (`Grouped::whole`).
             let hot: Vec<(usize, u32)> = (0..experts).filter(|&e| all[e] > 0 && self.slot[l * experts + e] != NONE).map(|e| (e, self.slot[l * experts + e])).collect();
             let rounds = std::mem::replace(&mut self.grouped.whole, true);
-            self.by_expert_stamp(p.who, 2 * l);
-            let pairs = self.grouped(p.who, l, count, &p.picks, &hot, On::Hot, whole);
-            self.by_expert_stamp(p.who, 2 * l + 1);
+            let clock = self.by_expert_clock(p.who, l, clock.map(|pool| (pool, 4 * l as u32 + 3)));
+            let pairs = self.grouped(enc.take(), clock, p.who, l, count, &p.picks, &hot, On::Hot, whole);
             p.laps[8] += pairs as f64;
             self.grouped.whole = rounds;
-            if let Some(pool) = clock {
-                let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-                self.gpu.stamp(&mut enc, pool, 4 * l as u32 + 3, None);
-                self.gpu.submit([enc.finish()]);
-            }
         }
         self.stats.gpu += since.elapsed().as_secs_f64();
         p.laps[1] += mark.elapsed().as_secs_f64() - planning;
-        let (sent, late, lent) = if long { self.long_experts(p.who, l, count, &p.picks, all, p.other, &mut p.laps, whole, chosen, plan)? } else { (vec![], vec![], vec![]) };
+        let (sent, late, lent) = if long { self.long_experts(enc.take(), p.who, l, count, &p.picks, all, p.other, &mut p.laps, whole, chosen, plan)? } else { (vec![], vec![], vec![]) };
         // A piece's first half leaves its choices to the second, and with them the moves after the
         // layer, which the piece makes once the second is done with it.
         if let Some(choice) = choice.filter(|_| made.is_none()) {
@@ -1765,9 +1800,9 @@ impl Qwen4 {
     /// position there, and `chosen` the first half's scratch and its experts that were still to be
     /// read, which the second half takes as they are. With a `plan`, the GPU has those RAM holds
     /// laid out already (`scratch_plan`), and computes them in the rounds the scratch would have
-    /// taken them in, so in the same order.
+    /// taken them in, so in the same order. `begun`: the commands before VRAM's experts, still to be submitted, if any.
     #[allow(clippy::too_many_arguments)]
-    fn long_experts(&mut self, who: usize, l: usize, count: usize, picks: &[u32], uses: &[usize], other: usize, laps: &mut [f64; 10], whole: Option<(&[u32], usize)>, chosen: Option<(Vec<bool>, Vec<usize>)>, plan: Option<Plan>) -> io::Result<(Vec<bool>, Vec<usize>, Vec<bool>)> {
+    fn long_experts(&mut self, begun: Option<wgpu::CommandEncoder>, who: usize, l: usize, count: usize, picks: &[u32], uses: &[usize], other: usize, laps: &mut [f64; 10], whole: Option<(&[u32], usize)>, chosen: Option<(Vec<bool>, Vec<usize>)>, plan: Option<Plan>) -> io::Result<(Vec<bool>, Vec<usize>, Vec<bool>)> {
         let experts = self.experts;
         let since = Instant::now();
         // The scratch's experts and VRAM's that the CPU computes instead (`scratch_choice`): the plan's,
@@ -1779,21 +1814,9 @@ impl Qwen4 {
         let mut lent = vec![false; experts];
         cpu.iter().for_each(|&e| lent[e] = true);
         let hot: Vec<(usize, u32)> = (0..experts).filter(|&e| uses[e] > 0 && self.slot[l * experts + e] != NONE && !lent[e]).map(|e| (e, self.slot[l * experts + e])).collect();
-        // With KEYHOLE_TIMES, the GPU's clock before and after the VRAM experts (2 l, 2 l + 1),
-        // of a piece or a pair's first.
-        // The pool a step's run uses after the prompt (`step_inner`): of its size, its places copied into RAM.
-        let pool = self.times.as_mut().filter(|_| who == 0).map(|t| *t.pool.get_or_insert_with(|| self.gpu.stamps_in_ram(3 * self.layers as u32 + 3)));
-        let stamp = |m: &Qwen4, index: usize| {
-            if let Some(pool) = pool {
-                let mut enc = m.gpu.device.create_command_encoder(&Default::default());
-                m.gpu.stamp(&mut enc, pool, index as u32, (index == 0).then_some(3 * m.layers as u32 + 2));
-                m.gpu.submit([enc.finish()]);
-            }
-        };
-        stamp(self, 2 * l);
         self.gpu_moment_alone(l, who, "by expert begin");
-        laps[8] += self.grouped(who, l, count, picks, &hot, On::Hot, whole) as f64;
-        stamp(self, 2 * l + 1);
+        let clock = self.by_expert_clock(who, l, None);
+        laps[8] += self.grouped(begun, clock, who, l, count, picks, &hot, On::Hot, whole) as f64;
         self.gpu_moment_alone(l, who, "by expert done");
         self.stats.gpu += since.elapsed().as_secs_f64();
         laps[2] += since.elapsed().as_secs_f64();
@@ -1801,7 +1824,7 @@ impl Qwen4 {
             let (t0, slots) = (Instant::now(), self.grouped.slots);
             for (r, round) in there.chunks(slots).enumerate() {
                 let places: Vec<(usize, u32)> = round.iter().enumerate().map(|(i, &e)| (e, (r * slots + i) as u32)).collect();
-                self.grouped(who, l, count, picks, &places, On::Big, whole);
+                self.grouped(None, None, who, l, count, picks, &places, On::Big, whole);
             }
             self.gpu_moment_alone(l, who, "the scratch's experts done");
             self.stats.cpu_experts += t0.elapsed().as_secs_f64();
@@ -2182,7 +2205,7 @@ impl Qwen4 {
                 let mut enc = self.gpu.device.create_command_encoder(&Default::default());
                 enc.copy_buffer_to_buffer(&self.grouped.from[turn].0, 0, &self.grouped.to, 0, (ids.len() * one) as u64);
                 self.gpu.submit([enc.finish()]);
-                self.grouped(who, l, count, picks, &places, On::Scratch, whole);
+                self.grouped(None, None, who, l, count, picks, &places, On::Scratch, whole);
                 self.stats.cpu_experts += t0.elapsed().as_secs_f64();
                 laps[5] += t0.elapsed().as_secs_f64();
                 continue;
@@ -2246,7 +2269,7 @@ impl Qwen4 {
                 gpu.submit([enc.finish()]);
             }
             let t2 = Instant::now();
-            self.grouped(who, l, count, picks, &places, On::Scratch, whole);
+            self.grouped(None, None, who, l, count, picks, &places, On::Scratch, whole);
             self.gpu_moment_alone(l, who, "the late scratch's experts done");
             self.stats.ssd += (t1 - t0).as_secs_f64() - waited;
             self.stats.gpu += waited;
@@ -2268,9 +2291,10 @@ impl Qwen4 {
     /// (a half of a piece that trades, `Joint`: the whole's picks and the half's first position
     /// there), the rounds are the whole piece's, each with the half's own pairs: a position's sum
     /// takes its experts in the order the piece alone gives it (k::many_sum leaves a position
-    /// without pairs in a round as it was).
+    /// without pairs in a round as it was). `begun`: commands that go before the first round's, in its submission; `clock`:
+    /// the GPU's clock before the first round and after the last.
     #[allow(clippy::too_many_arguments)]
-    fn grouped(&self, who: usize, l: usize, count: usize, picks: &[u32], these: &[(usize, u32)], on: On, whole: Option<(&[u32], usize)>) -> usize {
+    fn grouped(&self, mut begun: Option<wgpu::CommandEncoder>, clock: Option<Around>, who: usize, l: usize, count: usize, picks: &[u32], these: &[(usize, u32)], on: On, whole: Option<(&[u32], usize)>) -> usize {
         let scratch = on != On::Hot;
         let (used, g) = (self.used, &self.grouped);
         let mut place = vec![NONE; self.experts];
@@ -2322,7 +2346,25 @@ impl Qwen4 {
             Some(long) => (long.column, long.parts[l], long.tiles),
             None => (g.column, g.parts[l], g.tiles),
         };
-        for chunk in &rounds {
+        let before = |enc: &mut wgpu::CommandEncoder| {
+            if let Some(c) = &clock {
+                self.gpu.stamp(enc, c.pool, c.first, c.clear);
+            }
+        };
+        let after = |enc: &mut wgpu::CommandEncoder| {
+            if let Some(c) = &clock {
+                self.gpu.stamp(enc, c.pool, c.first + 1, None);
+                if let Some((pool, place)) = c.last {
+                    self.gpu.stamp(enc, pool, place, None);
+                }
+            }
+        };
+        if rounds.is_empty() && (begun.is_some() || clock.is_some()) {
+            let mut enc = begun.take().unwrap_or_else(|| self.gpu.device.create_command_encoder(&Default::default()));
+            (before(&mut enc), after(&mut enc));
+            self.gpu.submit([enc.finish()]);
+        }
+        for (i, chunk) in rounds.iter().enumerate() {
             let mut take = vec![NONE; count * used];
             let of_up_to = |column: usize| {
                 let (mut columns, mut first) = (vec![], 0);
@@ -2344,7 +2386,10 @@ impl Qwen4 {
             }
             self.gpu.queue.write_buffer(&g.xrow, 0, &slot_bytes(&xrow));
             self.gpu.queue.write_buffer(&g.take, 0, &slot_bytes(&take));
-            let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+            let mut enc = begun.take().unwrap_or_else(|| self.gpu.device.create_command_encoder(&Default::default()));
+            if i == 0 {
+                before(&mut enc);
+            }
             {
                 let mut pass = enc.begin_compute_pass(&Default::default());
                 let mut run = |kernel: usize, bind: &BindGroup, x: usize, [y, z]: [u32; 2]| {
@@ -2359,6 +2404,9 @@ impl Qwen4 {
                 run(g.kernels[3], &g.act, self.store.ff / 64, [chunk.len() as u32, 1]);
                 run(parts[2], &binds[2], down, tiles[1]);
                 run(g.kernels[4], sum, self.d / 64, [count as u32, 1]);
+            }
+            if i + 1 == rounds.len() {
+                after(&mut enc);
             }
             self.gpu.submit([enc.finish()]);
         }
