@@ -1,26 +1,11 @@
-# Other people's model files: --ple, repacking, --mtp
+# The model files: history
 
-What was run for [docs/custom-models.md](../docs/custom-models.md) on 2026-12-13, on the RX 9070 XT PC (Ryzen 9 5900X,
-32 GB; [rx9070xt.md](rx9070xt.md)), branch `feat/custom-models-ple-mtp`, first on its base 4dce70b and again after
-it was rebased on 0eed395. `E0` is the base's engine, `E1` the branch's, `M` `models/Qwen4-35B-A3B-UD-GGUF`, `F`
-`engine/fixtures`.
+Records that later ones replaced, of what was taken out or did not pay, and of older releases, as they were written; only their links
+follow the pages. What holds now is in [files.md](../files.md).
 
-## What holds today
+## Other people's model files: --ple, repacking, --mtp
 
-- Without the new flags the branch loads unsloth's UD-IQ4_XS as the base does, to the bit, and with `--ple` naming the
-  file the table is in anyway, to the bit too.
-- `engine inspect` read the headers of the Fable-5 distill's Q8_0, Q6_K, Q4_K_M and IQ4_XS files and of both published tables
-  (fetched as their first 16 MiB, the rest of each file left empty), and said what the load does with them.
-- The Fable-5 Q4_K_M file, loaded whole with UD-IQ4_XS's second file as its table, writes the same 512 tokens with the
-  stock head drafting and without it: 73.17 against 56.04 tok/s on the rebased branch, 50.54 against 28.16 on its base
-  before (below; one pair each, with other programs' VRAM and RAM not the same).
-- On `rig.json`'s PC the catalog's files keep their gates' hashes and load with nothing repacked, UD-Q5_K_M follows a run
-  kept before the branch at KL 0.00e0, and OpenUncensored's 8-bit file, which had never started, runs with 151 tensors
-  repacked ("On the reference PC").
-- Not measured: the Q8_0 file loaded and run, any Fable output against llama.cpp's, and the Q4_K_M pair repeated in one
-  job. The commands are in "Not yet run".
-
-## The bits, without --ple and with it
+### The bits, without --ple and with it
 
 ```
 COMMON="$F/qwen4-35b-warm-wiki-1200.bin $F/qwen-code-prompt.bin --ctx 32768 --still --batch 256 --vram-gb 9 --tokens 64"
@@ -44,7 +29,7 @@ On 0eed395 the base's own second run is 4.41e-13 from its first, and the `--ple`
 0 failed, 1 ignored on 4dce70b; 247 passed, 0 failed, 1 ignored on 0eed395 (with its test of a LoRA on K-quant
 tensors); every other target 0 failed.
 
-## What inspect says of the files
+### What inspect says of the files
 
 `engine inspect FILE [--ple TABLE] [--mtp default]`, on the files' headers:
 
@@ -67,7 +52,7 @@ tensors in Q4_K and Q6_K, `ssm_beta_alpha` (30), `hc_attn_down_inject` (40), `hc
 Qwen4-35B-A3B's head for Flash-Next (its shapes), Qwen4-35B-A3B's vision file for Flash-Next (rows of 2,048 for 2,560),
 a `--ple` file without the table, `--head` on a Q4_K head.
 
-## Fable-5 Q4_K_M loaded, with the head and without
+### Fable-5 Q4_K_M loaded, with the head and without
 
 The file is `Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf` from
 `banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF`, 21,997,876,448 bytes, SHA-256
@@ -119,10 +104,10 @@ What it wrote: after the prompt's Rust it ends the file with `<|endoftext|>` and
 the head's. Not checked: the same prompt in llama.cpp, whether a chat-templated prompt writes better, and the pair run
 again or alternated in one job.
 
-## On the reference PC (2026-12-14)
+### On the reference PC (2026-12-14)
 
 `rig.json`'s PC (RX 7900 GRE, Ryzen 7 7800X3D). `E0` is the engine of main before the branch (`9f29051`), `E1` that of
-main with the branch merged (`c4542cc`) and the two changes named at the end; variables as in [README.md](README.md),
+main with the branch merged (`c4542cc`) and the two changes named at the end; variables as in [README.md](../README.md),
 `MU5` unsloth's UD-Q5_K_M; one rig job at a time.
 
 **The catalog's files load as before.**
@@ -190,16 +175,157 @@ file. `inspect` does not look at the tensors the load reads in one fixed packing
 linear attention's convolution in F32, the indexer's projections in BF16), so a file that holds one of them otherwise
 is still said to run and stops at the load. The Fable files are not on this PC.
 
-## Not yet run
+## Qwen3.8-Flash-Next: what fewer bits cost the output
 
-The Q8_0 file loaded and its drafts with and without a head, alternated in one rig job; `Q8` is the file:
+### What no rounding gives: the experts packed without loss, and as factors (2026-11-28)
+
+Two ways to hold the 4-bit experts in fewer bytes that would leave the rounding as it is, measured on the
+files themselves (no rig; `MFLASH` and `MQ8` are the second shards of the 4-bit and the 8-bit file):
 
 ```
-KEYHOLE_HEAD_LIST=65536 KEYHOLE_SURE=0.5 KEYHOLE_DEEP=0.9 KEYHOLE_FEW=1 KEYHOLE_HALVES=0 \
-$E1 run Q8 $F/qwen4-35b-warm-wiki-1200.bin $F/qwen-code-prompt.bin --ple T --ctx 32768 --ram-gb 16 --tokens 512 --mtp default --draft 8
-$E1 run Q8 $F/qwen4-35b-warm-wiki-1200.bin $F/qwen-code-prompt.bin --ple T --ctx 32768 --ram-gb 16 --tokens 512 --no-mtp
+python -I lab/qshrink.py entropy MFLASH
+python -I lab/qshrink.py rank MFLASH MQ8
 ```
 
-and the same with `--mtp models/Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q4_0.gguf` in place of its own head layer, which
-`--mtp default` takes. Each pair's `written:` lines must match (the head drafts, the model decides); the head's line says
-drafts made and kept.
+- **Packed without loss: 5.4% at most.** In 64 MB of an experts' tensor (`blk.27.ffn_up_exps`) an index
+  holds 3.903 bits of its 4 and a block's scale 11.27 of its 16, so the best static code needs 4.255
+  bits a weight where the file has 4.5; zlib, bz2 and lzma make 16 MB of the raw bytes 1.9, 0.0 and 1.3%
+  smaller. The mixers' tensors hold a little less (3.51 and 3.80 bits an index: 12.9 and 7.1%). The
+  experts are 68.15 GB of the file's 102.04 (the n-gram table 28.80, the Q8_0 tensors 4.79), and VRAM
+  and RAM hold about 48% of them: a code that saved 5.4% would fit some 640 experts more, and it would
+  have to be undone at every use, since the kernels read a block's indices where they lie and a code
+  of varying length has no such place.
+- **As two factors, or as a sum of Kronecker products: ten times further from the weights than the
+  rounding is.** Eight matrices (experts 3 and 200 of `blk.9.ffn_up_exps`, `blk.27.ffn_up_exps`,
+  `blk.27.ffn_down_exps`, `blk.40.ffn_gate_exps`), each 640 by 2,560 or 2,560 by 640, as the 8-bit file holds them;
+  errors are of the matrix's own norm:
+
+| the form | its size beside the 4-bit matrix | how far from the 8-bit file's matrix |
+|---|---|---|
+| the 4-bit file's own matrix | 1 | 7.7 to 7.8% |
+| two factors of rank 271 (of 640), in Q8_0 | 1 | 55 to 59% |
+| two factors of rank 135 | 0.5 | 74 to 78% |
+| two factors as close as the 4-bit file: rank 622 to 625 | 2.3 | 7.7 to 7.8% |
+| 330 Kronecker products (of 1,024), the best of 16 splits, in Q8_0 | 1 | 59 to 60% |
+| 165 Kronecker products | 0.5 | 78% |
+
+  A matrix's singular values run from 1.04 to 1.70 at the top to 0.28 to 0.33 at the end, 0.57 to 0.64 in
+  the middle: there are no directions to drop. A sum of Kronecker products is a tensor network of two
+  sites (a matrix product operator) whose bond is as wide as the sum is long; its best form comes from the
+  singular values of the matrix rearranged block by block.
+
+Not tested: other tensors and experts than these; a tensor network of more than two sites; a factored
+form trained again after the cut, which a model of this size does not allow on one PC; the 8-bit file's
+own distance from the weights as trained. No control was run.
+
+## Qwen3.8-Flash-Next from its 8-bit file
+
+### What the engine needed
+
+The engine took an expert's format from the file already (`store.rs`), and every size from the
+expert's bytes (`Store::expert_bytes`): the hot set, the slots shared with the keys and values,
+the moves, the scratch of a long batch, the lent rows of `KEYHOLE_LEND`. What was written for
+IQ4_NL alone:
+
+- **The CPU's products** (`mxfp4.rs`): `Format::Q8`, a block of an fp16 scale and 32 signed bytes;
+  its product as a plain loop and with AVX-512 for up to eight inputs at once, in the 4-bit
+  kernel's order of operations, so that a batch's expert gives each input the bits of a step's.
+- **The GPU's** (`kernels.rs`, `qwen4_kernels.rs`): the VRAM experts' two kernels and a long
+  batch's by-expert kernel for Q8_0, made from the IQ4_NL ones by changing their reads only (a
+  word is four weights where IQ4_NL's is eight). The IQ4_NL kernels' sources are as they were,
+  byte for byte.
+- **The five other tensors** that are IQ4_NL in one file and Q8_0 in the other take the product
+  of the type the file has (`qwen4.rs`).
+- **Packing** splits a block by its format's size (`Format::body`), where 16 was written.
+- `--small-ram` (RAM's experts in 3 bits) is of the 4-bit formats and refuses an 8-bit file.
+
+The head that drafts further tokens read its own experts at the size of the model's: with the
+8-bit file it would have read the wrong bytes. It now reads them at its own size (Q4_0), but it
+was not run with the 8-bit file, and `qwen-q8` runs without it. The vision encoder reads only its
+own file and feeds the text model rows of its width: it serves both files as it is.
+
+```
+cargo test --release --offline --manifest-path engine/Cargo.toml     # 113: one more than without the change, the VRAM experts' kernels of both formats against the CPU's experts
+```
+
+## A LoRA adapter merged at the load (`KEYHOLE_LORA`)
+
+### What it costs
+
+The short code reply, never waiting (the default mode's flags), without and with the adapter, then the floor above,
+one rig job:
+
+```
+KEYHOLE_TIMES=1 [KEYHOLE_LORA=$A] $E run $MFLASH $WARMQ $C/qwen-engine/code.bin --ctx 32768 --ram-gb 24 --tokens 100 --no-wait 0
+```
+
+| never waiting, 100 tokens written | without | with the adapter |
+|---|---|---|
+| the load | 22.9 s; 3,412 experts in VRAM | 25.9 s (the merge 2.1 s of it); 3,410 |
+| written | 42.63 tok/s | 42.38 tok/s |
+| the GPU's clock: the layers up to their picks; a token in all | 10.00; 22.45 ms | 10.01; 22.60 ms |
+| the prompt, 1,354 tokens | 9.7 s (139.2 tok/s) | 10.9 s (124.5 tok/s) |
+
+- **The same within a pair's noise**: the part of a token that does not vary between runs, the GPU's work up to the
+  picks, is the same to 0.01 ms, as it must be: the same packings, sizes and kernels. The 0.25 tok/s written is
+  under the 0.5 that runs of the same thing differ by (`results/README.md`).
+- The prompt read 1.2 s slower with the adapter; the run without it right after read it in 11.0 s (122.8 tok/s), so
+  that is the spread of the read itself, not the adapter's.
+- The merge is 2.1 s of one thread at every load (96 tensors, 834 million weights). The loads themselves varied
+  more: 22.0 to 26.2 s with it in these jobs, 22.3 to 24.7 without, 19.2 and 20.2 with the lab's bytes as a side
+  file.
+- VRAM: the same bytes a tensor (3,412 and 3,410 experts at the load). Only a merged F32 router would take more: it
+  then loads in f32 where the file's router is bf16 values (not measured).
+
+## unsloth's GGUF files of Qwen4-35B-A3B on the engine: the gate, the distance from the 8-bit file, the speeds
+
+### Not checked
+
+- **The tiles on a CPU without AVX-512**: the AVX2 path was forced on this PC's Zen 4 only.
+- **A prompt of 100,000 tokens** with the tiles: at the word's load a read waits for the GPU (above); not run.
+- **The drafting head against the lab's on these files** (`engine mtp` needs the lab's check file of
+  each); the head drafts and the model checks every draft, as for the other files.
+- **The indexer at a budget of 8** on these files: its code is the other files', but it was not
+  run. (`back` was run on UD-Q4_K_M on 2026-12-06: "Slots of each layer's size".)
+- **Any of these files on tasks or in a session.**
+- **Never waiting's distance from exact** on these files; every expert fits VRAM and RAM at 16 GB of
+  RAM (the XL files of 2.58 MB experts at 17), so it stands in for none; nor never waiting on the XL
+  files at all.
+- **A long context**: every check here is under 1,400 positions; the speeds at a full context of
+  262,144 were run with VRAM held to what a full context leaves, not with 262,144 positions read.
+- **The session-like reply like for like** on files other than UD-Q4_K_M and UD-Q4_K_XL.
+- **UD-Q8_K_XL**, whose fixed weights are BF16 and its experts Q8_0: about the 8-bit file.
+- **llama.cpp on these files**: not run.
+- **The AVX2 path on a CPU without AVX-512**: it was run here only, forced on a CPU that has
+  AVX-512; its speed on another CPU is not known, nor the scalar path's (which did not finish
+  `kqcore`'s runs of 2,000 products in a minute).
+- **Rows side by side for five to eight inputs** (a prompt's batch) on the down: one row at a time as before (the
+  gate and up go two rows side by side over tiles since "The CPU's K-quant experts over their columns in tiles").
+
+## Mixing Qwen3.8-Flash-Next's 4-bit and 8-bit files
+
+### What to build
+
+1. **`KEYHOLE_FIXED8` and the word `qwen-fixed8`** (this branch). It should give the distances above
+   (2.3e-2 and 1.7e-2 from the 8-bit file in exact mode) at the speed of the file it runs, for 0.38 GB of disk
+   and 0.18 GB of VRAM (about 65 experts fewer there). It failed if a pair of runs shows a speed apart by more than
+   its noise, or if never waiting with it is not nearer the 8-bit file than exact on the 4-bit file is today.
+   Whether it answers better is for tasks to say: no task was run.
+2. **Then, if anything, the hot set from the 8-bit file**: VRAM's experts read in 8 bits, RAM's and the drive's
+   in 4, the hot set's rules as they are (the store holds two packings; the kernels of both exist). By the numbers
+   above: 36 to 56% of the picks in 8 bits for 15 to 21% of the written speed, and a third to a half of the
+   remaining distance. It failed if the engine holds less than a third of the picks in 8 bits, or loses more than
+   a fifth of the speed. Not worth building before step 1 is judged on tasks: what it removes is less than never
+   waiting's own distance from exact.
+3. **Not**: 8-bit experts in RAM, or a fixed set. They cost more speed for fewer picks than VRAM's (above).
+
+## The model files made on this PC: the engine's `make` against llama-quantize's files
+
+### Tests
+
+`cargo test --release --offline --manifest-path engine/Cargo.toml`: 167 passed, 0 failed, 14 of them
+new (`make`, `make::header`, `make::quants`): the writer, against a small GGUF written and read back
+with `gguf::read`; `--against` finding a changed byte's tensor and block, and the header; the split
+keys' order; Q4_0, IQ4_NL and numpy's Q8_0 on zero blocks, ties, a largest weight that is negative,
+and the halves numpy rounds up where `roundf` does not; f32 to f16 against an integer rounding over
+every BF16 value and 17 million f32 values.

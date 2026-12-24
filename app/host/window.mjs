@@ -19,7 +19,7 @@ export function appBrowser() {
 /** The page in a window of its own: Edge or Chrome as an app window, with a profile that is this window's alone
  *  (no extension reads the page, and the browser's process ends when the window closes); the default browser
  *  if neither is found. Gives the browser's process if it is the window's own. */
-// The window's switches. The last two keep it light (app/tests/measure-app.mjs; results/client.md, "What the app's window
+// The window's switches. The last two keep it light (app/tests/measure-app.mjs; results/clients.md, "What the app's window
 // and host take"): Edge's own built-in extensions with background pages ran eight renderers of their own beside the
 // page's one (16 processes and 414 to 482 MB private at the start, against 9 and about 310 without them), and
 // drawing without the GPU leaves the GPU's memory to the engine (60 to 97 MB with it, none without) and took no more

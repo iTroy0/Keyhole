@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** What a smaller expert costs, measured on gpt-oss-120b in the lab (2026-11-25), with the 3-bit form built in the engine behind `--small-ram` (last section). What 3 bits cost the answers was not scored. Numbers of the day: [now.md](../now.md).
+**Status:** What a smaller expert costs, measured on gpt-oss-120b in the lab (2026-11-25), with the 3-bit form built in the engine behind `--small-ram` (last section). What 3 bits cost the answers was not scored. Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 2026-11-25. The project's third aim is to make bigger models fit in VRAM. gpt-oss-120b's
 experts are 61 GB at 4.25 bits per weight; VRAM holds about 980 of 4608 and RAM 1511.

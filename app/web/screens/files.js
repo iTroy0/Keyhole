@@ -88,5 +88,5 @@ export function fitMark(f) {
 
 /** The records' tags of a file among those that fit this PC: the fastest, and the nearest the 8-bit file's output. */
 export const tagsOf = (fits, id) => [
-    fits?.fastest === id && el("span", { class: "tag good", title: "Of the files that fit this PC, the one that wrote the same reply fastest (results/quants.md, like for like)" }, "fastest"),
-    fits?.nearest === id && el("span", { class: "tag good", title: "Of the files that fit this PC, the one whose output is nearest the 8-bit file's (results/quants.md, the KL on a code reply)" }, "nearest the 8-bit file")];
+    fits?.fastest === id && el("span", { class: "tag good", title: "Of the files that fit this PC, the one that wrote the same reply fastest (results/files.md, like for like)" }, "fastest"),
+    fits?.nearest === id && el("span", { class: "tag good", title: "Of the files that fit this PC, the one whose output is nearest the 8-bit file's (results/files.md, the KL on a code reply)" }, "nearest the 8-bit file")];

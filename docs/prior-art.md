@@ -372,7 +372,7 @@ earlier layers' choices (EdgeMoE), an offline-trained LSTM (SiDA), request-level
 - For us: expert prefetch from earlier layers, tables, small networks and traces is taken. Nothing
   here is ours.
 - **Prefetching into the processor's cache experts that RAM already holds** (searched 2026-11-26,
-  two web searches, the result listings only; `results/qwen-kernels.md`, "The processor's cache as a
+  two web searches, the result listings only; `results/archive/writing-history.md`, "The processor's cache as a
   tier"): not found. Every prefetch seen moves experts toward the GPU (over PCIe or from the SSD).
   The nearest is DAOP, arXiv 2501.10375 (listing only, not read): it predicts the next layer's
   experts and, for those on the CPU, computes them ahead on the current layer's hidden state,
@@ -773,7 +773,7 @@ paper a part follows is our reading of the code, not a statement in it.
 
 ## Several tokens a pass: multi-token prediction and speculative decoding (2026-11-25)
 
-For `docs/qwen4-mtp.md`. The arXiv records were fetched that day and their abstracts read
+For `results/drafting.md`. The arXiv records were fetched that day and their abstracts read
 through a summarizing fetch tool; for DeepSeek-V3 the HTML full text was searched for its MTP
 section, and the DFlash2 page was read the same way. Nothing else of these papers was read.
 
@@ -876,7 +876,7 @@ section, and the DFlash2 page was read the same way. Nothing else of these paper
     with coefficients per draft length; the best length "locally governed by a necessary
     condition balancing marginal cost against expected progress". Qwen3-Coder-30B-A3B with
     EAGLE-3 on one A100 (the tool's summary). No offloading. https://arxiv.org/abs/2609.22156
-  - Ours against these (`docs/qwen4-mtp.md` section 13): 512 experts a layer and 10 picked,
+  - Ours against these (`results/drafting.md` section 13): 512 experts a layer and 10 picked,
     so less is shared (the seventh and eighth token of a run each bring 3.9 new experts a
     layer of their 10, reuse 0.61, where they report 0.76 to 0.86 at the ninth); our
     short run already reads each expert of RAM once for all its positions; and the part
@@ -893,17 +893,17 @@ section, and the DFlash2 page was read the same way. Nothing else of these paper
   MoE whose experts are in tiers. For us it is a second source of drafts for the head's
   checking run.
 - **llama.cpp b12675** (source, `common/speculative.cpp`): the MTP driver used in
-  `docs/qwen4-mtp.md`, with the recurrent layers rolled back from per-position copies of
+  `results/drafting.md`, with the recurrent layers rolled back from per-position copies of
   their state (`n_rs_seq`), and DFlash, DFlash 2, DSpark, LiliCorr and EAGLE-3 drivers.
 - For us: drafting with the model's own head, verifying in one batch, and doing it for an MoE
   with experts off the GPU are all taken. What we did not find: the head's gain measured
   where most of a token is expert reads from RAM and an SSD with the experts of a batch's
-  positions mostly not shared (our case, `docs/qwen4-mtp.md` §8), and the head's own experts
+  positions mostly not shared (our case, `results/drafting.md` §8), and the head's own experts
   placed in such tiers.
 
 ## Which expert leaves memory: cache replacement (2026-11-25)
 
-For `results/qwen-keep.md`: the rule by which RAM lets an expert go. How each was checked:
+For `results/placement.md`: the rule by which RAM lets an expert go. How each was checked:
 **search** = only a web search's summary of the paper's record and abstract was read this
 session, not the paper itself; **page** = a page was fetched and read through a summarizing
 fetch tool. The PDFs of LRB and LHD were fetched but could not be turned into text here.
@@ -966,7 +966,7 @@ from their standard descriptions; none was checked against its authors' code.
   current one, each in the order of their layers: made for caches of 1 to 5% of the experts
   that follow prefetching; with 46% of the experts in memory it is LRU. SpecMD reports no
   bound of the Belady kind.
-- For us: nothing in `results/qwen-keep.md` is new. The rule it recommends is LRFU's count
+- For us: nothing in `results/placement.md` is new. The rule it recommends is LRFU's count
   weighed against the time unused, a form that a learned relaxation of Belady in LRB's
   manner pointed to, its two numbers chosen by replay on tuning texts. Here it reads 14%
   less than LRU on held-out routing where the bound reads 55% less; that the best of these
@@ -975,7 +975,7 @@ from their standard descriptions; none was checked against its authors' code.
 
 ## Which experts the fast tier holds when accesses are of two kinds (2026-11-26)
 
-For `results/qwen-hot.md`: VRAM's experts when the model reads a prompt piece in a batch and
+For `results/archive/placement-history.md`: VRAM's experts when the model reads a prompt piece in a batch and
 then writes text of another kind a token at a time. The question in the literature's words:
 a cache whose accesses come in classes that differ in what a miss costs and in how well
 they predict the accesses that matter. Checked as in the section above (**search** = a web
@@ -1003,7 +1003,7 @@ search's summary of the paper's record and abstract, not the paper).
   a calibration set uses most on the GPU; MoE-Infinity keeps per-request activation traces
   and matches a new request to them. A warm-up file recorded from what the model writes in
   sessions is Fiddler's profile taken on the right text.
-- For us: nothing in `results/qwen-hot.md` is new as an idea. What it adds is the
+- For us: nothing in `results/archive/placement-history.md` is new as an idea. What it adds is the
   measurement that, for this model in agentic sessions, the text a model writes and the
   text it reads use different experts (and its thinking others than its code), and that
   what serves the written text is less the class weights than how many experts may change
@@ -1011,7 +1011,7 @@ search's summary of the paper's record and abstract, not the paper).
 
 ## Experts picked together: co-activation and affinity, for placement and for reading ahead (2026-11-26)
 
-For the section "Co-activation" of `results/qwen-hot.md`: whether a table of which experts
+For the section "Co-activation" of `results/archive/placement-history.md`: whether a table of which experts
 are picked together lets VRAM hold more of what a reply picks. **Abstract** = the arXiv
 record, read through a summarizing fetch tool, its quotes as that tool gave them; **page** =
 the paper's HTML read the same way; **search** = a web search's summary only. No paper was
@@ -1125,7 +1125,7 @@ page itself was fetched; **search** = a web search's summary only.
   less than `max_tokens` (thinking counts toward it); "a target rather than a strict cap ... Claude might stop
   reasoning well before the budget is exhausted; `max_tokens` remains the hard ceiling". Deprecated on the 4.6
   models and refused from 4.7 on, for adaptive thinking with `output_config.effort`. That is what Claude Code
-  sends us: thinking adaptive and an effort, never a budget (`results/client.md`).
+  sends us: thinking adaptive and an effort, never a budget (`results/clients.md`).
 - **Gemini's `thinkingBudget`** (read: Vertex AI, "Thinking"): "a soft limit"; 1 to 24,576 tokens on 2.5 Flash,
   128 to 32,768 on 2.5 Pro, 512 to 24,576 on Flash-Lite; unset, dynamic "up to 8,192"; -1 dynamic; 0 off
   (not on Pro); "the actual number of thinking tokens generated might vary slightly". Deprecated from Gemini 3
@@ -1147,7 +1147,7 @@ page itself was fetched; **search** = a web search's summary only.
 
 For us: nothing new. Writing the end tag at a budget as if sampled, with or without a sentence before it, is
 llama.cpp's and vLLM's way and Qwen's own recipe. What is ours to choose: bare or with Qwen's sentence
-(measured, `results/client.md`), the budget by effort from the logs of real sessions, and that the forced tokens go
+(measured, `results/clients.md`), the budget by effort from the logs of real sessions, and that the forced tokens go
 through the server's one path for written tokens (the context, the head's drafts, the turn it remembers, the
 log's counts), as llama.cpp's sampler stage does inside sampling and unlike Qwen's recipe of a second call.
 
@@ -1172,12 +1172,12 @@ For the sampling of `engine serve` where a request names none, which is every re
   `engine serve` takes it where a request names none (`server.rs`, `sampling`).
 
 For us: nothing to adopt; the server already samples as the card says for thinking mode, and the 0.6 of
-Qwen3.6 was measured here against it (`results/client.md`, "The model's calls that write and change files")
+Qwen3.6 was measured here against it (`results/archive/clients-history.md`, "The model's calls that write and change files")
 without a difference. The server has no presence penalty, which the card sets to 0 in thinking mode.
 
 ## Rounding a tensor against what its input is (2026-11-26)
 
-For the 4-bit copies behind `KEYHOLE_IQ4` (`results/qwen-lossy.md`, "Closer to exact"). All **read** that
+For the 4-bit copies behind `KEYHOLE_IQ4` (`results/quality.md`, "Closer to exact"). All **read** that
 day: the paper's full text, llama.cpp's README, the pull request it names and its quantizer's source.
 
 - **GPTQ**, arXiv 2210.17323, Frantar, Ashkboos, Hoefler, Alistarh (full text,
@@ -1248,7 +1248,7 @@ not.
 
 ## Taking stale parts out of a conversation's history, on the server (2026-11-27)
 
-For `engine serve --shed` (`server.rs`, "Stale parts of a conversation's history leave"; `results/client.md`).
+For `engine serve --shed` (`server.rs`, "Stale parts of a conversation's history leave"; `results/clients.md`).
 All **read** that day as pages, through a tool that gives a page's text to a small model and returns its
 answers: the quoted words are the pages' as it gave them, and each of the two long pages was read to its
 first 100,000 characters (context editing's last 2,146 and prompt caching's last 55,417 were not).
@@ -1277,7 +1277,7 @@ first 100,000 characters (context editing's last 2,146 and prompt caching's last
 - **Anthropic's compaction** (platform.claude.com, "Compaction overview"): "replaces the older turns of a
   conversation with a summary that Claude writes on the server", on demand or at a token threshold, with pages
   on keeping the recent turns word for word. The other way to make room: what both of this project's clients
-  do by themselves (`results/client.md`), and what shedding puts off.
+  do by themselves (`results/clients.md`), and what shedding puts off.
 - **Anthropic's prompt caching** (platform.claude.com, "Prompt caching"). `cache_control: {"type":
   "ephemeral"}` on a block (or once at the top of a request) is a breakpoint: "writes exactly one cache
   entry: a hash of the prefix ending at that block", the prefix being "`tools`, `system`, and `messages` (in
@@ -1337,7 +1337,7 @@ history untouched, the reply and the count saying what was cleared. What differs
 
 ## What fewer bits and a lower temperature cost code and exact copying (2026-11-27)
 
-For `results/qwen-code-by-mode.md`: whether a mode that changes the
+For `results/quality.md`: whether a mode that changes the
 output a little, or the sampling, makes a model write worse code or quote a file less exactly. All **read**
 that day through a fetch tool that summarizes: the arXiv records, two papers' full text in HTML, one web
 article. No quote below was checked against the raw text; where a page contradicts itself the entry says so.
@@ -1460,9 +1460,9 @@ Its documents give each measured number with the machine it came from, and many 
 - **The GPU also computes misses.**
   - Strata copies a share of the experts the GPU lacks over PCIe and computes them there (`--pcie-frac`), the share
     set from the link and the CPU's measured speed.
-  - Here it was priced first (`results/qwen-kernels.md`, "RAM that the GPU can read by itself"); since 2026-12-08 a long
+  - Here it was priced first (`results/writing.md`, "RAM that the GPU can read by itself"); since 2026-12-08 a long
     read's scratch takes RAM's most picked experts while the CPU's predicted time for the rest is longer than the
-    GPU's (`results/qwen-read.md`, "A long read deep in a context").
+    GPU's (`results/archive/reading-history.md`, "A long read deep in a context").
   - Strata's own measurements show the share paying most where the CPU is weak, and on Windows least: there, moving
     missed experts to the CPU paid more (`docs/AMD_HIP.md`, the table of the share refined from the CPU's speed).
 - **Long prompts read in chunks of 8,192 and more.**
@@ -1471,8 +1471,8 @@ Its documents give each measured number with the machine it came from, and many 
   - Strata keeps bare 8,192 on NVIDIA cards of 16 GB, where larger chunks lend 3.5 GB and more of hot expert slots,
     keep those slots' experts in host RAM too, and cost decode 12 to 18% (`engine/include/strata/core/nv_chunk.hpp`).
   - Here pieces are 1,024 positions by default, because a batch's rows take VRAM's room for good
-    (`results/qwen-read.md`, "The batch's size"). With `KEYHOLE_LEND` the rows of a larger batch hold experts in their
-    part past 1,024 positions while no longer piece runs, and give it back for one (`results/qwen-read.md`, "The
+    (`results/archive/reading-history.md`, "The batch's size"). With `KEYHOLE_LEND` the rows of a larger batch hold experts in their
+    part past 1,024 positions while no longer piece runs, and give it back for one (`results/archive/reading-history.md`, "The
     batch's rows lent to experts"): Strata's idea, built in this engine's own way.
 - **A lighter drafting head.**
   - Strata packs the head's 512 experts in 2 bits and computes its output over a list of tokens only, 40,525 or more
@@ -1485,7 +1485,7 @@ Its documents give each measured number with the machine it came from, and many 
   - Here the head is the 2.2 GB file as converted, 2.3 GB of VRAM with its cache and the copies of the recurrent state
     it takes back to (847 experts' room). Drawn as the server draws, the default mode loses with it (24.6 tok/s for 31.9
     in a scripted session), and its room is the smaller part of that: a pass's positions each pay the CPU's experts and
-    the waits for reads, and a lighter head would give back some 5 ms of a 96 ms pass (`docs/qwen4-mtp.md`, section 14).
+    the waits for reads, and a lighter head would give back some 5 ms of a 96 ms pass (`results/drafting.md`, section 14).
 - **Tool calls.**
   - Strata's server reads a declared tool's call in shapes near the template's: JSON inside `<tool_call>`,
     `<parameter=NAME>` as the opener, `<function=NAME>` with no wrapper, two calls in one wrapper, an opener off by a
@@ -1507,7 +1507,7 @@ Its documents give each measured number with the machine it came from, and many 
     its wrapper (in the thinking only when the turn ends after it), two calls in one wrapper, an opener off by a
     token or without its `>`, a value on its tag's line, the arguments as one object, damaged parameter openers, and
     a name off by its spelling: each for a declared tool only, and the template's form as before. A block that gives
-    no call goes out as the text it was. The server's log counts each (`results/client.md`, "Calls the model writes
+    no call goes out as the text it was. The server's log counts each (`results/clients.md`, "Calls the model writes
     in other shapes"). Not built: Claude's own dialect, the repairs of array and object arguments, a value that holds
     its own closer, and the retry.
 - **Routing toward experts in VRAM** (`STRATA_ROUTE_PRIOR`, opt-in).
@@ -1519,7 +1519,7 @@ Its documents give each measured number with the machine it came from, and many 
   - Strata's server refuses a request longer than the context ("never cut silently") and does not shorten a history.
   - Its app counts a message before sending it and summarises on the client's side
     (`app/host/server/agent/README.md`).
-  - Here the server can shed stale parts of a history (`results/client.md`, "Stale parts of a history leave the
+  - Here the server can shed stale parts of a history (`results/clients.md`, "Stale parts of a history leave the
     prompt").
 - **Breadth.**
   - Strata runs on NVIDIA, AMD (Windows and Linux), Intel Arc and Apple, with API keys, network access, several
@@ -1539,10 +1539,10 @@ what each design does with its own memory, not which engine is faster at the sam
 For us: nothing here was taken from Strata's code. Its tool-call shapes are read by this engine's own reader (above);
 its slots lent to a long read are built, behind a switch, in this engine's own way (above); its retry and its drafting
 head over a list of tokens are ideas that fit this engine, named in `CREDITS.md`, and not built (the head priced
-against this engine's measured pass: `docs/qwen4-mtp.md`, section 14). The oldest of its
+against this engine's measured pass: `results/drafting.md`, section 14). The oldest of its
 conversation cache's checkpoints, at the end of the system prompt, which it keeps for good (`docs/DETAILS.md`,
 "Conversation cache"), is built here too: the server's checkpoint where the system text and the tools end, one of the
-engine's eight (`engine/src/server.rs`; `results/client.md`, "The start of every conversation is read once").
+engine's eight (`engine/src/server.rs`; `results/long-context.md`, "The start of every conversation is read once").
 
 ## Basalt: another engine for the same model (2026-12-05)
 
@@ -1587,7 +1587,7 @@ error is in the numbers. The mean KL against BF16, and how often the file's top 
 | UD-IQ1_S | 0.2676 | 82.76% |
 
 **Its settings.** The card's example configuration sets an int8 KV cache, and the engine ships an MTP drafter (the
-model's own drafting head, `docs/qwen4-mtp.md`). The card does not say whether its output repeats at temperature 0.
+model's own drafting head, `results/drafting.md`). The card does not say whether its output repeats at temperature 0.
 
 **Its speeds.** "Best measured", one stream, in tok/s, for prose, structured text and chat:
 
@@ -1610,7 +1610,7 @@ For us: nothing here was taken from Basalt; nothing of it was read but the card.
 ## Which model next: candidates for a third family (2026-11-28)
 
 For the choice of the engine's next model family: is there an open-weight model that writes code clearly better than
-Qwen3.8-Flash-Next at 15 tok/s or more in a session on the reference PC? `results/qwen-code-by-mode.md` found that the
+Qwen3.8-Flash-Next at 15 tok/s or more in a session on the reference PC? `results/quality.md` found that the
 modules this model fails, it fails by its own logic slips in every mode, the exact engine's included, so a better coder
 has to be another model. How it was checked: all **read** on 2026-11-28 through a fetch tool that summarizes: model
 cards, `config.json` files, a chat template and file listings on Hugging Face, two comparison pages and the list of open
@@ -1633,7 +1633,7 @@ VRAM beside the fixed weights, and 24 GB of locked RAM (`docs/architecture.md`).
 540 GB/s, the CPU computes RAM's experts at 61 GB/s (2.76 MB in 45 us), the drive gives 5.9 GB/s (2.76 MB in 0.47 ms).
 Qwen3.8-Flash-Next's token reads 1.33 GB of experts, its tiers hold 49% of its 68 GB of experts, and a token of a real
 session takes 29.42 ms, of which 16.89 ms grow with the experts' bytes (the CPU's experts 9.88, waiting for reads 4.93,
-the experts read 1.10, the moves 0.98; `results/client.md`, as `docs/architecture.md` sums it). For a model whose tiers
+the experts read 1.10, the moves 0.98; `results/clients.md`, as `docs/architecture.md` sums it). For a model whose tiers
 would hold about the same share, the estimate scales those 16.89 ms by its experts' bytes a token and the 6.47 ms of
 waiting for the GPU's picks by its fixed bytes, and takes exact mode at 0.55 of the default, as 17.0 to 18.6 tok/s is
 of 31.9 to 33 here (`docs/modes.md`). For a model whose tiers would hold far less, the drive bounds it: a token waits at
@@ -1690,7 +1690,7 @@ weights at 8.5 (Q8_0).
     drive: 383 ms, **at most about 2.5 tok/s** exact. Never waiting would stand in for about half of the picks, where the
     bar's sessions stand in for 6 to 10% (`docs/modes.md`).
 - **Qwen3.8-27B** (Qwen, https://huggingface.co/Qwen/Qwen3.8-27B; Apache-2.0; August 2026), the dense model whose file
-  is already on the reference PC (`results/models.md`). 64 layers of width 5,120, 16 x (3 Gated DeltaNet + 1 gated
+  is already on the reference PC (`results/files.md`). 64 layers of width 5,120, 16 x (3 Gated DeltaNet + 1 gated
   attention), a feed-forward of 17,408, MTP, 262,144 positions, the same two sampling settings as the bar.
   - In the bar's own table, same harness and settings: SWE-bench Pro 61.7 against 62.5, DeepSWE 1.1 42.2 against 58.7,
     SWE-bench Multilingual 73.8 against 81.0, NL2Repo 42.3 against 48.1, LiveCodeBench v6 90.3 against 91.9, Vision2Web
@@ -1699,7 +1699,7 @@ weights at 8.5 (Q8_0).
     28, Terminal-Bench 4.1 5.6% against 24.2%, FrontierCode-AA 2.0 14.9% against 27.1%.
   - So by its makers' numbers it codes worse than Qwen3.8-Flash-Next on every shared row, by 0.8 to 16.5 points, and by
     Artificial Analysis's far worse on the agentic rows. Measured here: 31.8 tok/s on llama.cpp, 61.7 on code with its own
-    MTP head (`results/qwen.md`).
+    MTP head (`results/drafting.md`).
 - **Mistral Small 4** (Mistral AI, https://huggingface.co/mistralai/Mistral-Small-4-119B-2603; Apache-2.0; March 2026 by
   its name). 119B, 6.5B active. Its `config.json`: 36 layers of width 4,096, 128 experts of 2,048 hidden units, 4 a token,
   1 shared; MLA (`q_lora_rank` 1,024, `kv_lora_rank` 256, 32 heads); a vocabulary of 131,072; text and images; an EAGLE
@@ -1746,7 +1746,7 @@ Q4_0, Q8_0, IQ4_NL, BF16, MXFP4), so every Q4_K_M file above would need K-quant 
   encoding and its calls.
 - Qwen3.8-27B, **large for what it gives**: Gated DeltaNet and gated attention are in `qwen4_kernels.rs`, but the file on
   disk is in thirteen formats of which the engine reads three, and the record's bound for any engine on this card is 38.7
-  tok/s without a head (`results/qwen.md`).
+  tok/s without a head (`results/drafting.md`).
 - Mistral Small 4, **medium to large**: MLA, its tokenizer, `[THINK]` and its calls are all new.
 - GLM-5.3-Flash and MiniMax-M3.1-Flash, **large**: attention of new kinds in every layer.
 
@@ -1768,7 +1768,7 @@ For us:
   whose K-quants the engine does not read, or Q8_0, whose experts take twice the bytes, as in `qwen-q8`, which writes at
   about half of exact's speed (`README.md`).
 - What would prove this wrong, before any engine work: a speed-class model writing better one-file programs than its
-  scores suggest. The cheap test is to give Laguna S 2.1 the specs of `results/qwen-code-by-mode.md` through a llama.cpp
+  scores suggest. The cheap test is to give Laguna S 2.1 the specs of `results/quality.md` through a llama.cpp
   build that reads its files (ggml-org publishes them), against Qwen3.8-Flash-Next on the same specs.
 - What stays unknown: every candidate's routing, which decides how much of a token its tiers would serve (the estimates
   assume Qwen3.8-Flash-Next's); a web-development number for Laguna S 2.1, and Qwen3.8-Flash-Next's WebDev score (the
@@ -1776,7 +1776,7 @@ For us:
   matters: the makers' numbers are taken with thinking on at their default efforts (xhigh, max) and contexts of 256K to
   512K, where the server then capped thinking at 1,024 to 4,096 tokens by effort (since removed: a reply now thinks up to
   half of its room, `engine/src/server.rs`), and with thinking on
-  the default passed 7 of 10 modules where it passed 2 of 10 without (`results/qwen-code-by-mode.md`). Any model would be
+  the default passed 7 of 10 modules where it passed 2 of 10 without (`results/quality.md`). Any model would be
   judged here under the same cap.
 - The supply of LoRA adapters (below), weighed only to break a tie, does not change this: Laguna S 2.1 has one, gated.
 
@@ -1857,7 +1857,7 @@ How it was checked:
   wait" (the pull request); the flags are `--cpu-mask`, `--cpu-range`, `--cpu-strict` and `--poll` (a polling
   level from 0 to 100, 50 by default; the README). Its author saw "a minor improvement vs OMP" with all of it on.
 - **What this engine took** (`engine/src/cpu.rs`, `KEYHOLE_POOL_PIN`;
-  [results/rx9070xt-host.md](../results/rx9070xt-host.md)): a worker a core but one, pinned to the core's
+  [results/writing.md](../results/writing.md#host-time-behind-a-written-token-on-an-rx-9070-xt-and-a-ryzen-9-5900x)): a worker a core but one, pinned to the core's
   first thread, every worker polling for 1 ms between calls; 6% more written on a Ryzen 9 5900X. Not new.
 - The four changes that move the commands behind a pass's last layer off the main thread (the same file)
   were not searched for, and are not called new.
@@ -1877,7 +1877,7 @@ How it was checked:
   https://arxiv.org/abs/2409.13313), gives another way of splitting. Ozaki scheme II (Ozaki, Uchino and
   Imamura) works by the Chinese Remainder Theorem instead; Mukunoki takes the scheme to FP8 units
   (https://arxiv.org/abs/2508.00441).
-- **What this engine took** (`results/qwen-read.md`, "A long piece's products on the card's matrix units"):
+- **What this engine took** (`results/reading.md`, "A long piece's products on the card's matrix units"):
   the same idea on one side of a product only. The weights are integers already (int8 or a table of
   int8 levels, times a block's scale); a position's 32 numbers of a block share one power of two and are
   four int8 slices of an int32 (24 bits from the block's largest), whose products with the weights the
@@ -1915,7 +1915,7 @@ How it was checked:
   that its reporter tied to register pressure, worked around by moving locals to shared memory.
 - **Unrolling a loop as the workaround** for array elements that read wrong inside a loop was the
   answer in a thread of Arm's community forum on a Mali GPU under Vulkan (summary only).
-- **What this engine took** (`engine/src/unroll.rs`, [results/rx9070xt.md](../results/rx9070xt.md)): a
+- **What this engine took** (`engine/src/unroll.rs`, [results/cards.md](../results/cards.md#a-second-pc-rx-9070-xt-rdna4-and-ryzen-9-5900x-no-avx-512)): a
   kernel's constant loops that index a function array written out, only where a probe of a real kernel
   (TOP10's first round against the CPU) finds the driver wrong. Rewriting the shader for a driver's
   bug is Tint's practice and unrolling the forum's answer: not new.
@@ -1943,11 +1943,11 @@ How it was checked:
   NVMe reads: the library needs Linux, a Hopper or newer GPU with CUDA 12.2 or an Ascend NPU, and a kernel module that
   takes the NVMe controller from the operating system. The indexer's share of a layer's decode time it gives as "16%
   at batch size 2 to 56% at batch size 64" at a history of 1M tokens.
-- **What this engine has** (`KEYHOLE_KVRAM`, [results/kv-ram.md](../results/kv-ram.md)): a cache of blocks by choice in
+- **What this engine has** (`KEYHOLE_KVRAM`, [results/long-context.md](../results/long-context.md#old-positions-keys-and-values-in-ram-how-the-indexers-choices-repeat-and-a-design-2026-12-05)): a cache of blocks by choice in
   VRAM for each sparse-attention layer, the old blocks in RAM, and the misses gathered by a GPU kernel from host memory
   bound to it, with no CPU work a miss. That is the arrangement the paper gives for its DRAM baseline, HiSparse, which
   "fetches each layer's misses only after that layer's own selection and gives each layer a fixed cache" (HiSparse
-  itself was not read). A token's misses at 100,000 positions cost some 85 us in 16 bits (results/kv-ram.md, "What a
+  itself was not read). A token's misses at 100,000 positions cost some 85 us in 16 bits (results/archive/long-context-history.md, "What a
   miss costs"): about 1% of a written token there.
 - **Not taken, and why.** The lookahead and the learned index change the model's weights, and this engine runs the
   files as published. Keys and values on an SSD are not needed at the contexts it serves: Qwen4-35B-A3B's at 262,144
@@ -2056,7 +2056,7 @@ and of unsloth's `engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file` (their first 16 
   F16; the engine has no F16 product there and repacks them in Q8_0 (`fit.rs`), which is not llama.cpp's computation.
 - **A head checked against a model and left out when it does not fit:** how other engines check a draft model against
   the model was not searched for here. A fine-tune's drift from the base model's head is measured by its drafts kept,
-  as for the stock head ([qwen4-mtp.md](qwen4-mtp.md)).
+  as for the stock head ([../results/drafting.md](../results/drafting.md#qwen38-flash-nexts-multi-token-prediction-head)).
 
 ## FlashAttention: attention whose scores stay in fast memory (2026-12-15)
 
@@ -2082,7 +2082,7 @@ How it was checked:
   the kernel turns the new keys by their rotary angles and writes them into the cache itself. Its README says "The
   forward pass is always deterministic".
 - **What this engine has of it, each from a kernel pass of its own** (`engine/src/qwen4_kernels/attention.rs`,
-  `results/qwen-kernels.md`). A query reads at most 2,051 positions, the blocks its indexer chose, so its scores
+  `results/writing.md`). A query reads at most 2,051 positions, the blocks its indexer chose, so its scores
   fit workgroup memory, computed once and kept there (`ATTEND`; a piece's in registers, `attend_group`). A step's
   and a short run's sums are split among four workgroups a head and joined by a second kernel
   (`attend_class`, `attend_join`), in the first kernel's order, so the same bits whatever the run; a piece's
@@ -2097,7 +2097,7 @@ How it was checked:
   The rest is of training (the backward pass) or of NVIDIA's hardware.
 - **What looks open, priced by its ceiling and not built:** several query positions sharing the keys and values they
   load, since neighbouring positions choose many of the same blocks (a written run and the one before it 51 to 61%,
-  `results/kv-ram.md`, "How the choices repeat"). `kbench kvpass 10300` (Flash-Next's shapes, 12 attention layers,
+  `results/archive/long-context-history.md`, "How the choices repeat"). `kbench kvpass 10300` (Flash-Next's shapes, 12 attention layers,
   us for all of them, the median of 7): one position's scores and sums 310.7 and 414.5; a run of four whose positions
   choose blocks of their own (75 to 116 of 512 the first's) 1,347.8 and 496.6; the same blocks for all four 820.5 and
   422.0. So blocks shared by a whole run are worth 0.60 ms of twelve layers there by the card's cache alone, with
@@ -2121,7 +2121,7 @@ How it was checked:
 | Exact three-tier expert caching (VRAM / RAM / SSD) | Taken: SSD-LLaMA, SGLang, FlashMoE, BigMoeOnEdge. |
 | Hot-expert VRAM cache, misses computed on CPU | Taken: llama.cpp `--moe-cache-mib` and `--moe-cache-cpu-share`, tinyserve, Fiddler. |
 | "Speed is bandwidth over bytes per token" | Taken as a stated, measured model: "Cacheable by Design?". |
-| Which expert leaves memory | Taken: every rule of `results/qwen-keep.md` is from the cache-replacement literature (LRU-K, 2Q, LRFU, LIRS, ARC, LeCaR, S3-FIFO, learned relaxations of Belady); in expert caches LRU, LFU, LRFU-like and learned reuse distance (llama.cpp, SSD-LLaMA, CECAR). |
+| Which expert leaves memory | Taken: every rule of `results/placement.md` is from the cache-replacement literature (LRU-K, 2Q, LRFU, LIRS, ARC, LeCaR, S3-FIFO, learned relaxations of Belady); in expert caches LRU, LFU, LRFU-like and learned reuse distance (llama.cpp, SSD-LLaMA, CECAR). |
 | Expert prefetching | Taken, and mostly negative for single-stream decode. Predictors from next-layer router (Eliseev and Mazur, HOBBIT), trained gate (Pre-gated), table (EdgeMoE), LSTM (SiDA), traces (MoE-Infinity). |
 | Co-activation or affinity between experts, for placement or prefetching | Taken: placement across GPUs by affinity (ExFlow, GRACE-MoE, CAP, task-aware grouping), substitution pairs (BuddyMoE), a probability graph for prefetching (Griffioen and Appleton, C-Miner in storage). What a pair table adds to an expert's own counts under a bound on moves a token was not found measured; here it is 0.3 points. |
 | Routing toward resident experts (bias, restricted top-k, substitution) on a trained model | Taken: Cache-Prior (training-free, over 2x on phones), SMoE, BuddyMoE, PSR, MoE-CORE; trained versions CAR-MoE, CECAR. Our "swap" is Cache-Prior at lambda = 1. |
@@ -2148,8 +2148,8 @@ How it was checked:
 | Reading a model's tool calls in shapes next to its template's, and writing a reply again once when it ends in markup that is no call | Taken: Strata's `tool_call_recovery` and `tool_markup_retry`, from a corpus of another model's turns as a coding agent. |
 | Expert slots lent to a prompt's buffers while it is read, and refilled after | Taken: Strata's prompt path (`docs/PREFILL_HEAD_ALIAS.md`). |
 | A place kept where the system prompt and the tools end, so that every conversation that starts so is read from there | Taken: Strata's conversation cache keeps its oldest checkpoint, at the end of the system prompt, for good; llama.cpp's server reuses the prefix a request shares with the last (`cache_prompt`) and keeps context checkpoints (`--ctx-checkpoints`); Anthropic's prompt caching caches the prefix that ends at a breakpoint, `tools` and `system` first. Here one checkpoint of the recurrent state, among the engine's eight, that the server pins. |
-| A conversation's keys, values and recurrent state parked in RAM when another conversation comes, and put back when it returns | Taken: llama.cpp's server keeps a prompt cache in RAM (`--cache-ram N`, "set the maximum cache size in MiB (default: 8192 ...)"; `--cache-idle-slots`, "save idle slots to the prompt cache on new task"), and saves or restores a slot's cache to a file (`--slot-save-path`, `POST /slots/{id}?action=save|restore`); its `tools/server/README.md` on master read on 2026-12-13. vLLM's automatic prefix caching and SGLang's RadixAttention keep prefixes across requests (from memory, not read for this). Here one or N whole contexts in the process's pageable RAM, put back into the same places, so the bits are a never-parked context's ([results/park.md](../results/park.md)). |
-| A chat's context kept on the drive by itself, so that it goes on after the engine was started again | Taken in kind: llama.cpp's server saves and restores a slot's cache to a file where a client asks it to (the row above). Here the server writes each named chat by itself, only what is new since the last time, and takes it back where a prompt goes on from it, also part of the way, with the recurrent layers' states it goes on from ([results/saved.md](../results/saved.md)). |
+| A conversation's keys, values and recurrent state parked in RAM when another conversation comes, and put back when it returns | Taken: llama.cpp's server keeps a prompt cache in RAM (`--cache-ram N`, "set the maximum cache size in MiB (default: 8192 ...)"; `--cache-idle-slots`, "save idle slots to the prompt cache on new task"), and saves or restores a slot's cache to a file (`--slot-save-path`, `POST /slots/{id}?action=save|restore`); its `tools/server/README.md` on master read on 2026-12-13. vLLM's automatic prefix caching and SGLang's RadixAttention keep prefixes across requests (from memory, not read for this). Here one or N whole contexts in the process's pageable RAM, put back into the same places, so the bits are a never-parked context's ([results/long-context.md](../results/long-context.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone)). |
+| A chat's context kept on the drive by itself, so that it goes on after the engine was started again | Taken in kind: llama.cpp's server saves and restores a slot's cache to a file where a client asks it to (the row above). Here the server writes each named chat by itself, only what is new since the last time, and takes it back where a prompt goes on from it, also part of the way, with the recurrent layers' states it goes on from ([results/long-context.md](../results/long-context.md#chats-kept-on-the-drive-keyhole_saveddir-off-unless-set)). |
 | A CPU pool's threads pinned a core each and polling for work | Taken: llama.cpp's threadpool (`--cpu-mask`, `--cpu-strict`, `--poll`). |
 | A drafting head over a list of tokens, its experts in 2 bits | Taken: Strata (`--draft-vocab`, `mtp_pack.py`). |
 | Drafts copied from a view of the context without the line numbers Claude Code's Read puts in | Taken in kind: tenyak's shadow views of the context (its pull request 61). Here replayed: at most 1.3% ([negative-results.md](negative-results.md)). |

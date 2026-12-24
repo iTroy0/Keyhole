@@ -46,7 +46,7 @@ its reading again and its writing. It assumes that the model takes the same step
 import re
 import sys
 
-READ = 120.0  # tokens a second read again: 2,048 tokens in 16.6 s at a context of 115,000 (results/client.md)
+READ = 120.0  # tokens a second read again: 2,048 tokens in 16.6 s at a context of 115,000 (results/clients.md)
 REQUEST = re.compile(r"^msg_(\d+): (\d+) prompt tokens, (\d+) kept, (\d+) run in ([\d.]+) s = [\d.]+ tok/s; (\d+) written in ([\d.]+) s")
 KINDS = re.compile(r"^  msg_(\d+): the most likely token was the one written at (\d+) of (\d+) tokens of thinking, (\d+) of (\d+) of answers, (\d+) of (\d+) of calls")
 PICKS = re.compile(r"^  the (\d+) tokens written before this prompt: VRAM ([\d.]+)%, RAM ([\d.]+)%, SSD ([\d.]+)% of their picks; ([\d.]+)% stood in for")

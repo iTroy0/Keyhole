@@ -8,7 +8,7 @@ given), then stops the server. Python's standard library only. One rig job.
 
 The request is a client's history written by this script (or, with `--body`, a request saved as JSON: the Messages
 API's body), in the shape of a real session of Claude Code on the engine in which 5 of 23 calls were the server's
-note in place of a command (results/client.md, "The server's note in a new call"): the person asks for a small web
+note in place of a command (results/clients.md, "The server's note in a new call"): the person asks for a small web
 page in a folder; the assistant lists the folder (a short command), writes index.html, a stylesheet and a module
 (files' text: long arguments), patches the module with a Python script in a heredoc (a long command), writes
 main.js, and writes a last module as that session wrote its largest: the reply's limit cut the call before its path,

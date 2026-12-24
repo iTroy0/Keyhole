@@ -72,7 +72,7 @@ pub(super) struct Pair {
 }
 
 /// Whether a prompt's pieces go in pairs: yes unless KEYHOLE_PAIRS is 0 (the default since a 12,500-token
-/// read took 24 to 25% less time in six alternating pairs; results/qwen-read.md).
+/// read took 24 to 25% less time in six alternating pairs; results/reading.md).
 pub(super) fn asked() -> bool {
     std::env::var("KEYHOLE_PAIRS").map_or(true, |v| v != "0")
 }

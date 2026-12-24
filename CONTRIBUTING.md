@@ -65,8 +65,8 @@ python -I lab/qwen4.py expert-check $MFLASH $C/expert-check-qwen.bin            
 ```
 
 A pass reads tens of GB and goes in pieces that resume (`lab/qwen4.py`); the 2,150-token pass of
-record took seven jobs and 8 GB of state (`results/qwen.md`, "The indexer"); how long the 46-token
-pass takes is not recorded. The check file's size is in `results/models.md`. The 49 tokens of the
+record took seven jobs and 8 GB of state (`results/exactness.md`, "The indexer"); how long the 46-token
+pass takes is not recorded. The check file's size is in `results/files.md`. The 49 tokens of the
 sparse-attention gate's question and answer (`QA-TOKENS.json`) are not tracked.
 
 **The hashes are the reference PC's, and its driver's.** The proof of exactness is the agreement with
@@ -80,10 +80,10 @@ driver's hashes; the older one's, which the records name, stand after them as "w
 hash that differs is taken for a fault, run the build before the change on the same PC. A tune of the card
 ([docs/setup.md](docs/setup.md#tune-for-this-card)) changes only shapes that give the same bits, so the gates print the
 same with it; `KEYHOLE_TUNED=0` leaves it out. On an RX 9070 XT
-under Linux a step and a batch of 9 or more gave two hashes ([results/linux.md](results/linux.md)). The CPU's AVX2 kernels give the AVX-512 kernels' bits:
+under Linux a step and a batch of 9 or more gave two hashes ([results/cards.md](results/cards.md#linux-on-the-rx-9070-xt-the-gates-pictures-and-the-app)). The CPU's AVX2 kernels give the AVX-512 kernels' bits:
 with `KEYHOLE_SIMD=avx2` on the reference PC, the gates of Flash-Next (46 tokens, the budget of 8,
 going back with the head) and of Qwen4-35B-A3B's 4-bit experts printed the hashes they print without
-it ([results/avx2.md](results/avx2.md)).
+it ([results/cards.md](results/cards.md#the-cpus-kernels-with-avx2-the-same-bits-3-to-5-slower-on-the-reference-pc)).
 
 | Gate | Command | Must print |
 |---|---|---|
@@ -99,13 +99,13 @@ it ([results/avx2.md](results/avx2.md)).
 | Going back to a checkpoint | `$E back $MFLASH $F/qwen-warm-wiki-300.bin $F/qwen-ref-code-tokens.bin --vram-gb 9 --still --batch 4 --tokens 8 --at 40` | `the same bits at 9 of 9 rows`, `bed271fa4548b25b` (was `2ccb92608d152a86`); at `--vram-gb 5`, with and without `--head $HEAD`: `fe964cc49b300f4f` (was `44fb1d4e934ae8fc`) |
 | Qwen4-35B-A3B, 46 tokens | `$E verify $MQ4 $C4/warm-wiki-300.bin $C4/model-check-prose.bin --vram-gb 9 --still`, and with `--batch 46` (`MQ4`, `C4`: `results/README.md`) | all 1,840 picks the same, KL about 1e-9, `e93550f604997915` (was `c01cb1a95f03ab1d`) |
 | unsloth's files of Qwen4-35B-A3B | `$E verify $MU4 $C4/warm-wiki-300.bin $CQ/q4km/model-check-prose.bin --vram-gb 9 --still`, and with `--batch 46`; the same for `$MU5` (`q5km`), `$MUX` (`iq4xs`) and the XL files (`q4kxl`, `q5kxl`, `q6kxl`) | all 1,840 picks the same, KL about 1e-9, `60a33d67c58763ac`, `bca5f6ec7b18dfa3`, `ccedd55e2892fec9`, `381635b3faf68f69`, `5cf04e8ebdc5db2d`, `0327825f23a1ce3d` |
-| The files with packings under 4 bits | the same command with `$R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf` and `$CQ/Q3_K/model-check-prose.bin` (`R`, and the other ten: `results/quants.md`, "The files with packings under 4 bits"), and with `--batch 46` | all 1,840 picks the same, KL about 1e-9, each file its hash of that section's table: UD-Q3_K_XL `daf2f2585054ae49`, GSQ-RCO Q3_K `4adf4dfd6a50d748` (was `5173a54e56540389`, its fixed weights in Q8_0) |
+| The files with packings under 4 bits | the same command with `$R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf` and `$CQ/Q3_K/model-check-prose.bin` (`R`, and the other ten: `results/files.md`, "The files with packings under 4 bits"), and with `--batch 46` | all 1,840 picks the same, KL about 1e-9, each file its hash of that section's table: UD-Q3_K_XL `daf2f2585054ae49`, GSQ-RCO Q3_K `4adf4dfd6a50d748` (was `5173a54e56540389`, its fixed weights in Q8_0) |
 | The lab's reference | `python -I lab/qwen4.py selfcheck` | its self-check passes |
 | Kernel rewrites | `engine/target/release/kbench.exe rewrites` | ends with "the same bits" |
 | The tools for Claude Code | `node app/tests/claude-tools.mjs` | `ok` |
 
-(The hashes and counts are those of `results/qwen.md`, `results/qwen-kernels.md` and
-`results/qwen-served.md`, where the gates were last run together.)
+(The hashes and counts are those of `results/drafting.md`, `results/writing.md` and
+`results/writing.md`, where the gates were last run together.)
 
 **Why the bits hold.** Every product's multiply-add in the kernels is one explicit `fma` in a fixed
 order, so a batch of positions gives each the bits of a single step (`engine/src/qwen4.rs`,
@@ -124,14 +124,14 @@ exact run keeps its tokens (`run --save KEPT.bin`), the mode follows them (`run 
 and the engine prints the share of positions with exact's most likely token and the mean KL. A
 change to such a mode may move its output only if that distance is no worse. Judge on 250 tokens or
 more: short prompts flatter every lossy variant by a factor of 40 to 140
-(`results/qwen-lossy.md`).
+(`results/quality.md`).
 
 ## Measuring speed
 
 How far a timing can be trusted is in `results/README.md`. The two rules that matter most:
 
 - Read the parts that repeat (the GPU's clock, the shares of picks by tier) before the tok/s, and
-  take a difference under about 0.5 tok/s for none (`results/qwen.md`, "A token outside the drive",
+  take a difference under about 0.5 tok/s for none (`results/archive/writing-history.md`, "A token outside the drive",
   its part on a step's moves).
 - Compare two builds back to back in one sitting, in both orders, never against a number from
   another hour or day.
@@ -145,9 +145,9 @@ And one rule for the simulator:
 ## Runs on other hardware
 
 Every number in `results/` comes from a few PCs: the reference PC (`results/rig.json`), an RTX 4070
-([results/rtx4070.md](results/rtx4070.md)), an RX 9070 XT
-([results/rx9070xt-host.md](results/rx9070xt-host.md)) and an RTX 3070 Laptop GPU's kernels
-([results/kernels-kq.md](results/kernels-kq.md)). What the engine does on any other card is not known
+([results/archive/cards-history.md](results/archive/cards-history.md#the-engine-on-an-nvidia-card-an-rtx-4070-with-a-ryzen-7-9800x3d)), an RX 9070 XT
+([results/writing.md](results/writing.md#host-time-behind-a-written-token-on-an-rx-9070-xt-and-a-ryzen-9-5900x)) and an RTX 3070 Laptop GPU's kernels
+([results/writing.md](results/writing.md#kernels-for-q4_k-and-q6_k)). What the engine does on any other card is not known
 until someone runs it there, and a run of yours is a contribution in itself, with no code: above all
 an NVIDIA desktop card, a card of 8, 10 or 12 GB, an Intel card, and integrated graphics that share
 the processor's memory (Ryzen AI and the like), which no one has run yet.
@@ -168,7 +168,7 @@ of yours). From a terminal in Keyhole's folder, `node app/bench.mjs` prints the 
    experts' kernels in each shape, with the same bits or not).
 
 Open an issue with the logs, or a pull request with a record of its own in `results/`, as
-`results/rtx4070.md` is.
+`results/archive/cards-history.md` is.
 
 ## Signing a release
 
@@ -201,7 +201,7 @@ node app/release/sign.mjs --key D:/keys/keyhole.key FILE FILE ...       # each r
 
 ## Changing the documentation
 
-A change to a Markdown file must pass `node docs/check-links.mjs`, run from anywhere in the
+A change to a Markdown file must pass `node docs/check-links.mjs` (`node check.mjs docs` runs it, with the check of the pages' numbers), run from anywhere in the
 repository: it checks every relative link, image and `#anchor` of the tracked Markdown files as
 GitHub reads them (the letter case of a path included), prints one line for each broken one and a
 summary, and exits with 1 if any is broken. [docs/README.md](docs/README.md) says what each page is

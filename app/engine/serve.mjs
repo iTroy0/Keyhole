@@ -4,7 +4,7 @@
 //
 // Stopping: once the file KEYHOLE_STOP names is there, the engine stops by itself, leaving the GPU nothing to wait on
 // (engine/src/gpu.rs, `stop`). Ended in the middle of a GPU submission instead, an engine often left Windows to reset the
-// GPU (results/qwen-vram.md). So the file comes first, and the process is ended only if it is still there 3 s later;
+// GPU (results/placement.md). So the file comes first, and the process is ended only if it is still there 3 s later;
 // one that keeps chats on the drive writes the last of them first, within 20 s, and has 25 (`patience`).
 // When it has ended, a line in the log says how: "the engine was stopped" or "error: the engine has ended".
 //

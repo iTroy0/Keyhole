@@ -19,7 +19,7 @@ the expert that leaves VRAM is read back into RAM. Never waiting, a written toke
 
 `Rule` holds what a rule counts and how a piece and a step trade by it; RAM is lab/qkeep.py's (which expert leaves
 it). Per written token: the picks VRAM served and the experts read from the SSD; from these a computed time
-(8 us a pick in VRAM, 47 in RAM, 470 read: results/qwen.md), which is a count times a constant, never a measurement.
+(8 us a pick in VRAM, 47 in RAM, 470 read: results/drafting.md), which is a count times a constant, never a measurement.
 """
 import sys
 from pathlib import Path
@@ -289,7 +289,7 @@ def bounds(picks, kinds, slots):
 
 # ---- the report's tables
 
-READ_US, SET_US = 22, 150  # computed: a read token's pick outside VRAM (results/qwen-hot.md says from what), an expert set into VRAM
+READ_US, SET_US = 22, 150  # computed: a read token's pick outside VRAM (results/archive/placement-history.md says from what), an expert set into VRAM
 KIND = dict(kind=True, hp=1000, hs=100, g=2.0, lend=True)  # chosen on the tuning sessions (`tune`)
 RULES = {  # the report's rows: a rule, and the moves a written token makes (0: never waiting, as the engine is today)
     "today, never waiting: a step moves nothing": (lambda: Rule(), 0),

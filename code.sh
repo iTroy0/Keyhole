@@ -19,11 +19,11 @@
 # at about 1,300 tokens, which the engine's context holds. It is not told the context: told a window, it
 # keeps 33,000 tokens of it back (20,000 for the summary's reply, 13,000 as a margin) and below that
 # refuses to send anything. It compacts when the engine says a conversation no longer fits, and
-# CLAUDE_CODE_MAX_OUTPUT_TOKENS is the room it asks the engine to leave for a reply (results/client.md,
+# CLAUDE_CODE_MAX_OUTPUT_TOKENS is the room it asks the engine to leave for a reply (results/clients.md,
 # "How small a window"). The server's log goes to results/cache/code.log. The engine leaves 0.6 GB of the GPU's
 # memory free for other programs unless KEYHOLE_SPARE_GB says otherwise (chat.sh says why and what it costs).
 #
-# What --bare leaves and what is added back (measured, results/client.md "Tuned for a local model"):
+# What --bare leaves and what is added back (measured, results/clients.md "Tuned for a local model"):
 # three tools, Bash, Edit and Read (867 tokens; other tool names are ignored under --bare); no MCP server
 # but those named in code-mcp.json beside this script and those KEYHOLE_MCP names (below), if it is set
 # (code-mcp.json as shipped: app/claude/tools-server.mjs twice, for web search
@@ -42,7 +42,7 @@ port=${KEYHOLE_PORT:-8080} # the engine's port: 8080, or what the app's setting 
 ctx=16384 # the engine's context unless its flags name one (every word of chat.sh names one)
 effort=
 # The second half's model. At Claude Code's own effort Qwen3.8-Flash-Next thinks five times as long for the
-# same answer (results/client.md), so it is told one: medium unless told otherwise (the effort is the template's
+# same answer (results/clients.md), so it is told one: medium unless told otherwise (the effort is the template's
 # instruction alone, with no cap of its own; it was low until a real session where low's cap of then, 1,024
 # tokens, closed the thinking of 16 of 57 replies and the calls after such a close failed twice as often). Its
 # context is the one chat.sh names (--ctx: 32768, or KEYHOLE_CTX, which the app sets; a position costs it 49 KB
@@ -107,7 +107,7 @@ fi
 # The reply Claude Code asks for at most: a quarter of the context (32768: 8192; 16384: 4096).
 # The engine keeps that much of the context free, so a conversation compacts that much sooner.
 out=$((ctx / 4))
-# Stale parts of a session's history leave (`engine serve --shed`; results/client.md, "Stale parts of a history
+# Stale parts of a session's history leave (`engine serve --shed`; results/clients.md, "Stale parts of a history
 # leave"): Qwen3.8-Flash-Next's sessions fill a context with what the model wrote and what its calls gave back,
 # and from the mark on the server shows the steps older than the last few in a short form. At a context of
 # 131,072 the mark is three eighths of it (49,152) with four steps left whole: by two real sessions' counts three
@@ -119,7 +119,7 @@ out=$((ctx / 4))
 # requests at 131,072 nine sheds then read 146,503 tokens again, 76% of them the four steps each left whole; the
 # engine now leaves whole only as many of those as leave 4,096 tokens or fewer out of their short form (its own
 # default, `--shed-whole-tokens`; by that log's arithmetic 78,023 tokens read again, `lab/session_log.py LOG
-# --rules`; results/client.md, "Nine sheds in one session"). It is off unless KEYHOLE_SHED=N names a mark (a step
+# --rules`; results/clients.md, "Nine sheds in one session"). It is off unless KEYHOLE_SHED=N names a mark (a step
 # held short is one the model no longer sees whole; the marks above were three eighths of a context of 131,072 or more
 # and half of a smaller one); KEYHOLE_SHED_WHOLE=K other steps left whole at most.
 log=$PWD/results/cache/code.log
@@ -139,13 +139,13 @@ if curl -sf -m 2 -o /dev/null http://127.0.0.1:$port/v1/models; then
 fi
 # KEYHOLE_TURNS: the engine says in the log where each reply's tokens found their experts (the app's side panel, "Experts").
 # KEYHOLE_TIMES: and where each reply's milliseconds went, on the GPU's clock and the CPU's (numbers only; its
-# timestamps are in every benchmark of results/qwen-kernels.md). A session's replies were 3 to 4 ms a token
+# timestamps are in every benchmark of results/writing.md). A session's replies were 3 to 4 ms a token
 # slower than the benchmark's at the same share of picks from VRAM, and half of that is not found yet
-# (results/qwen-served.md): these lines of a real session say whose milliseconds they are.
+# (results/writing.md): these lines of a real session say whose milliseconds they are.
 : > "$log" # emptied before the engine starts, so that whoever reads it from now on reads this engine's lines
 # KEYHOLE_STOP: the engine stops by itself, leaving the GPU nothing to wait on, once that file is there
 # (engine/src/gpu.rs, `stop`). Ended in the middle of a GPU submission instead, an engine often leaves Windows
-# to reset the GPU (results/qwen-vram.md). So it is asked first, and ended hard only if it is there 3 s later.
+# to reset the GPU (results/placement.md). So it is asked first, and ended hard only if it is there 3 s later.
 # The file is this script's own: a restart's next engine must not take the last one's stop for its own.
 stop=$PWD/results/cache/code-$$.stop
 rm -f "$stop"
@@ -218,7 +218,7 @@ done
 # One sentence for the model about this system, at the end of its system prompt, while code-mcp.json has the
 # file writer: in real sessions 4 of the files written through a shell heredoc failed (Claude Code's
 # shell wrapper on Windows breaks long quoted text), and the model still appended that way with the tool there
-# (results/client.md).
+# (results/clients.md).
 hint=
 grep -q '"files"' "$mcp" 2>/dev/null && hint='Write and append files with the mcp__files__write tool (mode "append" adds to a file). Never write file content through the shell (heredoc, echo, cat): long shell text fails on this system.'
 cd "$KEYHOLE_CLAUDE_IN" || exit 1

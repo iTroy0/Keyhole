@@ -122,7 +122,7 @@ const LOOK: Duration = Duration::from_millis(1);
 /// processor 2(i + 1), a core's first thread (Windows numbers a core's two threads one after the
 /// other), the first core left to the caller, and every worker looking for a call between calls.
 /// On a Ryzen 9 5900X that took a call 14 to 16 us for 39 to 44 and wrote 163.05 tok/s for 153.65
-/// (results/rx9070xt-host.md). Else, as before, the hardware threads but FREE and the caller's,
+/// (results/writing.md). Else, as before, the hardware threads but FREE and the caller's,
 /// LOOKERS of them looking. Where each task runs, not what it computes: the same bits. Off unless
 /// set: on the RX 7900 GRE's PC (a Ryzen 7 7800X3D, 7 workers for 11) it wrote no faster at first
 /// (218.57 tok/s for 219.16). Since a call's wake-ups are shared it does where the CPU's experts
@@ -131,7 +131,7 @@ const LOOK: Duration = Duration::from_millis(1);
 /// eight 14.46 ms for 15.47) and read that prompt as fast, and UD-IQ4_XS 272.82 for 266.27 with
 /// the cache halved for both. In a real session of Claude Code on the engine, beside the app, its
 /// experts were no faster (43.1 us an expert for 43.4): under 1%, so no launcher sets it
-/// (results/qwen4-35b.md, "A real session on the half cache and the pinned pool"). Only where
+/// (results/archive/long-context-history.md, "A real session on the half cache and the pinned pool"). Only where
 /// every core has two threads, numbered side by side (Windows) or half the threads apart (Linux on a
 /// desktop Ryzen: 0 and 16, 1 and 17, ...; `paired`): elsewhere the pool stays as it is.
 struct Shape {

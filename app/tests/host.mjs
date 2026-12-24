@@ -249,17 +249,18 @@ try {
     const job = toolJob();
     if (job) {
         const jobbed = { ...env, job }, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-        await assert.rejects(run("Bash", { command: "(sleep 2; echo leak > leak-1.txt) & sleep 20", timeout: 1 }, jobbed), /\[killed after 1 s: it took too long\]/);
+        await exact(jobbed); // through the job's runner, which quotes its arguments by the same rule
+        // What is left running would write its file 6 s later: a slow PC has ended it long before.
+        await assert.rejects(run("Bash", { command: "(sleep 6; echo leak > leak-1.txt) & sleep 20", timeout: 1 }, jobbed), /\[killed after 1 s: it took too long\]/);
         const halt = new AbortController();
         setTimeout(() => halt.abort(), 300);
-        await assert.rejects(run("Bash", { command: "(sleep 2; echo leak > leak-2.txt) & sleep 20" }, { ...jobbed, signal: halt.signal }), /\[stopped by the user\]/);
+        await assert.rejects(run("Bash", { command: "(sleep 6; echo leak > leak-2.txt) & sleep 20" }, { ...jobbed, signal: halt.signal }), /\[stopped by the user\]/);
         t0 = Date.now();
-        assert.strictEqual(await run("Bash", { command: "(sleep 2; echo late > late-0.txt) & echo started" }, jobbed), "started\n");
+        assert.strictEqual(await run("Bash", { command: "(sleep 6; echo late > late-0.txt) & echo started" }, jobbed), "started\n");
         assert.ok(Date.now() - t0 < 3000, `in the job, a command that left a job in the background came back in ${Date.now() - t0} ms`);
-        await exact(jobbed); // through the job's runner, which quotes its arguments by the same rule
         job.end(); // the host's end
         const started = ["leak-1.txt", "leak-2.txt", "late-0.txt"].map(f => path.resolve(f));
-        atTheEnd(3500, () => assert.deepStrictEqual(started.filter(f => fs.existsSync(f)), [], "what the commands started ended with them, or with the job"));
+        atTheEnd(7500, () => assert.deepStrictEqual(started.filter(f => fs.existsSync(f)), [], "what the commands started ended with them, or with the job"));
     }
     // What a command leaves listening on a port is told in a later result, once to each conversation, and so is its end
     // (tools/listening.mjs): a listening line is known by its remote address, whatever the word for its state.
@@ -697,7 +698,7 @@ try {
 
     // 7. A call the reply's limit cut, arguments that are no JSON, a tool there is none of, the engine's refusal for room.
     // The third bad call is one the engine ended without its closing brace: a value held the format's closing tag and a
-    // tag after it (results/client.md, "Calls the model writes in other shapes"). It is not run, and the model is told
+    // tag after it (results/clients.md, "Calls the model writes in other shapes"). It is not run, and the model is told
     // the remedy in its own terms.
     fake.script.push({ stop: "max_tokens", blocks: [{ name: "Bash", json: '{"command": "ec' }] }, { blocks: [{ name: "Bash", json: "[1]" }, { name: "Write", json: '{"file_path": "made/form.md", "content": "The form:"' }, { name: "Fly", input: {} }] }, { blocks: [{ text: "so" }] });
     items = await p.turn("four bad calls");

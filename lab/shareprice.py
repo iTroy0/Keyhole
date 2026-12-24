@@ -1,4 +1,4 @@
-"""The GPU computing a share of a written run's RAM experts, priced on a session's log (results/qwen4-35b.md,
+"""The GPU computing a share of a written run's RAM experts, priced on a session's log (results/archive/writing-history.md,
 "The GPU's share of a written pass's RAM experts, priced").
 
 A log written with KEYHOLE_TIMES=1 holds, after each request's reply, the hand-off by the positions a run had

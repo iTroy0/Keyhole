@@ -2,7 +2,7 @@
 //! conversations (Claude Code's main agent and its side requests, two sessions in turn) no longer has each
 //! switch read the whole prompt again. In a real session on the 35B two conversations that differed at
 //! token 11, before the checkpoint at the system text's end, were read from zero 14 times: 433 s of its
-//! 585 s of prompt reading (results/park.md).
+//! 585 s of prompt reading (results/long-context.md).
 //!
 //! Before a request's read (`switch`): where the prompt would go on from a parked conversation LEAST tokens
 //! further than from the context, the context is parked and that one taken back (qwen4/park.rs: the same bytes
@@ -20,7 +20,7 @@
 //! any where the engine refuses (`Qwen4::park_refused`: the never-waiting mode); nothing is with --shed, whose edge is of
 //! the conversation the context holds. With KEYHOLE_KVRAM a context past the positions its VRAM cache holds parks
 //! the cache's slots and the pools' blocks too (qwen4/park.rs). Each parked conversation takes its keys and values in the process's pageable RAM (fitted on the
-//! parks of a served session with the head, results/park.md: some 50 KB a position with 32-bit keys and 30 with
+//! parks of a served session with the head, results/long-context.md: some 50 KB a position with 32-bit keys and 30 with
 //! KEYHOLE_KV16, beside some 0.4 GB); all of them together at most KEYHOLE_PARK_GB
 //! (8), and a park leaves MARGIN of RAM free, the oldest parked leaving first where it would not (`room`);
 //! where even that is not enough the context is not parked, which the log says.

@@ -70,7 +70,7 @@ export function plan(choice, env = {}, root = KEYHOLE, extra = [], exists = fs.e
         const fast = word === "qwen" ? ["--no-wait", "0", ...drafts] : drafts;
         // A long prompt's products stay off the card's matrix units: measured a gain on Qwen4-35B-A3B's files only, and
         // Flash-Next's code prompt read 193 tok/s without them and 181 with them in exact mode (KEYHOLE_MMA;
-        // results/qwen-read.md, "Flash-Next on the 0.1.5 release's engine").
+        // results/archive/reading-history.md, "Flash-Next on the 0.1.5 release's engine").
         vars.KEYHOLE_MMA = env.KEYHOLE_MMA ?? "0";
         if (file.kind === "flash-q8" && !there(path.join(models, file.folder, file.shards[1].name))) return { error: `qwen-q8 needs the model's 8-bit file, both parts, in ${path.join(models, FLASH)} (docs/setup.md)` };
         const warm = warmOf(...FAMILIES["Qwen3.8-Flash-Next"].warm);
@@ -78,27 +78,27 @@ export function plan(choice, env = {}, root = KEYHOLE, extra = [], exists = fs.e
     } else {
         // Qwen4-35B-A3B and its uncensored copy, as chat.sh's qwen4-35b words. The 8-bit files: the GPU's cache warm-up
         // with the head (KEYHOLE_WARM=64) and 24 GB of RAM. The files whose experts are in 4 or 5 bits (the one made
-        // from the 8-bit file, unsloth's UD files, results/quants.md): the head's 4-bit copy where it has been made, a
+        // from the 8-bit file, unsloth's UD files, results/files.md): the head's 4-bit copy where it has been made, a
         // checking run in one piece (KEYHOLE_HALVES=0), the cache warm-up only while the CPU computes a fifth of the picks
         // or more, as a long context leaves it (KEYHOLE_WARM=share), and 16 GB of RAM, which hold every expert VRAM does not. All:
         // the drafting head where its file is (KEYHOLE_HEAD=0: without), drafting over the vocabulary's first 65,536
         // tokens (KEYHOLE_HEAD_LIST); the experts' VRAM not mapped for the CPU (KEYHOLE_BAR=0: mapped, past about 2,900
-        // of the 8-bit experts it wrote 28% slower; results/qwen4-35b.md); the embedding table in RAM (KEYHOLE_TABLE);
+        // of the 8-bit experts it wrote 28% slower; results/writing.md); the embedding table in RAM (KEYHOLE_TABLE);
         // past 131,072 positions the attention's keys and values in 16 bits (in 32 they would take 10.7 GB of VRAM at
         // 262,144, more than the weights leave on a 16 GB card; docs/modes.md, "16-bit keys and values"). Served,
         // pictures through the stock model's vision part where it is there; a LoRA adapter of its own (settings.mjs,
         // lora35), never Flash-Next's. The stock model's head and vision part serve the uncensored copy too. The files
         // in 4 or 5 bits write up to 8 tokens a pass (7 of them drafts), past the third only while the head's confidence stays at 0.9 or
-        // above and never while a reply's text is drawn (--draft 8, KEYHOLE_DEEP; results/qwen4-35b.md, "Deeper drafts with the head of 2026-12-07"),
+        // above and never while a reply's text is drawn (--draft 8, KEYHOLE_DEEP; results/drafting.md, "Deeper drafts with the head of 2026-12-07"),
         // their first three while it stays at 0.5 or above, where a draft taken back costs a pass a position and no read
-        // from the drive (KEYHOLE_SURE, KEYHOLE_SURE_DRAWN; results/qwen4-35b.md, "The head's floor on the files VRAM and
+        // from the drive (KEYHOLE_SURE, KEYHOLE_SURE_DRAWN; results/drafting.md, "The head's floor on the files VRAM and
         // RAM hold"), and send into RAM only the logits a pick needs (KEYHOLE_FEW). The exact modes with the head: where a reply's
         // text is drawn, its drafts drawn from its ten most likely tokens and kept by rejection sampling (KEYHOLE_REJECT;
         // 0: its most likely token, kept where the draw takes it), the reply distributed as without it, another text for
-        // a seed, some 2.5% more written (results/qwen4-35b.md, "The head's drafts kept by rejection sampling,
+        // a seed, some 2.5% more written (results/drafting.md, "The head's drafts kept by rejection sampling,
         // built"; not tried never waiting). The exact modes, past 131,072
         // positions: the old positions' keys and values in RAM past a cache of 81,920, exact, the same experts held in all
-        // with more of them in VRAM (KEYHOLE_KVRAM, as chat.sh has it; results/kv-ram.md, "Ported"); the never-waiting
+        // with more of them in VRAM (KEYHOLE_KVRAM, as chat.sh has it; results/long-context.md, "Ported"); the never-waiting
         // mode stays without it, its restart not tried with the cache.
         const q4 = file.kind === "q35-4bit", dir = path.join(models, Q35), small = path.join(dir, "mtp-Qwen4-35B-A3B-Q4_0.gguf");
         if (file.made && !there(model)) return { error: `${word} needs ${model}, ${file.made}: the Models page makes it` };
@@ -127,7 +127,7 @@ export function plan(choice, env = {}, root = KEYHOLE, extra = [], exists = fs.e
 
 /** Conversations parked in RAM (KEYHOLE_PARK=2; 0: none): where a program sends requests of another conversation
  *  between its own (Claude Code's side requests, VS Code's), the conversation the context held is kept in RAM and put
- *  back when it comes again, the same bits, where the engine read it again from where the two part (results/park.md:
+ *  back when it comes again, the same bits, where the engine read it again from where the two part (results/long-context.md:
  *  two conversations interleaved, 29 to 31 s at the client for 114 to 118). Set where the engine can park, as chat.sh
  *  sets it: an exact mode and no shed (KEYHOLE_SHED). With the old positions' keys in RAM (KEYHOLE_KVRAM, past a context
  *  of 131,072) the VRAM cache's slots and the RAM pools' blocks are parked too. Elsewhere the engine would park nothing;
@@ -148,7 +148,7 @@ export const nameOf = file => path.basename(file).replace(/\.gguf(_file)?$/i, ""
  *  `seen` (the catalog's exact words of the files in 4 to 6 bits): the head's list is the vocabulary's first 32,768
  *  tokens and up to 4,096 tokens the context comes to hold (KEYHOLE_HEAD_SEEN), since a reply's rarer tokens are mostly
  *  ones its context already holds: the shorter list drafts as much and a draft step reads half the rows, 1.5% more
- *  written on the code reply and 2.4% deep in a long session, the same text (results/qwen4-35b.md, "The drafting head's
+ *  written on the code reply and 2.4% deep in a long session, the same text (results/drafting.md, "The drafting head's
  *  list with the tokens the context holds"). KEYHOLE_HEAD_SEEN=0: the list of 65,536 alone, as before. */
 function q35Vars(vars, env, ctx, { exact, q4, head, seen = false }) {
     vars.KEYHOLE_BAR = env.KEYHOLE_BAR ?? "0";
@@ -197,7 +197,7 @@ function ownPlan(own, env, root, extra) {
 /** The server's flags after the mode's, as code.sh adds them: the context (the flags' --ctx, else 16,384), and for
  *  Qwen3.8-Flash-Next and Qwen4-35B-A3B (the catalog's files by their names, a file of one's own by its `family`) the shed of a history's stale steps only where KEYHOLE_SHED names a mark (`engine
  *  serve --shed MARK --shed-whole K`, K by KEYHOLE_SHED_WHOLE, else four steps whole at a context of 131,072 or more and
- *  two below; results/client.md, "Stale parts of a history leave"). Off by default: a step held short is one the model
+ *  two below; results/clients.md, "Stale parts of a history leave"). Off by default: a step held short is one the model
  *  no longer sees whole. */
 export function served(args, env = {}, port = 8080, family = "") {
     const at = args.indexOf("--ctx"), ctx = at >= 0 ? +args[at + 1] : 16384;

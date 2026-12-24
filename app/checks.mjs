@@ -163,7 +163,7 @@ export async function checks({ repo, bash, env, port, ours, last = null, dialogs
             "The engine takes what VRAM is free when it loads: close the programs that use the GPU before a start, and the experts in VRAM are more.");
         // GPU timeouts: Windows resets a GPU engine that stops answering and keeps a report of it, which the Application
         // log names with its date (WATCHDOG-YYYYMMDD-HHMM). An engine ended in the middle of its GPU work did that
-        // (results/qwen-vram.md); the scripts now ask it to stop first.
+        // (results/placement.md); the scripts now ask it to stop first.
         const watchdog = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'SilentlyContinue'; $since = (Get-Date).AddDays(-7); $seen = @{}; foreach ($e in Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1001; StartTime=$since}) { if (($e.Message -replace '\\s+', ' ') -match 'LiveKernelReports\\\\WATCHDOG\\w*\\\\\\w+-(\\d{8}-\\d{4})\\.dmp') { $seen[$matches[1]] = 1 } }; $recent = @($seen.Keys | Where-Object { [datetime]::ParseExact($_, 'yyyyMMdd-HHmm', $null) -ge $since } | Sort-Object); '{0}|{1}' -f $recent.Count, ($recent | Select-Object -Last 1)"]);
         const [count, last = ""] = watchdog.out.trim().split("|"), at = last.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)$/, "$1-$2-$3 $4:$5");
         line("GPU timeouts", watchdog.code === 0 && /^\d+$/.test(count ?? "") ? (count === "0" || "optional") : "optional",

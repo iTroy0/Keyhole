@@ -2,8 +2,8 @@
 //!
 //! Which shape of a kernel is fastest differs by card, by matrix and packing, and by length of run. AMD's cards take the
 //! set `kbench writes MODEL HEAD` found on an RX 7900 GRE over unsloth's six files of Qwen4-35B-A3B and the 8-bit one
-//! (`of_card`; results/kernels-kq.md, "A written token's kernels in shapes of their own"), NVIDIA's the set it found on an
-//! RTX 3090 with UD-IQ4_XS (results/rtx3090.md); every other card has the kernels as built. KEYHOLE_STEP_SHAPES=0: as built on every card. Any other value is the set itself, and the card's
+//! (`of_card`; results/writing.md, "A written token's kernels in shapes of their own"), NVIDIA's the set it found on an
+//! RTX 3090 with UD-IQ4_XS (results/cards.md); every other card has the kernels as built. KEYHOLE_STEP_SHAPES=0: as built on every card. Any other value is the set itself, and the card's
 //! own is left out: a list by commas of KERNEL=SHAPE, or KERNEL@LENGTHS=SHAPE for the runs of some lengths alone, of
 //! `LENGTHS`, with a + between two: 1, 2, 4 (for 3 and 4), 6 (for 5 and 6) and 8 (for 7 and 8). A kernel the list does
 //! not name is as built, at the lengths it does not name too; KERNEL=built names it as built, which matters where a

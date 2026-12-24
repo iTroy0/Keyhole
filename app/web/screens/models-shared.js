@@ -40,7 +40,7 @@ export const linkedOf = item => (item?.shards ?? []).map((s, k) => ({ ...s, k })
 export const toFetch = item => (item?.size ?? 0) - linkedOf(item).reduce((n, s) => n + s.size, 0);
 
 /** A file's distance from its model's reference, as the catalog has it: this project's own (`kl`: from the model's
- *  8-bit file, on the code reply, results/quants.md) or, where the records have none, its publisher's (`kld`: the mean
+ *  8-bit file, on the code reply, results/files.md) or, where the records have none, its publisher's (`kld`: the mean
  *  KL from the BF16 parent that the model's card gives); null where neither is known. The two are different
  *  yardsticks: the page names which it shows. */
 export function distance(entry) {

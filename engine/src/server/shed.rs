@@ -15,7 +15,7 @@ pub struct Shed {
     pub tokens: usize, // and of those only as many as leave this many tokens or fewer out of their short form (`keep`); 0: no such bound
 }
 
-/// The steps left whole at most unless `--shed-whole` says otherwise. By two real sessions' counts (results/client.md):
+/// The steps left whole at most unless `--shed-whole` says otherwise. By two real sessions' counts (results/clients.md):
 /// a step was 1,150 to 1,400 tokens on average, so four are a tenth of a mark of 48,000, and the model has
 /// before it, word for word, what it did last and what came back. Every shed reads the steps left whole
 /// again: under a small mark, where sheds come often, two cost half as much (the launch scripts' choice
@@ -27,7 +27,7 @@ pub const WHOLE: usize = 4;
 /// those two sessions averaged. In a session of 149 requests in the app a step left 1,113 tokens out on average, one
 /// held 12,791 (8,201 of reasoning and a result of 4,426), four steps left whole held up to 27,640 tokens, and its nine
 /// sheds read 146,503 again, 78% of all it read, 76% of that the steps they left whole; by the log's arithmetic
-/// (`lab/session_log.py LOG --rules`) this bound reads 78,023 again on its steps (results/client.md).
+/// (`lab/session_log.py LOG --rules`) this bound reads 78,023 again on its steps (results/clients.md).
 pub const WHOLE_TOKENS: usize = 4096;
 
 /// A string among a call's arguments of more than this many characters is one line in a step's short form
@@ -49,7 +49,7 @@ const ENDS: usize = 200;
 /// What a long string of a call becomes in a step's short form: one character, which no command, file or edit is.
 /// The note that says what it stands for is in the call's result (`placed_line`), not in the call. With the note in
 /// the call (`argument_line`, as it was until 2026-12-04), the model wrote that note as the whole command of new calls
-/// of its own, its count made up: 5 of 23 calls of a real session, and Bash failed on each (results/client.md, "The
+/// of its own, its count made up: 5 of 23 calls of a real session, and Bash failed on each (results/clients.md, "The
 /// server's note in a new call"). A call that holds this character as a line, or a note, all the same is held back
 /// (`noted`).
 pub(super) const PLACE: &str = "…";
@@ -220,7 +220,7 @@ pub(super) fn rendered(rule: Option<Shed>, mut edge: Edge, render: &mut dyn FnMu
             // Not for little. A shed reads again the steps left whole and what lies between them and its old edge
             // (the whole prompt, the first time): one that would free less than an eighth of the mark is not taken,
             // and the next request asks again with a step more behind it. Through the chat window a first shed
-            // took a prompt of 2,564 tokens to 2,550 and read 1,526 again for it (results/client.md).
+            // took a prompt of 2,564 tokens to 2,550 and read 1,526 again for it (results/clients.md).
             if from.saturating_sub(short.0.len()) >= rule.mark / 8 {
                 made = Some(Made { steps: cut.steps - whole - edge.steps, from, to: short.0.len() });
                 edge = Edge { steps: cut.steps - whole, print: short.2.print, floor: short.0.len(), whole };

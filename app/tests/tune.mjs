@@ -105,7 +105,7 @@ try {
     assert.deepEqual([asked.tune[0], arg("--warm") !== undefined, arg("--ctx"), asked.tune.includes("--vision"), asked.tune.at(-1), !!asked.env.KEYHOLE_STOP, asked.env.KEYHOLE_LORA],
         [path.join("models", "Qwen4-35B-A3B-UD-GGUF", `${IQ4}-00001-of-00002.gguf`), true, "32768", false, "--json", true, undefined]); // under Keyhole's folder, where it runs
     const form = new URL(j.report.url);
-    assert.deepEqual([form.searchParams.get("template"), j.report.title.startsWith("Tune result: AMD Radeon RX 7900 GRE, IQ4_XS, Keyhole ")], ["tune.md", true]);
+    assert.deepEqual([form.searchParams.get("template"), j.report.title.startsWith("Tune result: AMD Radeon RX 7900 GRE, IQ4_XS, Keyhole ")], ["results/tune.md", true]);
     await until(s => s.app.tune.files[IQ4]?.state === "tuned", "the account after the tune");
     assert.deepEqual([account().entry.driver, account().entry.verdict.writes, account().entry.kept, account().entry.defaults, account().note], ["D2", 0.031, ["q5k@2048=1x1x16g128"], undefined, null]);
 

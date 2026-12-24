@@ -26,7 +26,7 @@ const NONE: u32 = u32::MAX;
 
 /// The shapes the step commands build a model in: Flash-Next's (docs/qwen4exp.md section 3), or
 /// with KBENCH_MODEL=35b Qwen4-35B-A3B's (docs/qwen4-35b.md section 2) as its file with the
-/// experts in IQ4_NL has them, every other matrix in Q8_0 (results/qwen4-35b.md), and with
+/// experts in IQ4_NL has them, every other matrix in Q8_0 (results/writing.md), and with
 /// KBENCH_MODEL=35b-q8 as its 8-bit file has them, the experts in Q8_0 too.
 pub struct Shape {
     pub name: &'static str,

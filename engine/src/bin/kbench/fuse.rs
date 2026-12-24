@@ -1,4 +1,4 @@
-//! The tenth pass over the GPU's kernels (results/qwen-kernels.md, "The tenth pass"): fewer
+//! The tenth pass over the GPU's kernels (results/archive/writing-history.md, "The tenth pass"): fewer
 //! dispatches up to the picks at Qwen4-35B-A3B's shapes, each rewrite's time and its bits.
 //!
 //!   kbench outputs [ROWS]      the output matrix's product for runs of 1 to 8 positions, by the
@@ -84,7 +84,7 @@ fn once(gpu: &Gpu, pipe: &wgpu::ComputePipeline, buffers: &[&Buffer], grid: [u32
 /// weights: every word of h and of w_s, for runs of 1 to 8 positions by its kernels of 1 and 2
 /// positions a workgroup (qwen4.rs takes that of 1), at Qwen4-35B-A3B's shapes and Flash-Next's, in the formats
 /// either model's files have (Q8_0, IQ4_NL, the head's Q4_0), with the inject rows and without.
-/// (Of 4 positions a workgroup it gave 471 to 10,166 words other than theirs: results/qwen-kernels.md.)
+/// (Of 4 positions a workgroup it gave 471 to 10,166 words other than theirs: results/writing.md.)
 pub fn mixer_bits(gpu: &Gpu) -> bool {
     let params = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
     let mut all_same = true;

@@ -21,7 +21,7 @@ trading each layer's most picked into VRAM, two moves a token, RAM kept by worth
 from the 4-bit file. The pure files are the same replay with no set, at their own sizes.
 
 The clock (`Clock`): a token is the GPU's fixed part, a VRAM expert's time on the GPU and a CPU expert's on the CPU
-(by packing: results/qwen-q8.md, "What memory holds"), and for each layer that misses n experts a wait of
+(by packing: results/archive/placement-history.md, "What memory holds"), and for each layer that misses n experts a wait of
 FIXED + n * (an expert's MB) * PER_MB. `qahead` is lab/qahead.py's drive (0.23 ms and 0.47 ms a 4-bit expert);
 `fitted` takes FIXED and PER_MB and the GPU's fixed part from the two files' measured code replies.
 """
@@ -38,10 +38,10 @@ import qkeep  # noqa: E402
 E, HALF, LEAD = 512, qkeep.HALF, qkeep.LEAD
 MB4, MB8 = 2.7648, 5.2224  # an expert in VRAM and read from the drive: IQ4_NL, Q8_0
 SLOT4, SLOT8 = 2_777_088, 5_234_688  # a RAM slot (store.rs: each matrix in whole pages)
-VRAM_BYTES = 1715 * 5_222_400  # the 8-bit file's code reply (results/qwen-q8.md): the room for experts beside the 8-bit fixed tensors
+VRAM_BYTES = 1715 * 5_222_400  # the 8-bit file's code reply (results/files.md): the room for experts beside the 8-bit fixed tensors
 RAM_BYTES = 24 * 10**9
 PROMPTS = dict(python=1000, prose=1000, chat=1000, reply=1354)
-# The measured code reply (250 tokens written, results/qwen-q8.md): tok/s; ms a token of the GPU, the SSD, the CPU's experts.
+# The measured code reply (250 tokens written, results/files.md): tok/s; ms a token of the GPU, the SSD, the CPU's experts.
 MEASURED = {("code", 4): (21.59, 12.9, 24.5, 8.3), ("code", 8): (11.26, 12.6, 55.1, 20.2),
             ("prose", 4): (19.00, 11.3, 26.5, 14.1), ("prose", 8): (9.36, 11.4, 64.2, 30.5)}
 GPU_US = {4: 5.4, 8: 11.85}  # a VRAM expert on the GPU, us (5.2 to 5.6; 11.4 to 12.3)

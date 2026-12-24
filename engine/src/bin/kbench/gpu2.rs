@@ -1,4 +1,4 @@
-//! The second pass over the GPU's kernels (results/qwen-kernels.md, "The second pass"): each
+//! The second pass over the GPU's kernels (results/writing.md, "The second pass"): each
 //! rewrite beside the kernel it would replace, its time on this card and its bits against that
 //! kernel on random inputs.
 //!

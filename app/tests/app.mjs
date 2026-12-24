@@ -172,7 +172,7 @@ try {
     assert.deepStrictEqual([state.app.phase, state.status.state, state.status.ready, state.app.modes.map(m => m.word)], ["idle", "Not started", false, ["qwen4-35b-iq4xs", "qwen4-35b-exact", "qwen4-35b", "qwen4-35b-q5km", "qwen4-35b-q4km", "qwen4-35b-q4", "qwen4-35b-q4kxl", "qwen4-35b-q5kxl", "qwen4-35b-q6kxl", "qwen4-35b-q3kxl", "qwen4-35b-q2kxl", "qwen4-35b-iq2xxs",
         "qwen4-35b-gsq-q3k", "qwen4-35b-gsq-q3kxl", "qwen4-35b-gsq-q4ks", "qwen4-35b-gsq-q3kxxs", "qwen4-35b-gsq-iq3xxs", "qwen4-35b-gsq-iq3s", "qwen4-35b-gsq-q2kxl", "qwen4-35b-gsq-iq2s", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen4-35b-swift", "qwen4-35b-swift-exact", "qwen4-35b-swift-q5km", "qwen4-35b-swift-q4km", "qwen4-35b-swift-q4kxl", "qwen4-35b-swift-q5kxl", "qwen4-35b-swift-q6kxl", "qwen", "qwen-exact", "qwen-q8"]]);
     // A start is a file and a mode, each pair a word: a kept word (the settings' mode) is the same file and mode. The UD
-    // files run as the 4-bit-experts file does (results/quants.md); the files being checked have no start yet.
+    // files run as the 4-bit-experts file does (results/files.md); the files being checked have no start yet.
     assert.deepStrictEqual([wordOf({ file: "Qwen4-35B-A3B-UD-Q5_K_M", mode: "Exact" }), wordOf({ file: "Qwen4-35B-A3B-Q8_0", mode: "Never waiting" }), wordOf("qwen4-35b-q4"), STARTS.find(s => s.word === "qwen4-35b-q4").file.id,
         STARTS.some(s => s.file.checking), plan("qwen4-35b-q6kxl", {}, repo).args.slice(2, 6).join(" ")], ["qwen4-35b-q5km", "qwen4-35b", "qwen4-35b-q4", "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL", false, "--ctx 32768 --ram-gb 17"]);
     // The side bar's File of each start: the catalog's name of the file after its model's, unsloth's files included.
@@ -209,7 +209,7 @@ try {
     const smallPc = { ram: 24e9, gpu: { bytes: 8 * 2 ** 30 } }, fitsOn = id => fit(FILES.find(f => f.id === id), smallPc).fits;
     assert.deepStrictEqual([fitsOn("Qwen4-35B-A3B-UD-IQ4_XS"), fitsOn("Qwen4-35B-A3B-GSQ-RCO-Q3_K"), fitsOn("Qwen4-35B-A3B-UD-Q2_K_XL"), fastest(smallPc), nearest(smallPc)], [false, true, true, null, "Qwen4-35B-A3B-UD-Q2_K_XL"]);
     assert.deepStrictEqual([ramHolds(q3k.fit, 5e9, true), ramHolds(q3k.fit, ramTakes(q3k.fit, 10240, true), true), ramTakes(q3k.fit, 256, true), ramHolds(q3k.fit, 5e9, false), ramHolds(q8.fit, 5e9, true)],
-        [3584, 10240, 256 * 1798144, 2625, Math.floor(5e9 / q8.fit.slot)]); // the engine's own counts of GSQ-RCO Q3_K at 5 GB, each way (results/quants.md)
+        [3584, 10240, 256 * 1798144, 2625, Math.floor(5e9 / q8.fit.slot)]); // the engine's own counts of GSQ-RCO Q3_K at 5 GB, each way (results/files.md)
     // The engine is asked for that (KEYHOLE_RAM_ROOMS=1) only where whole slots of the start's RAM do not hold the experts
     // VRAM lacks: on the small PC, and with RAM set under what whole slots need; not on a PC of 32 GB with a 16 GB card,
     // nor for a file of 4 bits anywhere. A choice of one's own stays.

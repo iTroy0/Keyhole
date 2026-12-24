@@ -588,7 +588,7 @@ fn a_lone_piece_and_a_short_last_one_go_as_two_even_pieces() {
 }
 
 /// Where a prompt goes on from a sequence that shares its start: the sequence's end, or the latest checkpoint where the
-/// two part, or nowhere. The places are a served session's (VS Code's side requests, results/park.md).
+/// two part, or nowhere. The places are a served session's (VS Code's side requests, results/long-context.md).
 #[test]
 fn a_prompt_goes_on_from_the_end_or_a_checkpoint() {
     use super::keep::goes_on_from;
@@ -635,7 +635,7 @@ fn balance_prices_are_three_to_six_ms() {
 /// The balance (batch.rs `priced`, `balanced`) on a long piece's layer shaped as the RX 9070 XT's
 /// read of 17,814 tokens has it (pieces of 2,048 in pairs, some 110 experts of RAM picked 2,440 times,
 /// the rest of the 20,480 picks in VRAM): at the reference PC's prices the CPU looks the shorter side
-/// and the scratch takes nothing, as measured; at that PC's own (results/vram-scratch-balance.md) the
+/// and the scratch takes nothing, as measured; at that PC's own (results/reading.md) the
 /// CPU is the bound and the scratch takes the most picked of RAM's experts until it no longer is, or
 /// until `most`. Where the GPU is the bound at any prices, nothing.
 #[test]

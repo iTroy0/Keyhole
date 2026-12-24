@@ -1,4 +1,4 @@
-//! Which drafting head (MTP, docs/qwen4-mtp.md) a start writes with, for models of other people's making too:
+//! Which drafting head (MTP, results/drafting.md) a start writes with, for models of other people's making too:
 //! - `--head FILE`: that file's head, and a file that does not fit the model stops the load, as it always has.
 //! - `--mtp default` (or `auto`): the first head that fits the model of, in this order, the `mtp-*.gguf` files in the
 //!   model's folder, those in the folders beside it (the app's catalog keeps Qwen4-35B-A3B's head in
@@ -121,7 +121,7 @@ pub fn candidates(model: &Path) -> Vec<PathBuf> {
 /// Qwen4-35B-A3B's drafting head as unsloth released it on 2026-12-07 (`MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf`, revision
 /// 252c8a4), and its 4-bit copy (`make head-q4`): each file's size in bytes and its `fingerprint`. The release before
 /// has the same name and size and other bytes, and drafts fewer tokens a pass: on an RX 9070 XT 2.62 for 4.21 on the
-/// code reply, 205 tok/s written for 255 (results/qwen4-35b.md, "The drafting head of 2026-12-07").
+/// code reply, 205 tok/s written for 255 (results/drafting.md, "The drafting head of 2026-12-07").
 const HEADS_OF_DEC_7: [(u64, u64); 2] = [(2_006_805_984, 0xd0cd_e763_0d05_58e5), (1_069_870_560, 0x0e80_4a13_2012_d1c4)];
 
 /// FNV-1a of the first 64 KiB of every tensor of the GGUF file at `path`, in the order of their offsets: a release's

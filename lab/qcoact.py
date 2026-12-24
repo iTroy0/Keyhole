@@ -32,7 +32,7 @@ import qhot
 from qhot import HALF, HELD, TUNE, Rule, replay, turns
 from qkeep import E, RAM, VRAM, Faded, load
 
-START = 600  # a reply's start: replies shorter than this have 47 to 49% of their picks in VRAM, long ones 58 to 60 (results/qwen-kernels.md)
+START = 600  # a reply's start: replies shorter than this have 47 to 49% of their picks in VRAM, long ones 58 to 60 (results/writing.md)
 TEXTS = {"wiki": 1000, "rust": 1000, "doc": 1000, "python": 1000, "prose": 1000, "reply": 1354}  # the keep study's, and each one's prompt
 POOL = TUNE + ("wiki", "rust", "doc")  # what a table is counted on: the tuning sets of both studies
 TEST = HELD + ("python", "prose", "reply")  # never counted in a table

@@ -202,7 +202,7 @@ impl Held {
     /// and a load that takes it is overcommitted the moment they draw again. amdgpu then evicts the engine's buffers
     /// while a submission of the engine waits for an event the CPU sets (`wait_for_cpu`); the eviction holds the
     /// engine's VM lock until that submission ends, the engine's next submission waits for the lock before it sets the
-    /// event, and the GPU is reset after 10 s ("ring gfx_0.0.0 timeout"; results/linux-gpu-reset.md).
+    /// event, and the GPU is reset after 10 s ("ring gfx_0.0.0 timeout"; results/cards.md).
     #[cfg(target_os = "linux")]
     fn bytes(&self) -> Option<u64> {
         let used: u64 = std::fs::read_to_string(format!("/sys/bus/pci/devices/{}/mem_info_vram_used", self.pci)).ok()?.trim().parse().ok()?;
@@ -274,7 +274,7 @@ const WINDOWS_KEEPS: u64 = 500_000_000;
 /// in the middle, for events the CPU sets (`wait_for_cpu`); a process ended there (a script's
 /// `kill`, a job's time limit, Ctrl+C's default) leaves its queue waiting on an event nobody will
 /// set. Windows then takes seconds to end the process and often resets the GPU's engine (a live
-/// kernel report of code 141): 2 of 4 such ends of a writing engine did (results/qwen-vram.md).
+/// kernel report of code 141): 2 of 4 such ends of a writing engine did (results/placement.md).
 /// So a stop is asked for, and then made safe: KEYHOLE_STOP=FILE in the environment, the file made
 /// or touched after the process began (one from before is no stop), or Ctrl+C, Ctrl+Break or the
 /// console's closing (the first one asks, and does not end the process). Then no event is reset any more (`stopping`), every event the GPU may wait
@@ -1217,7 +1217,7 @@ impl Gpu {
     /// `vram_raw` on VRAM that the CPU writes too (Resizable BAR: memory both device-local and
     /// host-visible), mapped for as long as it lives, at the address returned last. What the
     /// CPU writes there goes over the card's link straight into VRAM, with no copy: the moves'
-    /// packing writes it at 21 GB/s on this PC (results/qwen.md, "The moves packed straight into
+    /// packing writes it at 21 GB/s on this PC (results/writing.md, "The moves packed straight into
     /// VRAM"). The memory is write-combined, for whole lines written in order and never read. None where the device has no such memory (`has_mapped_vram`), or the
     /// card no room.
     pub fn vram_mapped(&self, bytes: u64) -> Option<(wgpu::Buffer, vk::Buffer, vk::DeviceMemory, *mut u8)> {
@@ -1709,7 +1709,7 @@ impl Gpu {
     pub fn kernel_like(&self, source: &str, constants: &[(&str, f64)], clear: bool, like: Option<&wgpu::ComputePipeline>) -> wgpu::ComputePipeline {
         // KEYHOLE_KERNELS_DIR=DIR: each kernel's source into DIR/N.wgsl and a line of its constants and
         // of the place that made it into DIR/list.txt, for `kbench isascan DIR`: the registers each
-        // uses and those it puts aside (results/qwen-vram.md, "The VRAM a session takes after the load").
+        // uses and those it puts aside (results/placement.md, "The VRAM a session takes after the load").
         if let Some(dir) = std::env::var_os("KEYHOLE_KERNELS_DIR") {
             use std::io::Write;
             static N: AtomicUsize = AtomicUsize::new(0);

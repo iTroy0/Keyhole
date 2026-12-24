@@ -1,4 +1,4 @@
-"""The two projections' IQ4_NL copies behind the engine's KEYHOLE_IQ4, closer to exact (results/qwen-lossy.md,
+"""The two projections' IQ4_NL copies behind the engine's KEYHOLE_IQ4, closer to exact (results/quality.md,
 "Closer to exact"): which layers get a copy (`plan`), and what rounding against the tensor's input would give (`pilot`).
 
 `lab/qwen4_lossy.py prep` rounds each block of 32 weights to the IQ4_NL form nearest to the weights themselves.
@@ -130,7 +130,7 @@ def moved(w, q, x):
 
 
 def off(w, q):
-    """How far a copy moves the weights themselves: the share of their energy (results/qwen-lossy.md's 0.70%)."""
+    """How far a copy moves the weights themselves: the share of their energy (results/quality.md's 0.70%)."""
     return ((q - w).square().sum().double() / w.square().sum().double()).item()
 
 

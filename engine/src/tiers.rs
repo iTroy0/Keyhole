@@ -109,7 +109,7 @@ impl Recent {
 const EMPTY: u32 = u32::MAX;
 
 /// Which expert RAM lets go when a read needs room, by worth (`Store::keep_by_worth`;
-/// results/qwen-keep.md, lab/qkeep.py's `Faded` with power 0.5 and half 400). Every expert has
+/// results/placement.md, lab/qkeep.py's `Faded` with power 0.5 and half 400). Every expert has
 /// a count of its uses, in which a use counts 1 and fades to half in `half` tokens, and the
 /// token of its last use; its worth is (1 + count)^2 / (1 + tokens since that use), and of
 /// RAM's experts the least worthy leaves. On recorded routing that reads 14% fewer experts

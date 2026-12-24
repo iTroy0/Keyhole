@@ -9,7 +9,7 @@ import { atomic, utf8, writable } from "./files.mjs";
  *  what Write appends after it ends with \n. So the old text is found whichever way each of its lines ends in
  *  the file, and the new text ends its lines as the text it replaces did (as the file's first line does, where
  *  that text held no line end). Taking one ending for the whole file made every quote of several lines fail in
- *  such a file, word for word as it was (results/client.md). A file that is not UTF-8 is not changed (`utf8`). */
+ *  such a file, word for word as it was (results/clients.md). A file that is not UTF-8 is not changed (`utf8`). */
 export function edit(a) {
     const given = file(a), { target } = writable(given);
     if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error(`${given}: no such file (Write creates one)`);
@@ -22,7 +22,7 @@ export function edit(a) {
     let found = new RegExp(pattern(old), "g"), places = [...before.matchAll(found)], put = text, said = "";
     if (!places.length) {
         // Where a quote copied from Read's lines goes wrong is its first token: how deep the first line is indented
-        // (results/qwen-code-by-mode.md: the model computed exactly, made to predict its own quotes again, is
+        // (results/quality.md: the model computed exactly, made to predict its own quotes again, is
         // certain at 993 of 995 quoted tokens; one quote start of 12 would be drawn at another depth with
         // probability 0.36). A quote that is in the file once, but for the blank space before its first line, is
         // taken: that line keeps the file's indentation, and the new text's first line gets it too.

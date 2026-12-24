@@ -7,7 +7,7 @@ import { el } from "../ui/dom.js";
 import { gb, itemOf, making, nameOf } from "./files.js";
 import { bar, distance, distanceWords, nearness, short } from "./models-shared.js";
 
-const OWN = "The KL of the file's output from the 8-bit file's, on a code reply (results/quants.md): less is nearer";
+const OWN = "The KL of the file's output from the 8-bit file's, on a code reply (results/files.md): less is nearer";
 const THEIRS = "The mean KL from the model's BF16 parent, as its publisher's card gives it (llama.cpp, WikiText-2): another yardstick than the distance from an 8-bit file";
 const RAM = "The RAM a start locks for the experts that VRAM does not hold once the context is full, and what of them would be read from the drive";
 

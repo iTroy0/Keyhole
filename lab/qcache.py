@@ -1,4 +1,4 @@
-"""The processor's cache as a tier (results/qwen-kernels.md, the second pass's notes on the CPU's experts): how well
+"""The processor's cache as a tier (results/writing.md, the second pass's notes on the CPU's experts): how well
 a guess made before a layer's picks names the experts the CPU then computes from RAM, when B of them a layer can be
 read into the cache beforehand. Counts only, no clock, one thread.
 

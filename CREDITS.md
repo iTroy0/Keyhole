@@ -3,7 +3,7 @@
 Keyhole is by iTroy0. It stands on the work of many others, and this page names them: what was
 taken from each, and where it shows in this repository. The legal notices that licenses require
 are in `NOTICE`; this page is the thanks and the provenance. The licenses of others' models and data
-are as their pages stated them on 2026-11-27, recorded in `results/models.md`, "Licenses and cards,
+are as their pages stated them on 2026-11-27, recorded in `results/files.md`, "Licenses and cards,
 as read"; where a line rests on a card downloaded with the files instead, it says so, and where
 something could not be verified, it says that too.
 
@@ -16,16 +16,16 @@ possible.
 
 | Model | Made by | The files used | License, as stated | Where it shows |
 |---|---|---|---|---|
-| **Qwen3.8-Flash-Next** | the Qwen Team, Alibaba Group (`Qwen/Qwen3.8-Flash-Next`, a gated repository) | `ggml-org/Qwen3.8-Flash-Next-GGUF`, revision `a3e717e66206`: the weights in IQ4_NL (two files), the vision file `mmproj-...-Q8_0.gguf`, the drafting head `mtp-...-Q4_0.gguf`, "automatically converted using https://github.com/ggml-org/convert" from Qwen's model and Inco AI's draft model; from the same repository and revision, the weights in Q8_0 (two files, for `qwen-q8`), of which `qwen-fixed8` takes 100 tensors, 0.38 GB, by range requests (`results/qwen-mixed.md`) | the Qwen Community License 1.0 (tag `qwen-community-1.0`; "Copyright (c) 2026 Qwen"); the GGUF repository's tag is "other". Read the license on the model's page before you use it | the model the engine runs (`engine/src/qwen4.rs`, `qwen4_vision.rs`); its tokenizer, chat template and sampling settings come from the file (`tokenizer.rs`, `qwen.rs`, `sampling.rs`) |
+| **Qwen3.8-Flash-Next** | the Qwen Team, Alibaba Group (`Qwen/Qwen3.8-Flash-Next`, a gated repository) | `ggml-org/Qwen3.8-Flash-Next-GGUF`, revision `a3e717e66206`: the weights in IQ4_NL (two files), the vision file `mmproj-...-Q8_0.gguf`, the drafting head `mtp-...-Q4_0.gguf`, "automatically converted using https://github.com/ggml-org/convert" from Qwen's model and Inco AI's draft model; from the same repository and revision, the weights in Q8_0 (two files, for `qwen-q8`), of which `qwen-fixed8` takes 100 tensors, 0.38 GB, by range requests (`results/files.md`) | the Qwen Community License 1.0 (tag `qwen-community-1.0`; "Copyright (c) 2026 Qwen"); the GGUF repository's tag is "other". Read the license on the model's page before you use it | the model the engine runs (`engine/src/qwen4.rs`, `qwen4_vision.rs`); its tokenizer, chat template and sampling settings come from the file (`tokenizer.rs`, `qwen.rs`, `sampling.rs`) |
 | **Qwen4-35B-A3B, the GSQ-RCO files** | ISTA-DASLab (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`), quantized from the Qwen Team's `Qwen/Qwen4-35B-A3B` by their GSQ and RCO methods | revision `38e9fe264223`: the eight builds (IQ2_S to Q4_K_S) and the n-gram table in Q8_0, downloaded by the app or by hand; none is in this repository | Apache-2.0, on its card (read 2026-12-20) | the catalog's files of 2.75 to 4.5 bits a weight ([docs/quants.md](docs/quants.md), "The files with packings under 4 bits"); their card's figures are quoted as theirs |
 | **Qwen3.8-27B** | the Qwen Team (`Qwen/Qwen3.8-27B`); GGUF by Unsloth | `unsloth/Qwen3.8-27B-GGUF`: `Qwen3.8-27B-UD-Q3_K_XL.gguf` and its head `MTP/mtp-Qwen3.8-27B-Q4_0.gguf` | Apache-2.0, on both cards | the dense model the big one is compared with, on llama.cpp only; it also served as llama.cpp's tokenizer for the text fixtures (`lab/qwenfixture.py`) |
 | **Ornith-1.5-122B, Ornith-1.5-35B-A3B** | `ornith-ai` (by their cards, Ornith-1.0 "was developed on top of Qwen3.5 and Gemma4") | `ornith-ai/Ornith-1.5-122B-GGUF`, revision `8d5893d767c4`: `Ornith-1.5-122B-Q4_K_M.gguf`; `ornith-ai/Ornith-1.5-35B-A3B-GGUF`, revision `12393612fd4f`: `Ornith-1.5-35B-Q4_K_M.gguf` | MIT (`license: mit` on the cards downloaded with the files) | a model the engine ran until 2026-12-04 (`results/archive/ornith.md`): the lab's reference of its architecture, checked against llama.cpp on the file, and the check and warm-up files it makes for the engine (`results/archive/ornith.md`) |
 | **gpt-oss-120b, gpt-oss-20b** (run by the engine until 2026-12-04; `results/archive/engine.md`) | OpenAI (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`); GGUF by ggml-org, "automatically converted using https://github.com/ggml-org/convert", as the cards downloaded with the files state | `ggml-org/gpt-oss-120b-GGUF`, `ggml-org/gpt-oss-20b-GGUF`, MXFP4 | Apache-2.0 on OpenAI's cards, and on the GGUF repositories' cards as downloaded with the files | the second model family the engine runs (`engine/src/model.rs`, `batch.rs`, `harmony.rs`) |
 | **OLMoE-1B-7B-0125** | the Allen Institute for AI (`allenai`) | the full repository, fp32 | Apache-2.0, as the card downloaded with the files states | the lab's first studies of tricks (`lab/archive/lab.py`, `lab/archive/frontier.py`) |
 | DFlash 2 draft model | Inco AI (`incoai/Qwen3.8-Flash-Next-DFlash2`; its card cites the DFlash paper of Chen, Liang and Liu) | `dflash-Qwen3.8-Flash-Next-Q4_0.gguf`, from ggml-org's repository | Apache-2.0 | measured once and not pursued |
-| A LoRA adapter for Qwen3.8-Flash-Next | the repository `nazeshinjite/Qwen3.8-Flash-Next-Abliterated-LoRA` | `HUIHUI-V2-Qwen3.8-Flash-Next-LoRA-F32.gguf`, revision `dee8e0177e4e` | tag "other", `qwen-community-1.0`, as its card states | the adapter `KEYHOLE_LORA` was checked with (`results/qwen-lora.md`); not needed to run the engine |
+| A LoRA adapter for Qwen3.8-Flash-Next | the repository `nazeshinjite/Qwen3.8-Flash-Next-Abliterated-LoRA` | `HUIHUI-V2-Qwen3.8-Flash-Next-LoRA-F32.gguf`, revision `dee8e0177e4e` | tag "other", `qwen-community-1.0`, as its card states | the adapter `KEYHOLE_LORA` was checked with (`results/files.md`); not needed to run the engine |
 
-(The files and revisions are in `results/models.md`.) The Qwen team's and Hugging Face's
+(The files and revisions are in `results/files.md`.) The Qwen team's and Hugging Face's
 modelling code for this architecture in `transformers` (`modeling_qwen4_exp.py`; Apache-2.0, as the
 header of the copy read on the project's PC states) was read, with llama.cpp's `src/models/qwen4exp.cpp`, to write the model down
 (`docs/qwen4exp.md`) and the lab's reference (`lab/qwen4.py`); neither is copied into this
@@ -58,7 +58,7 @@ parts were written after their functions step for step (below, and `NOTICE`):
   (`engine/src/qwen4_vision.rs`).
 - **The reference and the baseline.** llama.cpp b12675 is what exact mode was first held against
   (`engine against`: its logits on the same file and tokens) and the speed this engine is held
-  against on the same PC (`results/archive/baselines.md`, `results/qwen.md`). Its drivers for the drafting
+  against on the same PC (`results/archive/baselines.md`, `results/drafting.md`). Its drivers for the drafting
   head and its `--reasoning-budget` were read before the engine's were built; the quantity the
   engine weighs a draft by is its `--spec-draft-p-min` quantity (`engine/src/qwen4.rs`).
 
@@ -84,7 +84,7 @@ resizes:
   makes on this PC as llama.cpp's **llama-quantize** wrote them: its Q4_0 and IQ4_NL roundings follow
   `quantize_row_q4_0_ref` and `quantize_row_iq4_nl_impl` with `best_index_iq4nl` step for step, its header
   follows gguf.cpp's `gguf_write_to_buf`, and its order of keys and tensors `llama_model_quantize_impl`;
-  the bytes are the same as llama-quantize's (`results/made-files.md`).
+  the bytes are the same as llama-quantize's (`results/files.md`).
 
 A search of the repository for copyright lines, license headers and notes that name another
 project's function found nothing else. The 16 levels of IQ4_NL and the values of MXFP4's FP4 are
@@ -120,7 +120,7 @@ constants of the formats, written out in `engine/src/mxfp4.rs`.
   part of this repository (`docs/setup.md`, step 6). Poppler's own license was not verified here; the
   download carries no license file for it.
 - **Claude Code**, Anthropic's coding tool, is the client the server was built to serve (version
-  2.1.332, `results/client.md`). The server speaks two API shapes: **Anthropic's Messages API**
+  2.1.332, `results/clients.md`). The server speaks two API shapes: **Anthropic's Messages API**
   (`engine/src/server/messages.rs`) and **OpenAI's Chat Completions API** (`engine/src/server.rs`).
 - **DuckDuckGo**'s HTML results page answers the web search tool (`app/claude/tools-server.mjs`).
 
@@ -266,8 +266,8 @@ uses, tried, or only measured against:
 | Drafts copied from the prompt | Prompt Lookup Decoding (Saxena, 2023); llama.cpp's `examples/lookup` | **tried** on recorded sessions |
 | Reading a model's drifted tool calls: the call as JSON in its wrapper, a parameter's tag as the opener, a call without its wrapper, two calls in one wrapper, an opener off by a token, a value on its tag's line, the arguments as one object, a damaged parameter opener, a tool's name off by its spelling | Strata (Niko1221 and the Strata contributors, MIT, `github.com/Niko1221/Strata`, read at commit c234774), its tool-call shapes from a corpus credited to `signalnine/q27` | **used**, the shapes only, no code taken: the server's reader of Qwen's replies (`engine/src/qwen.rs`, `Shape`; [prior art](docs/prior-art.md), "Strata") |
 | Writing a reply again once when it ends in call markup that is no call; a drafting head over a list of tokens with its experts in 2 bits | Strata, as above | **read, not built**: ideas only, no code taken ([prior art](docs/prior-art.md), "Strata") |
-| Expert slots lent to a long prompt's buffers and refilled after | Strata, as above | **built, behind a switch**, the idea only, no code taken: with `KEYHOLE_LEND` the batch's rows' part past 1,024 positions holds experts while no longer piece runs (`engine/src/qwen4.rs`, `Lend`; [results](results/qwen-read.md), "The batch's rows lent to experts") |
-| The experts the GPU lacks shared between the GPU, over the link, and the CPU, the share set from their measured speeds | Strata's `--pcie-frac`, as above | **used**, the idea only, no code taken: a long read's scratch takes RAM's most picked experts while the CPU's predicted time for the rest is longer than the GPU's (`engine/src/qwen4/batch.rs`, `scratch_choice`; [results](results/qwen-read.md), "A long read deep in a context") |
+| Expert slots lent to a long prompt's buffers and refilled after | Strata, as above | **built, behind a switch**, the idea only, no code taken: with `KEYHOLE_LEND` the batch's rows' part past 1,024 positions holds experts while no longer piece runs (`engine/src/qwen4.rs`, `Lend`; [results](results/archive/reading-history.md#the-batchs-rows-lent-to-experts-2026-11-27), "The batch's rows lent to experts") |
+| The experts the GPU lacks shared between the GPU, over the link, and the CPU, the share set from their measured speeds | Strata's `--pcie-frac`, as above | **used**, the idea only, no code taken: a long read's scratch takes RAM's most picked experts while the CPU's predicted time for the rest is longer than the GPU's (`engine/src/qwen4/batch.rs`, `scratch_choice`; [results](results/archive/reading-history.md#a-long-read-deep-in-a-context-the-scratch-from-ram-the-indexers-scores-the-k-quant-experts-2026-12-08), "A long read deep in a context") |
 | Checkpoints of a context's state | llama.cpp's server, `--ctx-checkpoints` and `--swa-checkpoints` | **used**: the engine's checkpoints |
 | A checkpoint kept for good where the system prompt and the tools end | Strata's conversation cache, as above; llama.cpp's server's reuse of a shared prefix (`cache_prompt`) | **used**, the idea only, no code taken: the server's checkpoint at the start's end (`engine/src/server.rs`; [prior art](docs/prior-art.md), "Strata") |
 | A local server that refuses web pages by a request's `Host` and `Origin` | NCC Group's advisory on Ollama's DNS rebinding (CVE-2024-28224); GitHub's "Localhost dangers: CORS and DNS rebinding" (Stubbings, 2025) | **used**: the server's 403 |
@@ -295,7 +295,7 @@ uses, tried, or only measured against:
 - **The tasks** of the lab's yardstick are made by `lab/tasks.py` from a seed; no outside dataset.
 - **Chips and Cheese**, "Pushing AMD's Infinity Fabric to its Limits", and the ISSCC paper it cites:
   the measurement (64.29 GB/s from one core die of a 7950X3D) by which the records explain the RAM's
-  62 to 63 GB/s here (`results/qwen-kernels.md`, the second pass).
+  62 to 63 GB/s here (`results/writing.md`, the second pass).
 - **The Qwen model card's sampling settings** for thinking mode are the server's defaults, as the
   model file also carries them; the card's other set, for thinking off, is not used
   (`docs/prior-art.md`, "Sampling for code"; `docs/limits.md`).

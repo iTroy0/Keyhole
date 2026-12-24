@@ -47,7 +47,7 @@ pub(super) struct Read {
 /// KEYHOLE_MIX=OTHER.gguf, a file of the same model in another packing, and what KEYHOLE_MIX_TAKE
 /// names of it, by commas: `fixed`, the tensors but the experts that the two files pack otherwise
 /// (qwen4.rs), and `experts` (`Mix`). None unless KEYHOLE_MIX is set. For measuring how far each
-/// part's packing moves the output (results/qwen-mixed.md); it changes nothing when unset.
+/// part's packing moves the output (results/files.md); it changes nothing when unset.
 pub fn mix() -> Option<(PathBuf, bool, bool)> {
     let path = std::env::var_os("KEYHOLE_MIX").filter(|p| !p.is_empty())?;
     let take = std::env::var("KEYHOLE_MIX_TAKE").unwrap_or_default();

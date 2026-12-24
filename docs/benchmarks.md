@@ -1,7 +1,7 @@
 # Benchmarks
 
 Each number with the command that made it and the record that holds it, measured on the reference PC unless it is under
-"Other PCs". [results/now.md](../results/now.md) is the page of record and wins where the two differ;
+"Other PCs". [docs/benchmarks.md](benchmarks.md) is the page of record and wins where the two differ;
 [results/README.md](../results/README.md) says how to read the records. Most numbers are one run: a difference under
 about 0.5 tok/s is not one.
 
@@ -9,10 +9,10 @@ about 0.5 tok/s is not one.
 
 | Part | What | Measured |
 |---|---|---|
-| GPU | AMD Radeon RX 7900 GRE, 16 GB, through Vulkan; driver Adrenalin 26.11.2, and since 2026-12-17 the one Windows names 32.0.32031.5009 (Qwen4-35B-A3B's numbers below ran on it) | a plain read 565 to 568 GB/s of its rated 576 (`results/qwen-kernels.md`, "What holds today"); 15.46 to 15.86 GB of its VRAM for the engine (`docs/setup.md`). Writing UD-IQ4_XS (244.73 tok/s, 2026-12-12; `python -I lab/adlclocks.py`): the core at 2,406 to 2,595 MHz, past its rated boost of 2,245, and down to about 2,420 as it warms, held by the power limit (282 to 295 W), not heat; the memory at its top clock, 2,238 MHz; 98 to 99% busy. The driver's tuning at its defaults (`python -I lab/adltuning.py`): the memory's highest clock 2,250 MHz (up to 3,000 allowed), the core's 2,540 (up to 2,803), the power limit 0 (-10 to +15%); no number was measured with any changed |
+| GPU | AMD Radeon RX 7900 GRE, 16 GB, through Vulkan; driver Adrenalin 26.11.2, and since 2026-12-17 the one Windows names 32.0.32031.5009 (Qwen4-35B-A3B's numbers below ran on it) | a plain read 565 to 568 GB/s of its rated 576 (`results/writing.md`, "What holds today"); 15.46 to 15.86 GB of its VRAM for the engine (`docs/setup.md`). Writing UD-IQ4_XS (244.73 tok/s, 2026-12-12; `python -I lab/adlclocks.py`): the core at 2,406 to 2,595 MHz, past its rated boost of 2,245, and down to about 2,420 as it warms, held by the power limit (282 to 295 W), not heat; the memory at its top clock, 2,238 MHz; 98 to 99% busy. The driver's tuning at its defaults (`python -I lab/adltuning.py`): the memory's highest clock 2,250 MHz (up to 3,000 allowed), the core's 2,540 (up to 2,803), the power limit 0 (-10 to +15%); no number was measured with any changed |
 | CPU | AMD Ryzen 7 7800X3D, 16 threads, AVX-512 | |
-| RAM | 32 GB of DDR5-6000, two channels | 61 to 63 GB/s to the CPU of the 96 two channels carry; why is not known (`results/qwen-kernels.md`, "The RAM's rate") |
-| Drive | Fanxiang S790, 2 TB, NVMe | 6.5 GB/s on Flash-Next's file with 8 readers (`results/qwen.md`); random reads of 0.92 MB, 8 in flight, 4.06 to 4.70 GB/s (`results/qwen-served.md`); a file reads slower as it ages ([limits.md](limits.md)) |
+| RAM | 32 GB of DDR5-6000, two channels | 61 to 63 GB/s to the CPU of the 96 two channels carry; why is not known (`results/writing.md`, "The RAM's rate") |
+| Drive | Fanxiang S790, 2 TB, NVMe | 6.5 GB/s on Flash-Next's file with 8 readers (`results/drafting.md`); random reads of 0.92 MB, 8 in flight, 4.06 to 4.70 GB/s (`results/writing.md`); a file reads slower as it ages ([limits.md](limits.md)) |
 | PCIe | Gen4, set in the BIOS | uploads to the GPU at 19.1 GB/s, 7 times slower at the BIOS's Auto (`docs/setup.md`) |
 | OS | Windows 11 | |
 
@@ -35,9 +35,10 @@ about 0.5 tok/s is not one.
 ## Qwen4-35B-A3B
 
 Release 0.1.25's engine (2026-12-23), each file as the app starts it at a context of 32,768, the most likely token
-written; the writing and UD-IQ4_XS's reads are the faster of two runs
-([results/vs-llamacpp.md](../results/vs-llamacpp.md), "Keyhole 0.1.25", which also gives 0.1.24's numbers of the same
-sitting). `R` is 16, 17 for UD-Q6_K_XL:
+written; the writing and most of UD-IQ4_XS's reads are the faster of two runs
+([results/vs-llamacpp.md](../results/vs-llamacpp.md#each-release-on-its-day), "Each release on its day", with the release before it in the same
+sitting). These numbers, the README's and the app's are one file, `app/numbers.json`, which `app/release/measure.mjs` writes at
+a release. `R` is 16, 17 for UD-Q6_K_XL:
 
 ```
 ENV="KEYHOLE_SPARE_GB=0.6 KEYHOLE_SAMPLING=model KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_PARK=2"
@@ -75,18 +76,18 @@ tok/s without a draft, 34.47 with the MTP head, 38.13 with the DFlash draft. Not
 | What | Result | Command or record |
 |---|---|---|
 | A chat's replies, which are drawn, so that fewer drafts are kept: twenty-four of 800 tokens on UD-IQ4_XS, served with the app's settings at a context of 262,144 (0.1.25) | **204.1 tok/s**, 2.22 tokens a pass; 202.2 on 0.1.24 in the same sitting | `results/vs-llamacpp.md`, "Keyhole 0.1.25" |
-| Writing in a chat of 113,000 tokens, five minutes of tool calls on UD-IQ4_XS (2026-12-22, the engine that became 0.1.25) | **301.4 and 300.1 tok/s**, 4.90 tokens a pass; 289.4 on 0.1.24 | `results/qwen4-35b.md`, "A long run's commands, the moves' gaps and a draft step without its checks" |
-| A chat of 125,193 tokens taken back from the drive, with **Keep long chats ready** on (0.1.25) | **0.91 s**; read again, 62.0 s | `results/saved.md` |
-| Without the drafting head, UD-IQ4_XS (release 0.1.8) | **111.82 tok/s**; with it in the same sitting 251.20, 4.22 tokens a pass | `results/qwen4-35b.md`, "Where a written pass's time goes on release 0.1.8" |
-| A scripted agent session: eight requests, each adding a tool's result (0.1.8) | UD-IQ4_XS **9.2 s** (4.5 reading, 4.5 writing), UD-Q6_K_XL 15.1 s | `lab/session.py session` at temperature 0 (`results/vs-llamacpp.md`, "Keyhole 0.1.8") |
-| Sessions in the app at a context of 262,144 (old keys in RAM past 131,072) | the 4-bit-experts file 168 to 175 tok/s, UD-Q6_K_XL 127 to 130, from 132,000 to 255,000 tokens held | `results/kv-ram.md`, "Two sessions in the app" |
+| Writing in a chat of 113,000 tokens, five minutes of tool calls on UD-IQ4_XS (2026-12-22, the engine that became 0.1.25) | **301.4 and 300.1 tok/s**, 4.90 tokens a pass; 289.4 on 0.1.24 | `results/writing.md`, "A long run's commands, the moves' gaps and a draft step without its checks" |
+| A chat of 125,193 tokens taken back from the drive, with **Keep long chats ready** on (0.1.25) | **0.91 s**; read again, 62.0 s | `results/long-context.md` |
+| Without the drafting head, UD-IQ4_XS (release 0.1.8) | **111.82 tok/s**; with it in the same sitting 251.20, 4.22 tokens a pass | `results/archive/writing-history.md`, "Where a written pass's time goes on release 0.1.8" |
+| A scripted agent session: eight requests, each adding a tool's result (0.1.8) | UD-IQ4_XS **9.2 s** (4.5 reading, 4.5 writing), UD-Q6_K_XL 15.1 s | `lab/session.py session` at temperature 0 (`results/archive/vs-llamacpp-history.md`, "Keyhole 0.1.8") |
+| Sessions in the app at a context of 262,144 (old keys in RAM past 131,072) | the 4-bit-experts file 168 to 175 tok/s, UD-Q6_K_XL 127 to 130, from 132,000 to 255,000 tokens held | `results/long-context.md`, "Two sessions in the app" |
 | Exactness: each file against the lab's 32-bit reference of its own weights, 46 tokens | all 1,840 picks the lab's; the 8-bit file KL −1.2e-9, the same most likely token at 46 of 46, hash `c01cb1a95f03ab1d`; the 4-bit-experts file KL 1.3e-9, `7b1ae35bde8da98a`; UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS `ccedd55e2892fec9`, UD-Q4_K_XL `381635b3faf68f69`, UD-Q5_K_XL `5cf04e8ebdc5db2d`, UD-Q6_K_XL `0327825f23a1ce3d` | `$E verify $MQ4 $C4/warm-wiki-300.bin $C4/model-check-prose.bin --vram-gb 9 --still`; the others in `results/README.md`, "The gates" |
-| How far each file is from the 8-bit file (mean KL on the code reply) | the 4-bit-experts file 1.37e-2, UD-IQ4_XS 1.77e-2, UD-Q4_K_M 1.20e-2, UD-Q4_K_XL 9.44e-3, UD-Q5_K_M 5.90e-3, UD-Q5_K_XL 4.70e-3, UD-Q6_K_XL 5.38e-3 | [quants.md](quants.md); `results/quants.md`, "How far from the 8-bit file" |
-| 16-bit keys and values against 32-bit at 120,000 positions, the 4-bit-experts file | the same most likely token at 237 of 249 (95.2%), KL 8.31e-3; written at 89.47 tok/s for 80.06 | `results/qwen4-35b.md`, "16-bit keys and values at 120,000 positions" |
+| How far each file is from the 8-bit file (mean KL on the code reply) | the 4-bit-experts file 1.37e-2, UD-IQ4_XS 1.77e-2, UD-Q4_K_M 1.20e-2, UD-Q4_K_XL 9.44e-3, UD-Q5_K_M 5.90e-3, UD-Q5_K_XL 4.70e-3, UD-Q6_K_XL 5.38e-3 | [quants.md](quants.md); `results/quality.md`, "How far from the 8-bit file" |
+| 16-bit keys and values against 32-bit at 120,000 positions, the 4-bit-experts file | the same most likely token at 237 of 249 (95.2%), KL 8.31e-3; written at 89.47 tok/s for 80.06 | `results/long-context.md`, "16-bit keys and values at 120,000 positions" |
 
 **Without AVX-512** the CPU's AVX2 kernels give the same bits (every gate prints the same hash). Forced on this PC
 (`KEYHOLE_SIMD=avx2`), the 4-bit-experts file wrote 136.07 and 134.02 tok/s for 142.25 and 142.49, and Flash-Next 61.79
-for 63.69 (`results/avx2.md`).
+for 63.69 (`results/cards.md`).
 
 ## Other PCs
 
@@ -100,9 +101,9 @@ not compare. Other PCs that have run the engine: [limits.md](limits.md).
 | PC | Release, file | Writing, tok/s | Tokens a pass | The code prompt, tok/s | Pieces of 300, tok/s | A long read of 16,384, tok/s | Experts in VRAM | Record |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | The reference PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5 | 0.1.25, UD-IQ4_XS | 296.45 | 4.22 | 881.1 | 1,527.63 | 2,034.34 | 6,554 | above |
-| The same PC | 0.1.24, UD-IQ4_XS | 290.96 | 4.22 | 841.3 | 1,485.01 | 2,088.07 | 6,386 | [vs-llamacpp.md](../results/vs-llamacpp.md), "Keyhole 0.1.24" |
+| The same PC | 0.1.24, UD-IQ4_XS | 290.96 | 4.22 | 841.3 | 1,485.01 | 2,088.07 | 6,386 | [../results/archive/vs-llamacpp-history.md](../results/archive/vs-llamacpp-history.md#keyhole-0124-the-releases-engine-beside-0123s-2026-12-22), "Keyhole 0.1.24" |
 | The same PC | 0.1.24, UD-Q4_K_XL | 268.25 | 4.69 | 980.9 | 1,271.45 | 1,960.06 | 5,058 | the same |
-| The same PC | 0.1.19, UD-IQ4_XS | 274.42 | 4.22 | 926.7 | 973.54 | 1,880.87 (below) | 6,471 | [vs-llamacpp.md](../results/vs-llamacpp.md), "Keyhole 0.1.19" |
+| The same PC | 0.1.19, UD-IQ4_XS | 274.42 | 4.22 | 926.7 | 973.54 | 1,880.87 (below) | 6,471 | [../results/archive/vs-llamacpp-history.md](../results/archive/vs-llamacpp-history.md#keyhole-0119-the-releases-engine-2026-12-18), "Keyhole 0.1.19" |
 | RX 9070 XT 16 GB (driver 32.0.32031.5009), Ryzen 7 9800X3D, 63 GB of RAM | 0.1.19, UD-IQ4_XS | **328.3** | 4.21 | **1,166.6** | **1,201.1** | – | 5,432 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14#issuecomment-7825975093) |
 | The same PC | 0.1.21, UD-IQ4_XS, the card's own tune | **336.7** | 4.21 | **1,481.7** | **1,342.8** | – | 5,830 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14#issuecomment-7876504961) |
 | Radeon 890M, integrated in a Ryzen AI 9 HX PRO 370, 96 GB of DDR5-5600 (32 GB of it set aside for the GPU), Linux | 0.1.18, UD-IQ4_XS | **46.8** | 4.21 | **187.1** | **110.7** | – | 10,240 | [issue #17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7823217281) |
@@ -115,11 +116,10 @@ not compare. Other PCs that have run the engine: [limits.md](limits.md).
 | The same PC | 0.1.25, UD-IQ4_XS, `KEYHOLE_MMA_FLOATS=1` and `KEYHOLE_TURN=1` | **324.6** | 4.18 | **1,726.2** | **1,645.4** | **2,654.9** | 5,887 | the same |
 
 The long read is the first 16,384 tokens of the README's long prompt (`engine/fixtures/qwen-long-16k.bin`: `p100k.bin`'s
-first 16,384, [results/rtx4070.md](../results/rtx4070.md) says how that is made), read in the engine's own pieces of up to
+first 16,384, [results/archive/cards-history.md](../results/archive/cards-history.md#the-engine-on-an-nvidia-card-an-rtx-4070-with-a-ryzen-7-9800x3d) says how that is made), read in the engine's own pieces of up to
 2,048 as the app reads a long prompt, at the context of 32,768. The reference PC's, which the app compares with, are
-release 0.1.25's, the faster of two runs of each file: UD-IQ4_XS 2,034.34 (and 1,964.23) with 6,337 experts in VRAM,
-UD-Q4_K_XL 2,107.97 (2,102.21) with 5,030, UD-Q5_K_M 1,921.15 (1,911.18) with 4,579, UD-Q6_K_XL 1,950.22 (1,878.00) with
-4,033. In 0.1.19's row it is the engine's of 2026-12-20, after release 0.1.21, with 5,859 experts in VRAM. The code
+release 0.1.25's: UD-IQ4_XS 2,034.34 with 6,337 experts in VRAM, UD-Q4_K_XL 2,107.97 with 5,030,
+UD-Q5_K_M 1,921.15 with 4,579, UD-Q6_K_XL 1,950.22 with 4,033. In 0.1.19's row it is the engine's of 2026-12-20, after release 0.1.21, with 5,859 experts in VRAM. The code
 prompt is read right after a load, when half of its time is a wait for the drive: it moves by up to a fifth from run to
 run on one engine.
 
@@ -135,7 +135,7 @@ full width where the 7800X3D (Zen 4) takes it in two halves.
 With 0.1.21 and the card's own tune (2026-12-19: reading +2.9% of the GPU's time kept, writing left at the defaults; the
 matrix units on), the same PC wrote 2.6% faster than with 0.1.19, read the code prompt 27.0% faster and the pieces of 300
 11.8% faster, with 398 more experts in VRAM. On the reference PC the release's prompt kernels gave 11.8% and 4.5% on those
-two reads, without a tune ([results/qwen-read.md](../results/qwen-read.md), "The four sections of 2026-12-19 together").
+two reads, without a tune ([results/reading.md](../results/reading.md#the-four-sections-of-2026-12-19-together), "The four sections of 2026-12-19 together").
 How much of the RX 9070 XT's gain is the kernels', the tune's and the extra experts' is not measured apart.
 
 The RX 7900 XTX is the first card of 24 GB in the table, and UD-IQ4_XS on it is the fastest row. All 10,240 of that file's
@@ -171,7 +171,7 @@ for 4.21; [issue #24](https://github.com/iTroy0/Keyhole/issues/24)).
 ## Qwen3.8-Flash-Next
 
 Release 0.1.15's engine (2026-12-16) as the app starts the file, the code prompt and a reply of 3,000 tokens with the
-head ([results/vs-llamacpp.md](../results/vs-llamacpp.md), "Keyhole 0.1.15"). Its best, 0.1.3's of 2026-12-08, ran hours
+head ([results/archive/vs-llamacpp-history.md](../results/archive/vs-llamacpp-history.md#keyhole-0115-the-releases-engine-2026-12-16), "Keyhole 0.1.15"). Its best, 0.1.3's of 2026-12-08, ran hours
 after the file was written anew, when the drive read it at 6.21 GB/s ("Keyhole 0.1.3"):
 
 ```
@@ -183,15 +183,15 @@ env KEYHOLE_SPARE_GB=0.6 KEYHOLE_MMA=0 $E run $MFLASH $WARMQ $P --tokens 3000 --
 | Writing, never waiting (`qwen`, the default) | **52.25 tok/s**; 61.47 on 0.1.3 | above, with `--no-wait 0` |
 | Writing, exact (`qwen-exact`) | **29.58 tok/s**; 36.00 on 0.1.3 | above |
 | Reading the code prompt | **196.03 tok/s** never waiting, 197.83 exact; 213.25 on 0.1.3 | above |
-| Claude Code sessions, never waiting, with the head (2026-12-04) | **53.8 tok/s** over 26 requests and 58,032 tokens; 42.0 without the head | the server's log, summed ("How to repeat one"; `results/client.md`) |
-| The 8-bit file, exact (`qwen-q8`), 250 tokens | **11.3 tok/s**; the 4-bit file the same way, 21.6 | `KEYHOLE_TIMES=1 $E run $MQ8 $WARMQ $P --ctx 32768 --ram-gb 24 --follow KEPT.bin` (`results/qwen-q8.md`) |
+| Claude Code sessions, never waiting, with the head (2026-12-04) | **53.8 tok/s** over 26 requests and 58,032 tokens; 42.0 without the head | the server's log, summed ("How to repeat one"; `results/clients.md`) |
+| The 8-bit file, exact (`qwen-q8`), 250 tokens | **11.3 tok/s**; the 4-bit file the same way, 21.6 | `KEYHOLE_TIMES=1 $E run $MQ8 $WARMQ $P --ctx 32768 --ram-gb 24 --follow KEPT.bin` (`results/files.md`) |
 | llama.cpp b13358 on the same file | **5.36 tok/s** written (every expert on the CPU), the prompt read at 17.58: Keyhole writes 9.7 times as fast never waiting, 5.5 times exact, and reads 11 times as fast | `$L/llama-bench.exe -m $MFLASH -ngl 99 -ncmoe 48 -p 0 -n 64 -r 1 --no-warmup` (`results/vs-llamacpp.md`) |
 | Exactness: 46 tokens against the lab's 32-bit reference | all 2,208 expert picks the same, KL 1.3e-9, hash `f6619eb5c28cdb77` | `$E verify $MFLASH $F/qwen-warm-wiki-300.bin $C/model-check-qwen.bin --vram-gb 9 --still` ([CONTRIBUTING.md](../CONTRIBUTING.md) says how the check file is made) |
-| Against llama.cpp on the same tokens | KL 8.42e-4 (its CPU backend) and 7.09e-4 (Vulkan), its two backends 5.42e-4 apart; the same most likely token at 46 of 46 | `$E against $MFLASH $WARMQ $F/qwen-ref-prose-tokens.bin PROSE-LLAMA-CPU.gguf PROSE-LLAMA-GPU.gguf` (`results/qwen.md`, "Stage 1") |
+| Against llama.cpp on the same tokens | KL 8.42e-4 (its CPU backend) and 7.09e-4 (Vulkan), its two backends 5.42e-4 apart; the same most likely token at 46 of 46 | `$E against $MFLASH $WARMQ $F/qwen-ref-prose-tokens.bin PROSE-LLAMA-CPU.gguf PROSE-LLAMA-GPU.gguf` (`results/archive/exactness-history.md`, "Stage 1") |
 
 Never waiting stands in for the experts neither VRAM nor RAM holds: 5.2% of a session's picks without the head, 5.9 to
 6.7% with it; the mean KL from exact on the code reply is 1.58e-2 without the head, 1.63e-2 with it
-([results/now.md](../results/now.md), "How far from exact"). What each mode promises: [modes.md](modes.md).
+([results/archive/now-to-0.1.25.md](../results/archive/now-to-0.1.25.md), "How far from exact"). What each mode promises: [modes.md](modes.md).
 
 ## How to repeat one
 
@@ -215,7 +215,7 @@ env KEYHOLE_SPARE_GB=0.6 KEYHOLE_MMA=0 $E run $MFLASH $F/qwen-warm-wiki-1200.bin
 
 The code prompt is the first 4,200 bytes of an earlier `engine/src/tiers.rs`. `KEYHOLE_TIMES=1` prints, before the
 tok/s, the experts in VRAM, the picks by tier and the GPU's clock: compare those first. Never waiting, other experts in
-VRAM write another text, and the text moves the tok/s (`results/qwen-kernels.md`, "What a token that never waits still
+VRAM write another text, and the text moves the tok/s (`results/quality.md`, "What a token that never waits still
 waits for").
 
 **Your own session's speed**, from the engine's log, `results/cache/code.log` (the app empties it at each start and

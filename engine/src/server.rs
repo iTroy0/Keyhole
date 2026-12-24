@@ -47,7 +47,7 @@
 //! same engine (the chat window's "New conversation", Claude Code after its own summary or `/clear`, the
 //! first shed of a conversation) is read from there, and not from zero, where the engine's own checkpoints
 //! have come to by then: measured, a second conversation's first request of 1,526 tokens read 19 in 0.8 s
-//! where it read all of them in 17.3 s (results/client.md). It stays while the engine runs and its prompts
+//! where it read all of them in 17.3 s (results/clients.md). It stays while the engine runs and its prompts
 //! start so; a prompt with another system text or other tools leaves the context before it, the checkpoint
 //! goes with the positions it was of, and one stays at the new start's end. The log says so when one is
 //! kept (`msg_N: the system text and the tools end at token T, ...`). It is one of the engine's eight, and
@@ -79,13 +79,13 @@
 //! always did). A coding session's
 //! context is what the model wrote and what its calls gave back: of two real sessions that filled 131,072
 //! tokens, the system text, the tools and the first message were 1.1 and 1.5%, the thinking 30 and 35%, the
-//! calls (mostly files' text as arguments) 54 and 33%, their results 14 and 31% (results/client.md). A step
+//! calls (mostly files' text as arguments) 54 and 33%, their results 14 and 31% (results/clients.md). A step
 //! is one message of the assistant's with the results that answer its calls. When the prompt a request renders
 //! to would hold MARK tokens or more, all but the newest steps are rendered in a short form from then on: K of
 //! them stay whole at most (`WHOLE`), and of those only as many as leave T tokens or fewer out of their short
 //! form (`WHOLE_TOKENS`; 0: no such bound), the newest one however long (`keep`). Every shed reads the steps it
 //! leaves whole again, and a step can be thousands of tokens of reasoning and a long result: in a session of 149
-//! requests in the app four steps whole held 27,640 tokens at a shed that freed 7,053 (results/client.md). The short form
+//! requests in the app four steps whole held 27,640 tokens at a shed that freed 7,053 (results/clients.md). The short form
 //! (`shorten`): the step's reasoning goes; a call keeps its name and its short arguments, a string among
 //! them of more than `LONG_ARGUMENT` characters becomes `…` (`PLACE`), and the result that answers the call
 //! begins with a line that says what `…` stands for and how many characters (`placed_line`; the note in the
@@ -169,13 +169,13 @@
 //! calls. Thinking that only repeats itself is closed as soon as it is seen to (`repeats.rs`). The client is sent
 //! those tokens as any others, the context and the turn the server remembers hold them, and the log says so as it
 //! happens (`msg_N: the thinking reached its cap ...`). Left with no cap at all, a model was once seen to think for
-//! all the 8,192 tokens Claude Code asked for and do nothing (results/client.md). For measuring: `KEYHOLE_THINK=N`
+//! all the 8,192 tokens Claude Code asked for and do nothing (results/clients.md). For measuring: `KEYHOLE_THINK=N`
 //! puts the cap at N tokens (0: none), and `KEYHOLE_THINK_CLOSE=TEXT` writes TEXT in place of the close (`</think>`
 //! in it is the token).
 //!
 //! A reply's limit (`max_tokens`, or the context's end) may fall inside a call. A call cut there has half a value,
 //! the client refuses it, and what the model wrote is lost: once a whole file, 16,384 tokens in 498 s
-//! (results/client.md). A tool may say that it takes such a call by declaring the parameter `qwen::CUT`
+//! (results/clients.md). A tool may say that it takes such a call by declaring the parameter `qwen::CUT`
 //! (app/claude/tools-server.mjs's `write` does). Where the limit would cut a string value of a Qwen reply's call to such a tool,
 //! the server ends the call instead (`ending`), as the template would have written the rest: the value's end, that
 //! parameter set to the name of the one that was cut, the call's end and the turn's. These tokens are written as the

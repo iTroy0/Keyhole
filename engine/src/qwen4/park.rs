@@ -2,7 +2,7 @@
 //! clients interleave two conversations, which would else read each other's whole prompt again
 //! at every switch. A real Claude Code session on the 35B had two conversations taking turns that
 //! differed at token 11, before the system text's checkpoint (`Stay::Start`): 14 reads from zero,
-//! 433 s of its 585 s of prompt reading (results/park.md).
+//! 433 s of its 585 s of prompt reading (results/long-context.md).
 //!
 //! What a context is, beside the tokens the caller holds: every attention layer's keys and values
 //! of positions 0..pos (from byte 0 of the shared buffers, `key_bytes` a position), the indexer's
@@ -19,7 +19,7 @@
 //! The parked bytes are in the process's own pageable memory (`Vec<u8>`), not in memory the GPU sees:
 //! pinned buffers count against Windows' budget of RAM shared with the GPU (about half of it), which the
 //! store and the scratch already take, and a served session of 3.7 GB parked that way failed its next
-//! submission ("Not enough memory left", results/park.md). They go through one staging buffer of STAGE
+//! submission ("Not enough memory left", results/long-context.md). They go through one staging buffer of STAGE
 //! bytes each way.
 //!
 //! Not parked: the never-waiting mode's (its `restart` puts VRAM back to the switch); `park_refused` says so. A
@@ -87,7 +87,7 @@ pub(super) fn refused(no_wait: bool) -> Option<&'static str> {
 /// Copies `n` bytes, off Windows on the CPU pool's threads: on a Ryzen 9 5950X under Linux a park copied on one thread,
 /// into memory whose every 4 KB page it touched first, at 1.7 GB/s, and took 0.41 s for 0.13 on the pool. On Windows one
 /// thread copies: on the reference PC the pool took a third off the switches and the reads right after them lost as much
-/// again (results/park.md).
+/// again (results/long-context.md).
 ///
 /// # Safety
 /// As `std::ptr::copy_nonoverlapping`: `n` bytes to read at `from` and to write at `to`, apart.
@@ -280,7 +280,7 @@ impl Qwen4 {
         assert!(tokens.len() == parked.pos, "the parked context's tokens");
         // What written tokens used (`written`, which ranks a piece's trades) is the engine's, not the
         // conversation's: `reset` would put it back to the warm-up's, and the replies after a switch
-        // then wrote 50 to 81 tok/s where they wrote 96 to 158 without parking (results/park.md).
+        // then wrote 50 to 81 tok/s where they wrote 96 to 158 without parking (results/long-context.md).
         let written = self.written.clone();
         self.reset();
         self.written.copy_from_slice(&written);

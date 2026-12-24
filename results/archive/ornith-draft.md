@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs Ornith-1.5 (Ornith-1.5-35B-A3B, Ornith-1.5-122B) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone. The K-quant kernels it measured stay (`engine/src/kquants.rs`, `kquant_kernels.rs`).
 
-**Status:** the drafting block of Ornith-1.5-35B-A3B (what it drafts, what a pass of several positions costs, what it would give), studied in the lab on 2026-11-28 and built into the engine on 2026-11-29. Sections 1 to 6 are the study before the build; section 7 is the build and what it measured, and the "In short" list marks which of its lines is which. Numbers of the day: [now.md](../now.md).
+**Status:** the drafting block of Ornith-1.5-35B-A3B (what it drafts, what a pass of several positions costs, what it would give), studied in the lab on 2026-11-28 and built into the engine on 2026-11-29. Sections 1 to 6 are the study before the build; section 7 is the build and what it measured, and the "In short" list marks which of its lines is which. Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 Main sections: [In short](#in-short) · [2. How good the drafts are](#2-how-good-the-drafts-are) · [4. The prediction](#4-the-prediction) · [7. Built](#7-built-the-block-in-the-engine-and-the-35bs-replies-written-with-it)
 
@@ -100,7 +100,7 @@ inside its rig job. Each step is one rig job.)
 
 The round that differs (prose, at position 90): llama.cpp drafts 2702 (p 0.260) then 5839 (0.186), we 5839 (0.216)
 then 2702, 0.150 nats apart. llama.cpp rounds the model's activations to 8 bits (`results/archive/ornith.md`), and the block
-then runs on another h_out; near ties are where the two may part, as for Flash-Next's head (`docs/qwen4-mtp.md` section
+then runs on another h_out; near ties are where the two may part, as for Flash-Next's head (`results/drafting.md` section
 7). The prose reply's one position off our most likely token (92) is the one where llama.cpp parts from itself
 (`results/archive/ornith.md`). llama.cpp's server wrote these at 31.68 and 25.77 tok/s with its log at its most verbose; it was
 not run without the block in this study.
@@ -173,7 +173,7 @@ The step-1 chances' quartiles, engine's rule at 1.0: code 0.92, 1.00, 1.00; pros
 little: with three drafts and the engine's rule, tokens a pass fall by 4% over the four texts at the file's
 temperature (1 to 7% by kind) and by 2% at 0.6 (1 to 3%). The usual rule keeps more first
 drafts (0.843 for 0.821) and fewer later ones; it needs the block's distribution and gives the same text as without
-the block only in distribution, where the engine's rule gives it for the same seed (`docs/qwen4-mtp.md` section 12):
+the block only in distribution, where the engine's rule gives it for the same seed (`results/drafting.md` section 12):
 it is not worth its change.
 
 **What a run of positions reads.** Distinct experts of w consecutive written positions, a layer, from the lab's
@@ -188,7 +188,7 @@ $PYCPU -I lab/qwen35_draft.py share $D/code-main:1354 $D/prose-main:46 $D/think-
 | distinct experts a layer (of 8 a position) | 8 | 13.17 | 17.61 | 21.62 | 34.91 |
 | against one position | 1 | 1.646 | 2.202 | 2.702 | 4.364 |
 
-About what Flash-Next's 10 of 512 give (2.69 at 4, `docs/qwen4-mtp.md` section 8). Code 2.721 at 4, prose 2.510,
+About what Flash-Next's 10 of 512 give (2.69 at 4, `results/drafting.md` section 8). Code 2.721 at 4, prose 2.510,
 think 2.810.
 
 ## 3. What a pass of K positions costs in the engine today
@@ -233,7 +233,7 @@ picks), give 8.51, 13.41, 14.70, 16.00, 20.42 ms and 8.65, 13.39, 14.92, 16.06, 
   the layers' weights at 100 to 140 GB/s where a step's kernel reads them at 400 to 480 (`timing`): a run of 2 spends
   6.4 ms on the Q4_K products a step spends 1.6 ms on. Every position's output goes through the same kernel for the
   output matrix's 0.417 GB, which would account for most of its 2 ms (at 110 to 140 GB/s that is 3.0 to 3.8 ms, at a
-  step's 479 GB/s 0.87). Flash-Next showed the same, its first extra position costing 7 ms (`docs/qwen4-mtp.md`
+  step's 479 GB/s 0.87). Flash-Next showed the same, its first extra position costing 7 ms (`results/drafting.md`
   section 13).
 - **The bits.** `verify` on the gate's 54 positions with the prose text's hot set gives the hash `43b528ed1c1375ca`
   and all 2,160 picks at K = 1, 2, 3, 4 and 8: a checking run computes a step's bits, so a block would leave the text
@@ -297,7 +297,7 @@ one draft always loses everywhere.)
 ## 5. What a build needs, and what carries over from Flash-Next's head
 
 Flash-Next's head is wired in `engine/src/qwen4.rs` (`Head`, `head_run`, `drafts`, `head_top`, `write`,
-`take_back`; `--head FILE [--draft K] [--sure P]`; `docs/qwen4-mtp.md` sections 12 to 14). For the 35B's block:
+`take_back`; `--head FILE [--draft K] [--sure P]`; `results/drafting.md` sections 12 to 14). For the 35B's block:
 
 - **Carries over as it is**: the pass (`write`: drafts, one checking run with every position's output, the caller's
   `pick` asked position by position, the positions past the first refused one taken back), the floor (`sure`), the
@@ -360,7 +360,7 @@ was run.
 - **The text is the text without the block**: greedy, the run of record's 100 tokens on code and on prose are main's
   in every run below; pinned and still (`--vram-gb 9 --still --save`), the same 59,602,468 bytes, every written token's
   logits included, with the block and without. Drawn (`--temperature 1 --top-p 0.95 --seed 1`), the rule is Flash-Next
-  head's (`docs/qwen4-mtp.md` section 14): at each position of a checking run the caller draws once, with the next
+  head's (`results/drafting.md` section 14): at each position of a checking run the caller draws once, with the next
   number of its generator, from the model's logits there; a draft stays while it is the draw, and the first draw that
   is not ends the pass. So every written token is a draw of the model given the tokens before it with the number a
   step would have used: the same text for the same seed where the logits are a step's bits (pinned and still: the

@@ -10,7 +10,7 @@
 //! a run of calls is the same on every run, which the model's mode that never waits for
 //! the SSD relies on.
 //!
-//! Kept by worth (`keep_by_worth`; results/qwen-keep.md, tiers::Worth), the expert that makes
+//! Kept by worth (`keep_by_worth`; results/placement.md, tiers::Worth), the expert that makes
 //! room is not the one unused the longest but the least worthy: every expert has a count of its
 //! uses, in which a use counts 1 and fades to half in 400 tokens, and the token of its last
 //! use, and its worth is (1 + count)^2 / (1 + tokens since). On recorded routing that reads 14%
@@ -207,7 +207,7 @@ pub(crate) fn open_unbuffered(path: &Path) -> io::Result<File> {
 
 /// A file opened for unbuffered writes, made where it is not there: whole pages at a page's place, from memory that begins
 /// at one, as `open_unbuffered`'s reads. Through the system's cache the same file was written at 0.6 to 2.3 GB/s where
-/// this wrote at 5.1 to 5.6 (results/saved.md). A filesystem that refuses it is written through the cache.
+/// this wrote at 5.1 to 5.6 (results/long-context.md). A filesystem that refuses it is written through the cache.
 pub(crate) fn write_unbuffered(path: &Path) -> io::Result<File> {
     let options = || {
         let mut o = OpenOptions::new();
@@ -248,7 +248,7 @@ impl Holder {
         let (before, bytes) = (before.min(all), bytes.min(all));
         // Only the working set's least moves: its most stays where `open` set it. Lowered with the
         // least, Windows took the process's other pages from it while a read ran beside the
-        // driver's taking, and the read lost 6.4% (results/qwen4-35b.md, "The scratch's RAM taken
+        // driver's taking, and the read lost 6.4% (results/reading.md, "The scratch's RAM taken
         // when a read first needs it").
         let set = |locked: usize| unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), locked + (1 << 30), all + (2 << 30)) != 0 };
         // Safety: inside the store's own allocation, which lives while this is used.
@@ -484,7 +484,7 @@ impl Store {
         let holds = |bytes: usize| if own { held(&each, experts, slot_bytes, bytes) } else { bytes / slot_bytes };
         // The room: `ram_bytes`, locked. Locking needs the working set raised first, and Windows refuses while the
         // memory is not there. That was seen in 2 of 6 loads of a release check and in 3 of 36 real
-        // sessions (results/qwen-check.md): right after another engine ended, its room is not free yet for some
+        // sessions (results/archive/exactness-history.md): right after another engine ended, its room is not free yet for some
         // seconds; or the PC holds a little less than was asked for. An unlocked store is paged, and its experts
         // then cost 74 to 79 us where a locked one's cost 44. So the lock is asked for again for up to 10 s; then
         // less room is taken, a GB at a time (`smaller`); only if nothing can be locked does the store go on with
@@ -650,7 +650,7 @@ impl Store {
     /// Says what the drive gave the load, once the load's reads are done: the GB its matrices took of the file that
     /// holds the experts, and the rate while at least one read was in a thread's hands (`Drive`). Numbers only, in
     /// every load's output; the app's look at this PC (chat/checks.mjs) reads them, as a file that has come to read
-    /// slowly as it aged makes the engine slow (results/qwen-read.md, "The file written anew").
+    /// slowly as it aged makes the engine slow (results/placement.md, "The file written anew").
     pub fn loaded(&self) {
         let drive = self.readers.drive.lock().unwrap();
         let (gb, busy) = (drive.bytes as f64 / 1e9, drive.busy as f64 / 1e9);

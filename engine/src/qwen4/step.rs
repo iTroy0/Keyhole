@@ -69,7 +69,7 @@ fn writer() -> bool {
 /// Whether the commands behind a run's last layer (`guess_found`'s, `head_run`'s catch-up and
 /// `guess_step`'s) go in one submission, not three: on an RX 9070 XT a submission of one small
 /// command buffer took 446 us of the CPU at the median, in the time the CPU waits for the logits
-/// (results/rx9070xt-host.md). The same commands in the same order; the queue's writes of `head_run`
+/// (results/writing.md). The same commands in the same order; the queue's writes of `head_run`
 /// go before the best's kernels, which read none of what they write. KEYHOLE_ONE_SUBMIT=0: as
 /// before.
 fn one_submit() -> bool {
@@ -228,7 +228,7 @@ impl Qwen4 {
     /// Writes on from `token`, the last token written and not yet run: runs it and hands `pick`
     /// the logits after it; `pick` returns the token written there and whether the reply goes
     /// on past it. Without the head (`draft` 0) that is a step. With it, a pass
-    /// (docs/qwen4-mtp.md section 12): the head drafts the tokens it expects to follow
+    /// (results/drafting.md section 12): the head drafts the tokens it expects to follow
     /// (`drafts`), the model runs `token` and the drafts as one short run, each position with a
     /// step's bits while no expert moves, and `pick` is asked position by position: while its
     /// token is the draft that was run next and the reply goes on, that draft is the text and

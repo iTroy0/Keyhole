@@ -25,7 +25,7 @@ if (WINDOWS) process.env.NoDefaultCurrentDirectoryInExePath = "1";
 export const fold = p => (WINDOWS ? p.toLowerCase() : p);
 export const under = (p, dir) => fold(p) === fold(dir) || fold(p).startsWith(fold(dir).replace(/[\\/]$/, "") + path.sep);
 export const slash = p => p.replaceAll("\\", "/");
-export const file = a => String(a.file_path ?? a.path ?? ""); // the model names a file's path both ways (results/client.md)
+export const file = a => String(a.file_path ?? a.path ?? ""); // the model names a file's path both ways (results/clients.md)
 export const port = url => +(url.port || (url.protocol === "https:" ? 443 : 80));
 
 /** The engine's program: bin\keyhole-engine.exe in a release, else a clone's build of it (on Linux, without .exe). */

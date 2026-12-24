@@ -5,12 +5,12 @@
 //   node check.mjs --all            the gates of every file too, as a release needs (about 6 minutes more)
 //   node check.mjs --again [PART]   also what has passed
 //
-//   docs     the links of every page (1 s, so always)
+//   docs     the links of every page, and the reference PC's numbers in them (1 s, so always)
 //   app      the app's suites (app/tests), as many at a time as this PC has threads; without Edge or Chrome, those that
 //            need no page
 //   window   Keyhole.exe, or Keyhole on Linux, built (app/native)
 //   engine   built; its unit tests; the quick gates (engine/fixtures/gates.json)
-//   gates    every gate, only when asked for
+//   gates    every gate, only when asked for; of the engine that KEYHOLE_GATES_ENGINE names, where it is set (a release's)
 //
 // A part is known by its files' contents as git has them, those not committed too. So a branch that has passed and is
 // merged with nothing else changed is not checked again, in whichever worktree: what passed is kept in the repository's
@@ -25,12 +25,13 @@ import { take } from "./app/engine/rig.mjs";
 import { appBrowser } from "./app/host/window.mjs";
 
 const HERE = import.meta.dirname, WINDOWS = process.platform === "win32", SECONDS = 600;
-/** The app's suites, the longest first, so that none is left to run alone at the end; those that drive a page in a browser. */
-const SUITES = ["page", "app-page", "host", "app", "page-line", "cli", "look", "updates", "pane", "mcp", "tune", "models", "bench", "own", "small-pc", "shell", "opencode", "claude-tools", "skills", "side"];
+/** The app's suites, the longest first, so that none is left to run alone at the end (`cli` is, by far, on GitHub's Windows); those
+ *  that drive a page in a browser. */
+const SUITES = ["cli", "page", "app-page", "host", "app", "page-line", "look", "updates", "pane", "mcp", "tune", "models", "bench", "own", "small-pc", "shell", "opencode", "claude-tools", "skills", "side"];
 const BROWSER = ["page", "page-line", "app-page", "look", "updates", "pane", "small-pc"];
 /** Each part's files. */
 const PARTS = {
-    docs: ["*.md", "docs"],
+    docs: ["*.md", "docs", "app/numbers.json"],
     app: ["app", "chat.sh", "code.sh", "code-mcp.json", "keyhole-cli", "keyhole-cli.cmd", "engine/fixtures/qwen*"],
     window: ["app/native"],
     engine: ["engine"],
@@ -95,7 +96,7 @@ async function gates(quick) {
     // The models and the lab's files are the main checkout's: a worktree has none of its own.
     const main = shared && path.basename(shared) === ".git" ? path.dirname(shared) : HERE, models = process.env.KEYHOLE_MODELS ?? path.join(main, "models");
     const at = { "M/": models, "C/": path.join(main, "results", "cache"), "F/": path.join(HERE, "engine", "fixtures") };
-    const engine = path.join(HERE, "engine", "target", "release", WINDOWS ? "keyhole-engine.exe" : "keyhole-engine"), lacking = [];
+    const engine = process.env.KEYHOLE_GATES_ENGINE ?? path.join(HERE, "engine", "target", "release", WINDOWS ? "keyhole-engine.exe" : "keyhole-engine"), lacking = [];
     let good = true;
     for (const g of list) {
         const words = g.run.split(" ").map(w => (at[w.slice(0, 2)] ? path.join(at[w.slice(0, 2)], w.slice(2)) : w));
@@ -110,7 +111,7 @@ async function gates(quick) {
 }
 
 const DO = {
-    docs: async () => (await one("links", process.execPath, ["docs/check-links.mjs"])).ok,
+    docs: async () => (await Promise.all([one("links", process.execPath, ["docs/check-links.mjs"]), one("numbers", process.execPath, ["docs/numbers.mjs", "--check"])])).every(r => r.ok),
     app,
     window: async () => (await cargo("the window built", ["build", "--manifest-path", "app/native/Cargo.toml"])).ok,
     engine: async () => (await cargo("the engine built", ["build", "--manifest-path", "engine/Cargo.toml"])).ok && (await cargo("unit tests", ["test", "--manifest-path", "engine/Cargo.toml"])).ok && await gates(true),

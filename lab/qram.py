@@ -18,7 +18,7 @@ import sys
 import numpy as np
 
 E = 512
-VRAM = 2553  # experts beside batches of up to 1,354 at a context of 32,768 with the indexer (results/qwen.md)
+VRAM = 2553  # experts beside batches of up to 1,354 at a context of 32,768 with the indexer (results/drafting.md)
 
 
 def replay(ids, prompt, ram_size, rule, arg=0.0):

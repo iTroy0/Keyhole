@@ -471,7 +471,7 @@ impl Times {
     /// the draft steps' records of the reply just reported are let go. The running sums go on.
     /// Kept for a whole session, the samples and the records grew by some 5.5 KB a pass, and every
     /// report went over all of them before the next prompt's read, the draft steps a line each:
-    /// 3.5 million lines in a session of 70 requests (`results/qwen4-35b.md`, "A served session's
+    /// 3.5 million lines in a session of 70 requests (`results/clients.md`, "A served session's
     /// account of its runs").
     pub(super) fn forget_runs(&mut self) {
         let [passes, calls] = &mut self.fits;

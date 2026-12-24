@@ -257,14 +257,14 @@ impl std::fmt::Display for Asked {
 }
 
 /// The shapes a card takes for a file whose experts are in `kinds` ([layer]: gate, up, down): the fastest `kbench reads`
-/// found on it over unsloth's six files (results/kernels-kq.md, "A read's kernels with several rows from each fetch").
+/// found on it over unsloth's six files (results/reading.md, "A read's kernels with several rows from each fetch").
 /// AMD's, on an RX 7900 GRE. Gate and up of Q4_K and Q5_K, and Q8_0 rows of 8,192, stay as built: no shape was faster.
 /// Where gate and up are IQ4_XS the kernel as built (kquant_rows) has full columns in pieces of 2,048, and is faster there.
 /// The K-quants' fixed products of 512 to 4,096 weights a row take the experts' form, a thread a row in parts
 /// (kquant_many::dense), from its 16 positions on: us a position weighted over pieces of 64 to 1,024 (`kbench reads`), on
 /// UD-IQ4_XS's Q5_K 2.8 for 4.8 as built, on UD-Q5_K_M's Q6_K 3.1 for 5.4, on UD-IQ2_XXS's Q4_K 2.6 for 4.6, on
-/// GSQ-RCO-IQ2_S's IQ4_XS 2.8 for 9.2 (results/qwen-read.md, "Short pieces in the experts' form, and long pieces in f32").
-/// NVIDIA's, on an RTX 3090 with UD-IQ4_XS alone (results/rtx3090.md): its kernels as built are slow enough there that
+/// GSQ-RCO-IQ2_S's IQ4_XS 2.8 for 9.2 (results/reading.md, "Short pieces in the experts' form, and long pieces in f32").
+/// NVIDIA's, on an RTX 3090 with UD-IQ4_XS alone (results/cards.md): its kernels as built are slow enough there that
 /// Q5_K's 16 positions win in short pieces too; gate and up as found where they are IQ4_XS, as built elsewhere (not timed).
 pub fn of_card(vendor: u32, kinds: &[[Kq; 3]]) -> Option<String> {
     let all = |kq: Kq| !kinds.is_empty() && kinds.iter().all(|k| k[0] == kq && k[1] == kq);

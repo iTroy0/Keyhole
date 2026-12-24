@@ -227,7 +227,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 /// to CAP: CAP itself (2,048) up to a row of 64,512 blocks (some 258,000 positions), 2,032 at
 /// 262,144, 1,008 at 524,288 (a bin of more takes the way that reads the scores again). Nothing
 /// else changed: the same blocks are chosen and written in the same order (`kbench indexer`,
-/// results/kv-ram.md, "Past 262,144 in the engine").
+/// results/long-context.md, "Past 262,144 in the engine").
 const IDX_SELECT: &str = r#"
 override BUDGET: u32;
 override ROW: u32;           // blocks a row of `scores` holds, a multiple of 64

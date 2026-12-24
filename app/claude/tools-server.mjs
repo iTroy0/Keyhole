@@ -10,7 +10,7 @@
 //
 // Why `write`: --bare offers Bash, Edit and Read only, so the model wrote files through shell heredocs (51
 // Bash calls for 7 Edits in real sessions), and of 5 calls that failed by their own fault 3 were
-// those (results/client.md). Why not Claude Code's WebSearch and WebFetch: --bare leaves them out, the
+// those (results/clients.md). Why not Claude Code's WebSearch and WebFetch: --bare leaves them out, the
 // first is run by Anthropic's servers and the second asks a second model for a summary (the engine holds
 // one context).
 //
@@ -34,13 +34,13 @@ export const SERVERS = {
     files: [
         // The path and the mode are declared before the content and asked for first: a call the reply's limit cuts
         // then holds them. Claude Code sends the properties in this order and the engine declares them so; the model
-        // mostly follows (results/client.md). `cut_by_limit` is the engine's mark on such a call: by declaring it the
+        // mostly follows (results/clients.md). `cut_by_limit` is the engine's mark on such a call: by declaring it the
         // tool says that it takes one, and the engine sets it to the member that was cut (qwen.rs, `CUT`).
         { name: "write", description: "Write a text file in the working folder. Use this, not a shell command, to create a file, and to write a long file in parts (create, then append). Give path and mode before content.",
           inputSchema: { type: "object", properties: { path: { type: "string" }, mode: { type: "string", enum: ["create", "append", "replace"], description: MODES },
                                                        content: { type: "string" }, cut_by_limit: { type: "string", description: "set by the server, never by you" } }, required: ["path"] },
           // `file_path` is taken for `path`: Claude Code's own Edit and Read name it so, and the model mixed the two up
-          // in 4 of 22 calls of one session, each of which lost its content and was written again (results/client.md).
+          // in 4 of 22 calls of one session, each of which lost its content and was written again (results/clients.md).
           run: a => write(String(a.path ?? a.file_path ?? ""), String(a.content ?? ""), a.mode ?? "", String(a.cut_by_limit ?? "")) },
     ],
 };

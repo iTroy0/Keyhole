@@ -16,7 +16,7 @@ from collections import OrderedDict
 import numpy as np
 
 E = 512
-VRAM, RAM = 3021, 7201  # experts at a context of 32,768 (results/qwen.md); RAM's 20 GB
+VRAM, RAM = 3021, 7201  # experts at a context of 32,768 (results/drafting.md); RAM's 20 GB
 
 
 def trace(path):

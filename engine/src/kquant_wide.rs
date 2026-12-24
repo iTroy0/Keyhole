@@ -4,7 +4,7 @@
 //! In kquant_kernels' kernels every row's threads read the row's input themselves, thread k the 128
 //! bytes its unit of 32 weights multiplies: from a thread to the next a stride of a cache line, read
 //! anew for every row. On an RTX 3070 Laptop GPU the times of `kbench kqstep`'s shapes
-//! (results/kernels-kq.md, "On an NVIDIA card") are those reads' more than anything else's: they fit a
+//! (results/writing.md, "On an NVIDIA card") are those reads' more than anything else's: they fit a
 //! line a cycle for every eight threads, 64 of IQ4_XS's 88 us for a layer's gate and up. Here a
 //! thread takes `Wide::rows` rows at once and keeps each vec4 of input for all of them.
 //!

@@ -1,5 +1,5 @@
 """The sparse attention's chosen blocks against a cache in VRAM: what keeping a long context's old keys and values
-in RAM would fetch over the card's link (results/kv-ram.md). Counts only, no model and no GPU.
+in RAM would fetch over the card's link (results/long-context.md). Counts only, no model and no GPU.
 
     python -I lab/kvcache.py CHOICES.bin [--ring R,R,...] [--blocks B,B,...] [--policies lru,lru-ring,fifo,worth,min]
                              [--half H] [--since P] [--windows N]
@@ -24,7 +24,7 @@ area would hold it, and cut down before the next run):
 - lru-ring: lru, and a block that leaves the ring comes into the cache if it was ever chosen (a copy inside VRAM), with
   the time of its last choice.
 - fifo: the blocks that came in first leave first, whatever their hits (a ring of slots: the simplest rule on the GPU).
-- worth: the rule RAM keeps its experts by (engine/src/store.rs, results/qwen-keep.md), for blocks: each choice of a
+- worth: the rule RAM keeps its experts by (engine/src/store.rs, results/placement.md), for blocks: each choice of a
   block counts one, every count fading to half in HALF positions (--half, 400), and the blocks of least worth,
   (1 + count)^2 / (1 + positions since the last choice), leave first; blocks leaving the ring as lru-ring's.
 - min: the blocks whose next use is furthest leave first (Belady's rule, which knows the future: a bound for any

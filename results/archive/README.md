@@ -32,7 +32,7 @@ the records in general is in [../README.md](../README.md).
 | [ornith-draft.md](ornith-draft.md) | the 35B-A3B's drafting block: what it drafts, what a pass costs, what it would give |
 
 The K-quant kernels these records measured are still in the engine (they read unsloth's files of
-Qwen4-35B-A3B); their record, [../kernels-kq.md](../kernels-kq.md), stays with the current ones.
+Qwen4-35B-A3B); their record, [../writing.md](../writing.md#kernels-for-q4_k-and-q6_k), stays with the current ones.
 
 ## OLMoE-1B-7B (the first studies)
 
@@ -61,4 +61,4 @@ VORN35=$MAIN/models/Ornith-1.5-35B-A3B-GGUF/mmproj-Ornith-1.5-35B-BF16.gguf   # 
 
 | file | what it holds |
 |---|---|
-| [now-qwen4-35b-to-0.1.7.md](now-qwen4-35b-to-0.1.7.md) | the Qwen4-35B-A3B section of [../now.md](../now.md) as it stood on 2026-12-10: the rounds of 2026-12-05 to 2026-12-10, each with its builds and tables |
+| [now-qwen4-35b-to-0.1.7.md](now-qwen4-35b-to-0.1.7.md) | the Qwen4-35B-A3B section of [../../docs/benchmarks.md](../../docs/benchmarks.md) as it stood on 2026-12-10: the rounds of 2026-12-05 to 2026-12-10, each with its builds and tables |

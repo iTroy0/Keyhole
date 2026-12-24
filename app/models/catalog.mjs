@@ -1,11 +1,11 @@
 // The models the app knows: each model, then its files by their published names, and the modes each file runs in.
 // A file is one entry however many shards it has; each shard has its path in the repository (`at`), its size and its
 // SHA-256 (the hub's LFS record, checked at each download: decisions of 2026-11-25 to 2026-12-05, docs/setup.md,
-// results/quants.md). A shard two files share (a second part that is the n-gram table alone) is fetched once and the
+// results/files.md). A shard two files share (a second part that is the n-gram table alone) is fetched once and the
 // other file's name is a hard link to it (download.mjs). A file made on this PC from another (`made`, the words that
 // follow "it is") is not downloaded: the engine makes it from the file `from` by its `recipe` (`keyhole-engine make`,
 // app/models/make.mjs), byte for byte as llama.cpp's llama-quantize (b12977) made it here, and its shards' SHA-256 are
-// those files' (results/made-files.md); a shard of it that another file has (`from`'s second part) is linked, not
+// those files' (results/files.md); a shard of it that another file has (`from`'s second part) is linked, not
 // written. The Models screen says how it is made (`how`). An extra's `about` is what it gives, its `lack` what a start
 // without it lacks. A model whose starts use another's extras names that model (`uses`). A file the engine is not yet
 // checked on (`checking`) is shown greyed, and neither downloaded nor started. A file or mode for experiments (`more`) is
@@ -13,14 +13,14 @@
 // runs too: the app reads such a file once to learn which release it is (download.mjs), and offers the newer one over
 // it, with the file's `news` (what the newer release gives). The models are in the order the screens list them.
 //
-// Each file's `quant` is one line of what its weights are packed in, by the files' headers (results/quants.md,
+// Each file's `quant` is one line of what its weights are packed in, by the files' headers (results/files.md,
 // docs/qwen4-35b.md); `kind` is the engine's flags for it (app/engine/modes.mjs); `fit` the figures this PC's defaults
 // are reckoned from (app/fit.mjs): its experts, the bytes a slot of VRAM or RAM takes for one (the largest expert's),
 // the experts the records' loads held in VRAM on a 16 GB card at a context of 32,768 (of a file whose every expert that
 // card held, `room` beside it: how many its VRAM had the room for, a full context's keys in theirs, since the file's own count
-// says nothing of what was left; results/quants.md, "RAM where VRAM holds every expert"), and its distance from the
-// 8-bit file of its own model (the KL on the code reply, results/quants.md; 0 for an 8-bit file itself), and `tps` the tok/s it wrote the IQ4_NL-experts file's own
-// reply at, each file following that reply with the 4-bit word's settings (results/quants.md, "The CPU's experts of
+// says nothing of what was left; results/placement.md, "RAM where VRAM holds every expert"), and its distance from the
+// 8-bit file of its own model (the KL on the code reply, results/files.md; 0 for an 8-bit file itself), and `tps` the tok/s it wrote the IQ4_NL-experts file's own
+// reply at, each file following that reply with the 4-bit word's settings (results/archive/writing-history.md, "The CPU's experts of
 // several inputs, and an AVX2 path", the latest such table). A file's `ram` is its word's RAM in chat.sh where it is not its kind's. Each mode is a word of
 // chat.sh's. A file with a packing under 4 bits has layers whose experts differ in size: it names the bytes one takes
 // in VRAM on average (`mean`; VRAM's slots are each layer's own) and what an expert of each layer takes in RAM (`sizes`:
@@ -33,13 +33,13 @@ const UNSLOTH = { repo: "unsloth/Qwen4-35B-A3B-GGUF", revision: "85a51187d937d87
 /** The drafting head's release of 2026-12-07 (unsloth's "Official Qwen4 MTP update"): the file's name and size are the
  *  same, its bytes not. That revision's model files differ from the ones above only in the drafting head built into
  *  them (their header and every other tensor are the same bytes), which the engine does not read: it drafts with this
- *  file. So the model files stay at the revision above (results/qwen4-35b.md, "The drafting head of 2026-12-07"). */
+ *  file. So the model files stay at the revision above (results/drafting.md, "The drafting head of 2026-12-07"). */
 const UNSLOTH_HEAD = { ...UNSLOTH, revision: "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c" };
 const HEAD_NEWS = "A newer drafting head is out (unsloth's, of 7 December): replies come 7 to 14% faster";
 /** unsloth's files under 4 bits, at the revision of its repository their bytes were checked at: each in its folder there, in two parts as
  *  the others, the second UD-IQ4_XS's n-gram table byte for byte. */
 const UNSLOTH_LOW = { ...UNSLOTH, revision: "3260a77d6f04ad2a5b227b1915b6a1d148140fad" };
-/** ISTA-DASLab's GSQ-RCO files of Qwen4-35B-A3B at the revision they were read at (results/quants.md, "The files with
+/** ISTA-DASLab's GSQ-RCO files of Qwen4-35B-A3B at the revision they were read at (results/files.md, "The files with
  *  packings under 4 bits"), and a build of them: its first part at the repository's root, and as its second the n-gram table in Q8_0
  *  that the repository keeps once for every build (`ngram/`), which is the stock 8-bit file's second part byte for byte. */
 const GSQ = { repo: "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", revision: "38e9fe264223145a2c0b52e77d569da0a1161e9f" };
@@ -48,7 +48,7 @@ const gsq = (name, size, sum) => [{ name: `Qwen4-35B-A3B-GSQ-RCO-${name}-00001-o
 const N35 = 40 * 256, NFLASH = 48 * 512;
 /** A file of unsloth's Qwen4-35B-A3B repository in two parts, in its folder there. */
 const ud = (name, sizes, sums) => sizes.map((size, i) => ({ name: `Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, at: `${name}/Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, size, sha256: sums[i] }));
-/** ukisai's Swift-Qwen4-35B-A3B at its revision of 2026-12-18 (results/swift.md), and a file of it in two parts, in its
+/** ukisai's Swift-Qwen4-35B-A3B at its revision of 2026-12-18 (results/quality.md), and a file of it in two parts, in its
  *  folder there, named as unsloth's are without their "UD-". */
 const SWIFT = { repo: "ukisai/Swift-Qwen4-35B-A3B-GGUF", revision: "13978aa0c053a7fc10fd10b8e68daf6bb4627f10" };
 const sw = (name, sizes, sums) => sizes.map((size, i) => ({ name: `Swift-Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, at: `${name}/Swift-Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, size, sha256: sums[i] }));
@@ -96,7 +96,7 @@ export const MODELS = [
                 shards: [{ name: "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL-00001-of-00002.gguf", size: 21723963232, sha256: "216a378946c5bd49c14f0da25df02e9c0d517d7b6b2e49779d7366453b8ad145" },
                     { name: "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL-00002-of-00002.gguf", size: 21760487616, sha256: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e" }],
                 modes: [EXACT("qwen4-35b-q4")], fit: { experts: N35, slot: 1769472, vram: 5400, kl: 1.37e-2, tps: 133.87 } },
-                        // unsloth's XL files (results/quants.md, "The XL files"): each second part is the same bytes as another file's.
+                        // unsloth's XL files (results/files.md, "The XL files"): each second part is the same bytes as another file's.
             { id: "Qwen4-35B-A3B-UD-Q4_K_XL", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH, kind: "q35-4bit", ram: 16, quant: "experts Q4_K, Q5_K and Q6_K by layer, the rest Q8_0",
                 shards: ud("UD-Q4_K_XL", [24719106144, 11520258240], ["c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
                 modes: [EXACT("qwen4-35b-q4kxl")], fit: { experts: N35, slot: 2314240, vram: 4411, kl: 9.44e-3, tps: 119.24 } },
@@ -106,7 +106,7 @@ export const MODELS = [
             { id: "Qwen4-35B-A3B-UD-Q6_K_XL", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH, kind: "q35-4bit", ram: 17, quant: "experts Q6_K, the rest Q8_0",
                 shards: ud("UD-Q6_K_XL", [30450999392, 21760487616], ["078773c03d4bbedf5461189204de507bb064c3b6e4cfab6b5b3a24a6d53e7b8d", "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"]),
                 modes: [EXACT("qwen4-35b-q6kxl")], fit: { experts: N35, slot: 2592768, vram: 3885, kl: 5.38e-3, tps: 103.76 } },
-            // unsloth's files under 4 bits (results/quants.md, "The files with packings under 4 bits"): smaller, and further from the 8-bit file. For a
+            // unsloth's files under 4 bits (results/files.md, "The files with packings under 4 bits"): smaller, and further from the 8-bit file. For a
             // PC whose VRAM and RAM do not hold a 4-bit file's experts (`low`: app/fit.mjs's tags go to such a file only where no
             // other fits). Each second part is UD-IQ4_XS's.
             { id: "Qwen4-35B-A3B-UD-Q3_K_XL", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH_LOW, kind: "q35-4bit", low: true, quant: "experts IQ3_S, IQ4_XS and Q4_K, the rest Q8_0",
@@ -188,7 +188,7 @@ export const MODELS = [
         extras: [], uses: "qwen4-35b",
         files: [
             // ukisai's files are unsloth's recipes (the same tensors, of the same packings and shapes, by their headers; so
-            // the same figures and the same flags as the stock word of each: results/swift.md), and each second part, the
+            // the same figures and the same flags as the stock word of each: results/quality.md), and each second part, the
             // n-gram table, is the stock file's of the same quant byte for byte: one of the two is a hard link to the other
             // (download.mjs). In the stock card's order, without the IQ4_NL-experts file made on this PC; the 8-bit file in
             // exact mode alone, as the uncensored copy's is.
@@ -254,7 +254,7 @@ export const STARTS = FILES.flatMap(f => (f.checking ? [] : f.modes.map(mode => 
  *  ten attention layers' keys and values would take 10.7 GB of VRAM in 32 bits, more than its weights leave of a 16 GB
  *  card, so they are filed in 16 bits there (app/engine/modes.mjs). Its exact modes of the files in 4 to 6 bits take
  *  524,288: past 262,144 the keys no longer fit VRAM even in 16 bits, and the old ones go to RAM (KEYHOLE_KVRAM, exact;
- *  9.06 GB of the RAM for experts at 524,288; results/kv-ram.md, "Past 262,144 in the engine"). Not the 8-bit files,
+ *  9.06 GB of the RAM for experts at 524,288; results/long-context.md, "Past 262,144 in the engine"). Not the 8-bit files,
  *  whose experts the drive serves in part already, and not the never-waiting mode, not tried with the old keys in RAM.
  *  Flash-Next's modes take 131,072. */
 export const longest = (file, mode) => (file.kind === "q35-4bit" && mode.name === "Exact" ? 524288 : file.kind.startsWith("q35") ? 262144 : 131072);

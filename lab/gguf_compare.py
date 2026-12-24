@@ -1,5 +1,5 @@
 """Two GGUF files' headers side by side: their tensors and their settings. Header only, from the first bytes of each file,
-so that a file on a server can be compared from a range request of its first megabytes (results/swift.md, "The headers").
+so that a file on a server can be compared from a range request of its first megabytes (results/files.md, "The headers").
 
     python -I lab/gguf_compare.py size FILE       how many bytes the header takes (to the start of the tensors' data)
     python -I lab/gguf_compare.py compare A B     each tensor's name, packing and shape, of A against B; whether the

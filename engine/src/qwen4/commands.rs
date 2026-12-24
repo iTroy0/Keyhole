@@ -332,7 +332,7 @@ fn hold(args: &[String], m: &mut Qwen4, reference: &Reference) -> io::Result<()>
 }
 
 /// The head alone against the lab's reference of it, as `verify` holds the model against its
-/// own (docs/qwen4-mtp.md section 11). CHECK.bin (`python lab/qwen4_mtp.py check`): eight u32
+/// own (results/drafting.md section 11). CHECK.bin (`python lab/qwen4_mtp.py check`): eight u32
 /// (rows, steps, streams, width, vocabulary, tokens kept, experts used, the first written
 /// row); the rows' tokens; for every row the model's residual the head reads there (f32,
 /// [4][width]) and the model's two most likely tokens with their log-probabilities; then for

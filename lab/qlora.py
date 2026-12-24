@@ -1,5 +1,5 @@
 """A LoRA adapter merged into Qwen3.8-Flash-Next's tensors outside the engine: the reference for KEYHOLE_LORA
-(engine/src/lora.rs; results/qwen-lora.md).
+(engine/src/lora.rs; results/files.md).
 
 For each tensor W the adapter names (NAME.lora_a, NAME.lora_b; llama.cpp's GGUF format for adapters), W' = W +
 (alpha / rank) * B A, as llama.cpp applies an adapter, and put back into W's own packing as ggml rounds: Q8_0 by

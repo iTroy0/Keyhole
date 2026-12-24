@@ -2,7 +2,7 @@
 one (A, a system text of 60,000 characters of this repository's documents and a question of 3,000 more each turn) and a
 short one (B, another system text) between every two of A's, A B A B ... six times each; each request's seconds at the
 client, the prompt's tokens and those the engine kept, what it wrote (to compare two runs), and the total
-(results/park.md).
+(results/long-context.md).
 
     python -I lab/interleave.py PORT OUT.json [A|B|twos|heads]    # from the repository's root, an engine serving on PORT
 

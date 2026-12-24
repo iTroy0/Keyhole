@@ -170,7 +170,7 @@ const NL_LEVELS: &str = "array<f32, 16>(-127.0, -104.0, -83.0, -65.0, -49.0, -35
 /// from 2.28 and 2.27 ms to 2.01 and 2.04 a step, and from 3.65 and 3.69 to 3.12 and 3.13 a run of
 /// 4 (the table written by 16 threads at once: 2.05 and 2.02, 3.08 and 3.01; in another job a run
 /// of 2 2.62 to 2.37 and 2.38). On the engine the passes took as long: there the GPU waits for the
-/// CPU's sums after these kernels (results/qwen-kernels.md). (Without a table, each level computed
+/// CPU's sums after these kernels (results/writing.md). (Without a table, each level computed
 /// from its code, the driver asked for the weights a few at a time and the kernel was no faster.)
 /// The kernel's main must be declared as the products' and the experts' kernels declare it, with
 /// 64 threads or more.
@@ -232,7 +232,7 @@ const IQ4_SHORT: [&str; 3] = [
 /// position's fused multiply-add in Q8_WALK's and IQ4_WALK's order, so every position gets the
 /// step's bits (`kbench rewrites products`). Used for runs of 2: at Qwen4-35B-A3B's shapes kbench
 /// took a run of 2's layers up to their picks from 8.02 to 7.62 ms. A run of 4 so took 9.52 for
-/// 9.09 and its shared expert 4.06 for 3.74 (results/qwen-kernels.md, "Qwen4-35B-A3B's shapes"),
+/// 9.09 and its shared expert 4.06 for 3.74 (results/archive/writing-history.md, "Qwen4-35B-A3B's shapes"),
 /// so runs of 4 keep Q8_WALK and IQ4_WALK, but for the products of few rows (`ahead`, qwen4.rs
 /// AHEAD_ROWS: the mixers' down products of 260 rows, where a run of 4's layers up to their picks
 /// took 8.49 and 8.38 ms for 8.65 and 8.64; the twentieth pass).

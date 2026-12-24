@@ -93,7 +93,7 @@ The engine keeps the context of the last request and runs only what follows the 
 it ([architecture.md](architecture.md), "Only what is new is read"). A program that sends requests of another prompt
 between its conversation's own (a title for the chat, a summary, a helper's conversation of its own), or two programs
 at once, make the engine read a conversation again from where the two differ: at some 1,000 to 1,300 tokens a second
-on the reference PC ([results/now.md](../results/now.md)), a conversation of 50,000 tokens takes 40 to 50 s.
+on the reference PC ([docs/benchmarks.md](benchmarks.md)), a conversation of 50,000 tokens takes 40 to 50 s.
 `KEYHOLE_PARK=N` keeps up to N other conversations in RAM and puts each back when it comes again, in about a second
 ([setup.md](setup.md)). The launchers and the app set `KEYHOLE_PARK=2` for the exact modes where it can park
 (`KEYHOLE_PARK=0` under the app's "Further switches" turns it off); it parks none in
@@ -369,7 +369,7 @@ judging, with the first in its `first`. A stop during it changes nothing, as at 
 
 `--forget` gives `done` alone, with `state` `forgotten`; where the tune file did not read, its `said` says that it was
 kept as `tune.json.bad` and written anew, every tune in it gone. A run on the reference PC, its progress cut to the first and last
-lines, is in [results/tune.md](../results/tune.md).
+lines, is in [results/tune.md](../results/tune.md#tune-for-this-card-keyhole-engine-tune-on-the-reference-pc).
 
 ## The progress of an update, as JSON lines
 
@@ -417,7 +417,7 @@ These lines are of a copy of 0.1.24's folder that said it was 0.1.23, updated fr
 ## What was checked
 
 The settings are those each program's own documentation gives (read in December 2026), and `code.sh`'s for Claude
-Code, whose sessions on the engine are recorded in [results/client.md](../results/client.md). VS Code's
+Code, whose sessions on the engine are recorded in [results/clients.md](../results/clients.md#what-a-coding-client-asks-of-the-engine). VS Code's
 gateway was run against the engine by a user, who found that the engine's `GET /v1/models` lacked the context's length
 under the names it reads; it gives them since. OpenCode's settings as Keyhole writes them were checked against
 OpenCode 2.5.1's source (how it finds its files and reads a version 1 provider), and the writing and Undo by

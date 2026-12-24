@@ -1,5 +1,5 @@
 //! The GPU computing a share of a layer's experts in RAM, reading their weights over the card's
-//! link, while the CPU computes the rest from the store's RAM (results/qwen-kernels.md, "RAM
+//! link, while the CPU computes the rest from the store's RAM (results/writing.md, "RAM
 //! that the GPU can read by itself").
 //!
 //!   kbench ramgpu MODEL [GB] [RUNS] [direct|gather] [PARTS]   PARTS: which of the parts below, as digits (1234)

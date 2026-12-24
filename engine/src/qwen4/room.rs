@@ -380,7 +380,7 @@ impl Qwen4 {
         self.lent_right();
         // What RAM gave up for the slots' leavers is read again into the places the comers left,
         // behind the reply's own reads (`prefetch`), so that VRAM and RAM soon hold what they held
-        // (113 to 131 experts, there within 1 to 3 tokens: results/qwen-read.md, "The refill that
+        // (113 to 131 experts, there within 1 to 3 tokens: results/archive/reading-history.md, "The refill that
         // leaves RAM whole"). `lent_reads` says when they are all there.
         let back: Vec<u32> = std::mem::take(&mut self.lend.as_mut().expect("lent").given).into_iter().filter(|&id| self.slot[id as usize] == NONE && !self.store.holds(id)).collect();
         self.store.prefetch(&back)?;

@@ -37,15 +37,15 @@ Other setups may work and are not verified.
 
 | What | The project's PC ([results/rig.json](../results/rig.json)) | Also run on |
 |---|---|---|
-| GPU | AMD Radeon RX 7900 GRE, 16 GB, through Vulkan (no CUDA), driver Adrenalin 26.11.2. In the BIOS, set the PCIe x16 slot to Gen4, not Auto (step 8). | An RX 9070 XT (RDNA4, drivers 32.0.31044.16 and 32.0.32029.2010), whose driver computes some kernels' arrays wrong: the engine finds that at its start and compiles their loops written out ([results/rx9070xt.md](../results/rx9070xt.md)). |
-| CPU | x86-64 with AVX2, FMA and F16C at least. AVX-512 (F and BW) is used where the processor has it; forced onto the AVX2 path, the project's PC wrote 3 to 5% slower, with the same bits ([results/avx2.md](../results/avx2.md)). Without AVX2 the CPU's kernels run in plain code, far slower. The project's PC: Ryzen 7 7800X3D. | A Ryzen 9 5900X (AVX2, no AVX-512). |
+| GPU | AMD Radeon RX 7900 GRE, 16 GB, through Vulkan (no CUDA), driver Adrenalin 26.11.2. In the BIOS, set the PCIe x16 slot to Gen4, not Auto (step 8). | An RX 9070 XT (RDNA4, drivers 32.0.31044.16 and 32.0.32029.2010), whose driver computes some kernels' arrays wrong: the engine finds that at its start and compiles their loops written out ([results/cards.md](../results/cards.md#a-second-pc-rx-9070-xt-rdna4-and-ryzen-9-5900x-no-avx-512)). |
+| CPU | x86-64 with AVX2, FMA and F16C at least. AVX-512 (F and BW) is used where the processor has it; forced onto the AVX2 path, the project's PC wrote 3 to 5% slower, with the same bits ([results/cards.md](../results/cards.md#the-cpus-kernels-with-avx2-the-same-bits-3-to-5-slower-on-the-reference-pc)). Without AVX2 the CPU's kernels run in plain code, far slower. The project's PC: Ryzen 7 7800X3D. | A Ryzen 9 5900X (AVX2, no AVX-512). |
 | RAM | 32 GB. The engine locks 16 to 24 GB of it for experts, by file (step 7). | 32 GB of DDR4. |
 | Drive | An NVMe SSD with room for the model files (step 4). Flash-Next's speed follows the drive's: the project's drive reads its file at 6.2 to 6.6 GB/s when the file is new (step 4). | |
 | Windows | Windows 11. No step needs admin rights. | |
 | Git for Windows | Its bash runs the scripts, the model's commands in the app, and Claude Code's launcher; the scripts also use its `cygpath`, and the checks below its `stat`. | |
 | Rust | The stable toolchain for `x86_64-pc-windows-msvc`, with Visual Studio's C++ build tools to link. | |
 | Node.js | 18.17 or newer on the PATH for `Keyhole.cmd`: it runs the app's host (`app/main.mjs`) and the tools' server for Claude Code (`app/claude/tools-server.mjs`). The app was run with 26.13 (`app/checks.mjs`). | |
-| Claude Code | Only if it is the client you want (the app's chat needs none): `claude` on the PATH. `code.sh` starts it with `--bare --model keyhole --strict-mcp-config --mcp-config --settings --append-system-prompt --effort`. Recorded with 2.1.332 (`results/client.md`). | |
+| Claude Code | Only if it is the client you want (the app's chat needs none): `claude` on the PATH. `code.sh` starts it with `--bare --model keyhole --strict-mcp-config --mcp-config --settings --append-system-prompt --effort`. Recorded with 2.1.332 (`results/clients.md`). | |
 | PowerShell 7 | Only for the app in an Edge window (`Keyhole.cmd` where `Keyhole.exe` is not built): its folder and file dialogs open through `pwsh`. | |
 | Python 3.12 | Through the `py` launcher, for the by-hand download in step 4 and the files of step 6; not for the release or the app's downloads. | |
 
@@ -94,7 +94,7 @@ another there. What follows is the same set by hand.
 
 Each file is a launcher word ([modes.md](modes.md), "Qwen4-35B-A3B's words, by file"). The sizes and revisions are the
 catalog's; each file's SHA-256 is in the catalog, in [qwen4-35b.md](qwen4-35b.md), section 1, and in
-[results/quants.md](../results/quants.md), "The files". The warm-up file is in the repository
+[results/files.md](../results/files.md#the-files), "The files". The warm-up file is in the repository
 (`engine/fixtures/qwen4-35b-warm-wiki-1200.bin`).
 
 | Folder in `models/` | File | Repository | Words |
@@ -118,7 +118,7 @@ keyhole-engine make uncensored-iq4nl Qwen4-35B-A3B-Uncensored-Q8_0.gguf Qwen4-35
 (`engine/target/release/keyhole-engine.exe` in a clone, `bin/keyhole-engine.exe` in the release). Each writes its
 file as NAME.part, which takes the file's name once it is whole, and the same bytes as llama.cpp's `llama-quantize`
 (b12977) made from the same file, in 0.85 s, 33 s and 49 s on the project's
-PC ([results/made-files.md](../results/made-files.md); the llama-quantize commands are in [qwen4-35b.md](qwen4-35b.md),
+PC ([results/files.md](../results/files.md#the-model-files-made-on-this-pc-the-engines-make-against-llama-quantizes-files); the llama-quantize commands are in [qwen4-35b.md](qwen4-35b.md),
 sections 9 and 10). The 4-bit-experts file's second part is the 8-bit file's second part, byte for byte: the app
 links it; by hand, link it (`mklink /H`) or copy it under its name. The head's 4-bit copy is optional: where it is
 there, the 4- to 6-bit words draft with it (a draft step 1.0 to 1.2 ms for 1.7, and 385 experts more in VRAM;
@@ -127,7 +127,7 @@ there, the 4- to 6-bit words draft with it (a draft step 1.0 to 1.2 ms for 1.7, 
 ### Qwen3.8-Flash-Next, for the `qwen` words
 
 The files come from `ggml-org/Qwen3.8-Flash-Next-GGUF` at revision `a3e717e66206`; the command is the one in
-`results/models.md`:
+`results/files.md`:
 
 ```
 .venv/Scripts/hf download ggml-org/Qwen3.8-Flash-Next-GGUF mmproj-Qwen3.8-Flash-Next-Q8_0.gguf mtp-Qwen3.8-Flash-Next-Q4_0.gguf Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf Qwen3.8-Flash-Next-IQ4_NL-00002-of-00002.gguf --local-dir models/Qwen3.8-Flash-Next-GGUF
@@ -152,7 +152,7 @@ Flash-Next reads experts from the drive as it writes, so its speed follows the r
 matrices of its file, and on the project's drive a file that has aged reads slower. The file as downloaded gave 3.4 to
 3.6 GB/s, a copy written in one go, in order, 6.6; with the copy in its place the code prompt read at 145 to 147 tok/s
 where it read at 85 to 93, the reply never waiting wrote 48 tok/s where it wrote 43 to 46, and exact mode 31 where it
-wrote 21. The bytes are the same, so the output is ([results/qwen-read.md](../results/qwen-read.md), "A fresh copy",
+wrote 21. The bytes are the same, so the output is ([results/placement.md](../results/placement.md#a-fresh-copy), "A fresh copy",
 "The file written anew" and "The other large files"). It takes the file's size in free space while both exist.
 
 ```
@@ -168,7 +168,7 @@ that the name holds a whole file at every moment; a copy that differs is deleted
 `bash refresh.sh WORD --delete-old` deletes `NAME.as-downloaded` once the copy has the name.
 
 The step may need repeating after some days: the file read 6.3 GB/s just after it was written again and 5.1 a day or
-two later ([results/now.md](../results/now.md)). Every load says the rate the drive gave it (`the drive: ... GB/s`),
+two later ([docs/benchmarks.md](benchmarks.md)). Every load says the rate the drive gave it (`the drive: ... GB/s`),
 and the app's Engine screen shows it ([app.md](app.md)); `KEYHOLE_SSD_LOG=FILE` with
 `python -I ssdprobe/ssdlog.py FILE` says more of a run.
 
@@ -214,7 +214,7 @@ there (the same bytes; `results/cache/` is ignored by git). How the first one wa
 ### The lighter weights for `qwen-lean`: `results/cache/qwen-lossy/iq4-finer`
 
 `qwen-lean` is a word of `chat.sh` only; the app does not offer it, nor `qwen-fixed8` below. These are IQ4_NL copies
-of two attention projections, made from the model file on the CPU in two steps (`results/qwen-lossy.md`). First `iq4`,
+of two attention projections, made from the model file on the CPU in two steps (`results/quality.md`). First `iq4`,
 the copies of all fixed tensors; run it until it says `done` (on the project's PC, three runs):
 
 ```
@@ -240,7 +240,7 @@ attn_q in IQ4_NL in 33 of 48 layers, from results/cache/qwen-lossy/iq4-finer`.
 ### The 8-bit file's always-used tensors for `qwen-fixed8`: `results/cache/qwen-fixed8/`
 
 The 100 tensors every token uses that the 4-bit file holds in 4 bits, as the 8-bit file holds them, in a file of their
-own (`results/qwen-mixed.md`). Take just those bytes from the publisher's 8-bit file at the revision of step 4
+own (`results/files.md`). Take just those bytes from the publisher's 8-bit file at the revision of step 4
 (378,232,832 bytes in 51 HTTP range requests, at most 40 MB/s unless `RATE=` in MB/s says otherwise; it sends nothing
 but the file's address and the ranges), or copy them out of the 8-bit file on disk:
 
@@ -310,7 +310,7 @@ first group from its settings, and a terminal can set any.
 |---|---|---|---|
 | `KEYHOLE_CTX` | `chat.sh`, the app | the context; 262,144 only for the Qwen4-35B-A3B words, 524,288 in the app only for their exact words of the files in 4 to 6 bits | `chat.sh` 32,768; the app's "auto" (below) |
 | `KEYHOLE_MODELS` | `chat.sh`, the app | the folder that holds the model folders | `models/` beside the scripts |
-| `KEYHOLE_RAM_GB` | `chat.sh`, the app | the RAM locked for experts, in GB (`--ram-gb`): the most, where VRAM turns out to hold every expert ("The log says `RAM: VRAM holds every expert`", below) | `chat.sh`: 24; 16 for the 4- to 6-bit Qwen4-35B-A3B words, 17 for `qwen4-35b-q5kxl` and `qwen4-35b-q6kxl`, 21 for `qwen4-35b-q4km` and `qwen4-35b-q4kxl` past a context of 131,072 (results/quants.md, "The XL files" and "A context of 262,144 with 16-bit keys"). The app: what it reckons for this PC ([app.md](app.md), "Defaults from this PC") |
+| `KEYHOLE_RAM_GB` | `chat.sh`, the app | the RAM locked for experts, in GB (`--ram-gb`): the most, where VRAM turns out to hold every expert ("The log says `RAM: VRAM holds every expert`", below) | `chat.sh`: 24; 16 for the 4- to 6-bit Qwen4-35B-A3B words, 17 for `qwen4-35b-q5kxl` and `qwen4-35b-q6kxl`, 21 for `qwen4-35b-q4km` and `qwen4-35b-q4kxl` past a context of 131,072 (results/files.md, "The XL files" and "A context of 262,144 with 16-bit keys"). The app: what it reckons for this PC ([app.md](app.md), "Defaults from this PC") |
 | `KEYHOLE_RAM_ROOMS=1` | `chat.sh`, the app | for a file with packings under 4 bits (the GSQ-RCO builds, UD-Q3_K_XL, UD-Q2_K_XL, UD-IQ2_XXS): RAM keeps each expert at its own size, and holds up to a half more of them; the first read after a load is slower ([quants.md](quants.md), "The files with packings under 4 bits") | `chat.sh`: whole slots; the app and `keyhole-cli` set it where whole slots of the start's RAM would not hold the experts VRAM lacks |
 | `KEYHOLE_HEAD=0` | `chat.sh`, the app | no drafting head: its VRAM goes to experts; exact modes write the same text slower | with it, where its file is |
 | `KEYHOLE_VISION=0` | `chat.sh`, the app | served without the vision file: no pictures | with it, where its file is |
@@ -323,14 +323,14 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_LAN_AT` | the engine (`engine serve`), with `KEYHOLE_LAN_KEY` | this PC's addresses, separated by commas, that the network's other devices are let in on; a connection to another of its addresses is closed unread. The app sets it to the addresses of the home or office network, and gives the engine the new ones as they change ([other-tools.md](other-tools.md), "Which of this PC's addresses") | unset: every address of the PC |
 | `KEYHOLE_SHED` | `code.sh`, the app | the mark in tokens from which stale steps of a session's history leave the prompt (`engine serve --shed`); `0`: none | `0` |
 | `KEYHOLE_SHED_WHOLE` | `code.sh`, the app | how many of a session's last steps a shed leaves whole at most | 2; 4 at a context of 131,072 or more |
-| `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; with `KEYHOLE_KVRAM` (the exact Qwen4-35B-A3B words turn it on past a context of 131,072) its VRAM cache's slots and its RAM pools' blocks too; not with `--shed` or the never-waiting mode; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)). The launchers and the app set `2` for the exact words where nothing is shed; `0`: none | none in the engine alone: a second conversation overwrites the first's positions |
+| `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; with `KEYHOLE_KVRAM` (the exact Qwen4-35B-A3B words turn it on past a context of 131,072) its VRAM cache's slots and its RAM pools' blocks too; not with `--shed` or the never-waiting mode; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/long-context.md](../results/long-context.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone)). The launchers and the app set `2` for the exact words where nothing is shed; `0`: none | none in the engine alone: a second conversation overwrites the first's positions |
 | `KEYHOLE_PARK_GB` | the engine | the most RAM all parked contexts take together, in GB | 8 |
-| `KEYHOLE_SAVED` | the engine (`engine serve`) | a folder in which what the engine has read of each long chat is kept, so that it goes on after a new start without being read again, the same bits ([results/saved.md](../results/saved.md)); for requests that name their chat (`keyhole_chat`, [other-tools.md](other-tools.md)), not with `--shed` or the never-waiting mode. The app sets it, with its setting **Keep long chats ready** ([app.md](app.md), "Long chats kept ready") | none is kept |
+| `KEYHOLE_SAVED` | the engine (`engine serve`) | a folder in which what the engine has read of each long chat is kept, so that it goes on after a new start without being read again, the same bits ([results/long-context.md](../results/long-context.md#chats-kept-on-the-drive-keyhole_saveddir-off-unless-set)); for requests that name their chat (`keyhole_chat`, [other-tools.md](other-tools.md)), not with `--shed` or the never-waiting mode. The app sets it, with its setting **Keep long chats ready** ([app.md](app.md), "Long chats kept ready") | none is kept |
 | `KEYHOLE_SAVED_GB` | the engine, with `KEYHOLE_SAVED` | the most those chats take together, in GB; the ones used longest ago leave first. `0`: none is kept until `POST /keyhole/saved {"gb": N}` says otherwise | 20 |
 | `KEYHOLE_SAMPLING` | the engine (`engine serve`) | `model`: every request drawn at the model file's temperature, top_p and top_k, whatever it asks (the log says what a request asked for where it differs); `request`: as the request asks. A client that asks for nearly the most likely token at every step, as VS Code's Copilot does, makes a thinking model repeat itself without end ([other-tools.md](other-tools.md)) | `request` (the app and `chat.sh`: `model`) |
 | `KEYHOLE_HEAD_ROOM` | the engine, the app's further switches | `1`: the drafting head's keys and values, made for the whole context, share their two buffers with the experts of a few layers, those with fewest in VRAM, in what the context has not reached; they leave as it fills them (some 180 more experts in VRAM at the start of a context, none at a full one); the same bits for the same experts. Not on a file whose experts differ in size by layer, with `KEYHOLE_LEND`, or with the moves packed straight into VRAM (`KEYHOLE_BAR`); the load says why | the head's buffers hold its keys and values alone |
-| `KEYHOLE_HEAD_SEEN` | the engine, the launchers, the app's further switches | `N`: beside `KEYHOLE_HEAD_LIST`, the drafting head's list also takes each token the context comes to hold, up to N of them (4,096 holds a long session's), so that a reply's rarer tokens, mostly ones its context already holds, are drafted too, and a shorter list drafts what a longer one does; the same text, since the model checks every draft. The launchers set 4,096 beside a list of 32,768 for the exact words of Qwen4-35B-A3B's files in 4 to 6 bits (the table below): 1.5% more written on the code reply and 2.4% deep in a long session, one text written again; `0` there keeps the list of 65,536 alone. 286 MB of RAM for the head's output matrix as its file has it ([results/qwen4-35b.md](../results/qwen4-35b.md), "The drafting head's list with the tokens the context holds") | the list alone |
-| `KEYHOLE_BALANCE_PRICES` | the engine | `CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP,LAID,BESIDE]` in ms: the prices by which a long read balances its experts between the CPU and the GPU, for the PC it runs on; with `KEYHOLE_TIMES=1` each piece prints what it priced beside what the CPU measured, to fit them by ([results/vram-scratch-balance.md](../results/vram-scratch-balance.md)) | the reference PC's |
+| `KEYHOLE_HEAD_SEEN` | the engine, the launchers, the app's further switches | `N`: beside `KEYHOLE_HEAD_LIST`, the drafting head's list also takes each token the context comes to hold, up to N of them (4,096 holds a long session's), so that a reply's rarer tokens, mostly ones its context already holds, are drafted too, and a shorter list drafts what a longer one does; the same text, since the model checks every draft. The launchers set 4,096 beside a list of 32,768 for the exact words of Qwen4-35B-A3B's files in 4 to 6 bits (the table below): 1.5% more written on the code reply and 2.4% deep in a long session, one text written again; `0` there keeps the list of 65,536 alone. 286 MB of RAM for the head's output matrix as its file has it ([results/drafting.md](../results/drafting.md#the-drafting-heads-list-with-the-tokens-the-context-holds-keyhole_head_seen-2026-12-15-off-unless-set), "The drafting head's list with the tokens the context holds") | the list alone |
+| `KEYHOLE_BALANCE_PRICES` | the engine | `CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP,LAID,BESIDE]` in ms: the prices by which a long read balances its experts between the CPU and the GPU, for the PC it runs on; with `KEYHOLE_TIMES=1` each piece prints what it priced beside what the CPU measured, to fit them by ([results/reading.md](../results/reading.md#a-long-read-on-the-rx-9070-xt-the-balances-prices-and-the-scratchs-room-2026-12-13)) | the reference PC's |
 | `KEYHOLE_VRAM_CPU` | the engine | `1`: in a long read the CPU may take VRAM's experts that RAM holds where the GPU sets the pace, on any CPU; `0`: never | only on a CPU with AVX-512 |
 | `KEYHOLE_CLIENT` | `code.sh` | `chat`: Keyhole's chat; `none`: no client, the engine alone while the caller keeps the script's standard input open | Claude Code |
 | `KEYHOLE_MCP` | `code.sh`, the app | the names of MCP servers, with commas between them (one name as before), of `~/.claude.json` or the app's own list, given to Claude Code ([app.md](app.md), "MCP servers") | none |
@@ -340,15 +340,15 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_SIMD` | the engine | `avx2` or `scalar`: the CPU's kernels on that path on a processor that has more, to check it; the same bits, slower | the best the processor has |
 | `KEYHOLE_TUNED=0` | the engine | the tune file left out: the card's family's built-in set, its maker's, or the kernels as built ([below](#tune-for-this-card)) | this card's tune of the model where the file has one |
 | `KEYHOLE_TUNE_FILE` | the engine | the tune file `engine tune` writes and every load reads, and the folder of its other files | `tune.json` in the app's data folder |
-| `KEYHOLE_POOL_PIN=1` | the engine | on a processor with two threads a core, a worker for each core but one, each pinned to its core's first thread and polling between calls: 6% more written on a Ryzen 9 5900X ([results/rx9070xt-host.md](../results/rx9070xt-host.md)); on the project's PC 2.6 to 3% more on a benchmark deep in a context and under 1% in a real session beside the app ([results/qwen4-35b.md](../results/qwen4-35b.md), "A real session on the half cache and the pinned pool"); the same bits; taken only where every core has two threads numbered side by side | the processor's threads but four and the caller's |
-| `KEYHOLE_TRADES` | the engine | which experts trade places between RAM and VRAM while a reply is written, where RAM holds every expert VRAM lacks. `own`: each layer by itself, as up to release 0.1.23; `back`: a third to a half fewer moves, by a longer memory, a larger lead and with the drafts taken back counted: 1.6 and 2.9% more written with 4,554 experts in VRAM, 0.2 and 1.5% less with 5,511. VRAM then holds other experts, so a near tie may fall the other way ([results/qwen4-35b.md](../results/qwen4-35b.md), "Which experts trade places") | the two layers that share a buffer of VRAM trade with each other |
-| `KEYHOLE_ROWS_CACHE` | the engine | the RAM, in MB, that holds the n-gram rows read lately, beside the experts' own; `0`: none; `check`: held rows are read all the same and compared ([results/qwen-read.md](../results/qwen-read.md), "A prompt's n-gram rows") | 64 |
+| `KEYHOLE_POOL_PIN=1` | the engine | on a processor with two threads a core, a worker for each core but one, each pinned to its core's first thread and polling between calls: 6% more written on a Ryzen 9 5900X ([results/writing.md](../results/writing.md#host-time-behind-a-written-token-on-an-rx-9070-xt-and-a-ryzen-9-5900x)); on the project's PC 2.6 to 3% more on a benchmark deep in a context and under 1% in a real session beside the app ([results/archive/long-context-history.md](../results/archive/long-context-history.md#a-real-session-on-the-half-cache-and-the-pinned-pool-no-gain-both-off-again-2026-12-13-later), "A real session on the half cache and the pinned pool"); the same bits; taken only where every core has two threads numbered side by side | the processor's threads but four and the caller's |
+| `KEYHOLE_TRADES` | the engine | which experts trade places between RAM and VRAM while a reply is written, where RAM holds every expert VRAM lacks. `own`: each layer by itself, as up to release 0.1.23; `back`: a third to a half fewer moves, by a longer memory, a larger lead and with the drafts taken back counted: 1.6 and 2.9% more written with 4,554 experts in VRAM, 0.2 and 1.5% less with 5,511. VRAM then holds other experts, so a near tie may fall the other way ([results/writing.md](../results/writing.md#which-experts-trade-places), "Which experts trade places") | the two layers that share a buffer of VRAM trade with each other |
+| `KEYHOLE_ROWS_CACHE` | the engine | the RAM, in MB, that holds the n-gram rows read lately, beside the experts' own; `0`: none; `check`: held rows are read all the same and compared ([results/reading.md](../results/reading.md#a-prompts-n-gram-rows-held-asked-for-first-and-before-the-experts-that-leave-2026-12-22), "A prompt's n-gram rows") | 64 |
 | `KEYHOLE_DRY` | `chat.sh`, `refresh.sh` | anything: print what would run; take no rig, read no model | the command runs |
 | `KEYHOLE_RIG_HELD=1` | `chat.sh`, `refresh.sh` | the caller holds the rig already (a job of `rig.sh`): no lock is taken | the lock is taken |
 
 **The settings the launchers make for a file.** `chat.sh` and the app's launch table (`app/engine/modes.mjs`) set
 these for the words named, each only where it is not set already; the records of each are in
-[results/qwen4-35b.md](../results/qwen4-35b.md), "What holds today".
+[results/archive/writing-history.md](../results/archive/writing-history.md#what-holds-today), "What holds today".
 
 | Variable | Set to | For | The engine, unset |
 |---|---|---|---|
@@ -361,7 +361,7 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_DEEP`, `KEYHOLE_SURE`, `KEYHOLE_SURE_DRAWN`, `KEYHOLE_FEW` | `0.9`, `0.5`, `0.5`, `1`, beside `--draft 8`: drafts past the third while the head's confidence stays at 0.9, the first three from 0.5, only the logits a pick needs sent into RAM | the 4- to 6-bit words with the head | floors 0.7 and 0.8 exact (0.3 never waiting), every logit |
 | `KEYHOLE_REJECT` | `1`: where a reply's text is drawn, the head's drafts drawn and kept by rejection sampling (`0`: its most likely, kept where the draw takes it) | the exact Qwen4-35B-A3B words with the head | off |
 | `KEYHOLE_KV16` | `1`: the keys and values in 16 bits | every Qwen4-35B-A3B word past a context of 131,072; `qwen-lean` | 32 bits |
-| `KEYHOLE_KVRAM` | `1`: past a cache of 81,920 positions a layer, the old positions' keys and values in RAM, exact; their RAM (3.69 GB at 262,144 in 16 bits) is taken from `--ram-gb` ([results/kv-ram.md](../results/kv-ram.md), "Ported"); `0`: off | the exact Qwen4-35B-A3B words past 131,072; the engine itself past a context of 262,144, where every position's keys no longer fit VRAM ([results/kv-ram.md](../results/kv-ram.md), "Past 262,144 in the engine") | every position's in VRAM, up to 262,144 |
+| `KEYHOLE_KVRAM` | `1`: past a cache of 81,920 positions a layer, the old positions' keys and values in RAM, exact; their RAM (3.69 GB at 262,144 in 16 bits) is taken from `--ram-gb` ([results/long-context.md](../results/long-context.md#ported-free-below-its-cache-and-a-pool-of-the-blocks-it-does-not-hold-2026-12-10), "Ported"); `0`: off | the exact Qwen4-35B-A3B words past 131,072; the engine itself past a context of 262,144, where every position's keys no longer fit VRAM ([results/long-context.md](../results/long-context.md#past-262144-in-the-engine-2026-12-11-run-on-the-rx-9070-xt), "Past 262,144 in the engine") | every position's in VRAM, up to 262,144 |
 | `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units; `dense`: the experts by expert off them; `all`: the K-quant files' experts by expert on AMD's units too | every Flash-Next word | on with AMD's units, and with NVIDIA's where the load's own check of them passes (else the load says why they stay off) |
 | `KEYHOLE_MMA_FLOATS` | `0`: every product of a long prompt that has a kernel on AMD's units runs there; `1`: those the shader computes faster in 32-bit floats on an RX 7900 GRE run off them, on any AMD card with the units | nothing: to compare | off the units on RDNA3's cards (RX 7600 to 7900) and RDNA4's (RX 9060 to 9070 XT, Radeon AI PRO R9700), on them elsewhere |
 | `KEYHOLE_TURN` | `0`: the linear attention's input matrices in Q5_K (UD-IQ4_XS's) lie in VRAM in the file's order; `1`: in the order the shader reads them, on any card without matrix units too; the same bits | nothing: to compare | in the shader's order on RDNA3's and RDNA4's cards and with `KEYHOLE_MMA_FLOATS=1`, in the file's elsewhere |
@@ -371,7 +371,7 @@ The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`,
 `KEYHOLE_KQ_SHAPE` (the VRAM experts' kernels of unsloth's files, the same bits: `0` as built, `1` with fewer threads a row,
 two shapes as `32x4/gather+16x2` with each input read once for several rows, or a list by packing as a tune keeps it,
 `in:iq4xs=32x1g32,in:q5k=32x1g32,out=16x2`; unless it is set the load chooses by card and packing,
-[results/kernels-kq.md](../results/kernels-kq.md), "By card and packing", or by this card's tune, [above](#tune-for-this-card)), `KEYHOLE_MMA_FLOATS`, `KEYHOLE_TURN`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
+[results/writing.md](../results/writing.md#by-card-and-packing-each-input-read-once-for-several-rows-2026-12-17), "By card and packing", or by this card's tune, [above](#tune-for-this-card)), `KEYHOLE_MMA_FLOATS`, `KEYHOLE_TURN`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or
@@ -380,7 +380,7 @@ prints what a measurement needs; each is named in the code where its feature is 
 **Why 0.6 GB of the GPU's memory is left free**, where the engine alone leaves 0.5: the engine makes at its load the
 memory a session takes later, so what it leaves stays free while it runs. Beside an engine that left 0.5 GB another
 program could take 1.07 GB before the engine's memory was moved out and its writing stalled, and a browser's first
-seconds with a video page took 1.2 GB ([results/qwen-vram.md](../results/qwen-vram.md), sections 1 and 2). Each GB
+seconds with a video page took 1.2 GB ([results/placement.md](../results/placement.md#another-programs-gpu-memory-beside-the-engine-and-how-an-engine-ends), sections 1 and 2). Each GB
 more is fewer experts in VRAM: 0.6 GB held 5,161 experts of Qwen4-35B-A3B's 4-bit-experts file where 1.2 held 4,821
 (section 7). Close a program that needs much GPU memory before a start, or give it more room in the app's setting.
 
@@ -390,7 +390,7 @@ too much, Windows moved as much of it into RAM, and a conversation's six prompts
 room left. The engine now takes the smaller of the driver's budget and the card's memory less 0.5 GB less what Windows' counters
 say all other programs hold, and keeps 0.3 GB more free, which that driver takes once the work begins (`KEYHOLE_VRAM_HELD=0`: the driver's
 budget alone; `=1`: so on every card). NVIDIA's cards also take the kernels measured fastest on an RTX 3090, with their subgroup
-operations on (`KEYHOLE_SUBGROUPS=0`: off; `=1`: on any card that has them; [results/rtx3090.md](../results/rtx3090.md)).
+operations on (`KEYHOLE_SUBGROUPS=0`: off; `=1`: on any card that has them; [results/cards.md](../results/cards.md#an-rtx-3090)).
 
 **On Linux the engine keeps more room, because a full card can make amdgpu reset the GPU.** amdgpu makes room in VRAM
 by evicting buffers. If it picks one of the engine's while the engine's GPU work waits for an event the CPU sets, the
@@ -398,7 +398,7 @@ eviction holds the engine's buffer lock until that work ends. The engine's next 
 is never set, and after 10 s the kernel resets the GPU (`ring gfx_0.0.0 timeout ... Process keyhole-engine`). On an
 RX 9070 XT this happened when another program took memory, when a load counted the desktop's memory that amdgpu had just
 moved out as free, or when the engine's own command memory grew in a reply's first passes
-([results/linux-gpu-reset.md](../results/linux-gpu-reset.md)). On Linux, therefore:
+([results/cards.md](../results/cards.md#the-gpu-reset-on-linux-when-the-card-fills-during-a-pass-an-rx-9070-xt-2026-12-17-and-18)). On Linux, therefore:
 
 - the budget also counts the memory amdgpu has moved out of VRAM for other programs (`amd-evicted-vram` in their fdinfo;
   `KEYHOLE_VRAM_HELD=0`: the driver's budget alone);
@@ -413,7 +413,7 @@ ends with a line that says so, where it spun on a CPU core until it was killed.
 **How an engine is stopped.** The app and the scripts make the file `KEYHOLE_STOP` names; the engine then leaves its
 GPU nothing to wait on and ends, and only what still runs 3 s later is ended hard. Ctrl+C in a terminal asks the same
 way, and a second Ctrl+C ends it at once. An engine ended in the middle of its GPU work often made Windows reset the
-GPU ([results/qwen-vram.md](../results/qwen-vram.md), section 3).
+GPU ([results/placement.md](../results/placement.md#another-programs-gpu-memory-beside-the-engine-and-how-an-engine-ends), section 3).
 
 ### Tune for this card
 
@@ -470,7 +470,7 @@ lost in the last judging (some 20 s more of session on this PC). The search prop
 time (too little for 2% of a long piece), and no shape of the experts by expert slower than the default by more than 1%
 in pieces of 1,024 positions, whatever it gains in shorter ones. Where the GPU's
 clock gave too few timings, nothing is written either. On this PC a run took about a minute and found the defaults
-best ([results/tune.md](../results/tune.md)); a verdict that judges twice takes some 50 s more there. It takes Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS
+best ([results/tune.md](../results/tune.md#tune-for-this-card-keyhole-engine-tune-on-the-reference-pc)); a verdict that judges twice takes some 50 s more there. It takes Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS
 (unsloth's); the others, Flash-Next's, the 8-bit file and the IQ4_NL-experts file, take the engine's own shapes.
 
 The tune file is `tune.json` in the app's data folder (`%LOCALAPPDATA%\Keyhole` on Windows; on Linux
@@ -545,7 +545,7 @@ a word needs. The words whose file is missing say so: `qwen4-35b-q4 needs the fi
 on the page). Download one on the Models page, or choose there the folder that holds them.
 
 **The context fills.** Claude Code shortens the conversation into a summary by itself and goes on; at 65,536 this took
-about 9 minutes in one session (`results/client.md`, "Real sessions of Claude Code on the engine", S7). A prompt larger
+about 9 minutes in one session (`results/archive/clients-history.md`, "Real sessions of Claude Code on the engine", S7). A prompt larger
 than the whole context is refused in the API's words, `prompt is too long: 40052 tokens > 32767 maximum`. For long
 work, choose a larger context at the next start.
 
@@ -563,13 +563,13 @@ while that much is not free: right after another engine ended, or
 because other programs hold RAM. The engine asks again for up to 10 s, then takes less, a GB at a time, down to 18 GB,
 and runs with fewer experts in RAM. Where not even 18 GB could be locked the load line ends `(NOT locked)` and the app's
 Memory line says Windows may page the experts out; that session wrote 26.3 tok/s where the records had 30.8
-(`results/qwen-check.md`). Close what holds RAM and start again.
+(`results/archive/exactness-history.md`). Close what holds RAM and start again.
 
 **The log says `RAM: VRAM holds every expert: ... GB of the ... for experts stay locked`.** Nothing is wrong: the GPU's
 memory holds every expert of the file, and the load gave back the RAM that would only have held copies of them. What stays
 is for the experts that leave the GPU's memory as a long context fills it (the line says how many), for a batch's layers
 and for experts on their way: 0.71 GB of 8 for UD-IQ2_XXS at a context of 32,768 on a 16 GB card, 4.14 at 65,536
-([results/quants.md](../results/quants.md), "RAM where VRAM holds every expert").
+([results/placement.md](../results/placement.md#ram-where-vram-holds-every-expert-2026-12-23), "RAM where VRAM holds every expert").
 
 **Asked to read a PDF, the model says it cannot open the file.** Poppler is missing: step 6.
 
@@ -628,7 +628,7 @@ tokens) as a remote control on a wooden table, a GIF of 377 x 177 (72 tokens) as
 and a central heap: all right. The vision part was read in 0.74 s and the first picture encoded in 1.02 s,
 each after in 0.12 s; VRAM in use reached 15.40 GB of a budget of 15.62. No WebP or BMP was sent to the
 model (the unit tests decode both), and no picture was compared with Windows' pixels or answer. The same PC ran
-the gates the check files could be made for, and the app with pictures ([results/linux.md](../results/linux.md)): every
+the gates the check files could be made for, and the app with pictures ([results/cards.md](../results/cards.md#linux-on-the-rx-9070-xt-the-gates-pictures-and-the-app)): every
 pick the lab's, but a step and a prompt's batch of 9 or more give two hashes there, where the reference PC gives one.
 
 ## Not recorded

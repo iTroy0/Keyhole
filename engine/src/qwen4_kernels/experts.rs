@@ -8,7 +8,7 @@ use super::*;
 /// so that every (position, expert) is computed by their operations in their order. Routed's
 /// fields are read from the array where they are used: copied whole into a private variable,
 /// which the kernels index at run time, they cost the two kernels some 40% of their time and
-/// the next layer's products as much again, 3 ms of a step (results/qwen-kernels.md).
+/// the next layer's products as much again, 3 ms of a step (results/writing.md).
 fn per_position(source: String, which: &str) -> String {
     let main = "fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {";
     let source = swap(&source, "@group(0) @binding(0) var<uniform> p: Routed;", "@group(0) @binding(0) var<storage, read> routeds: array<Routed>; // [position]\nvar<private> at: u32; // the position");
@@ -163,7 +163,7 @@ pub fn experts_in_q8() -> String {
 /// shapes (rows of 2,048, 8 steps a thread) the kernel read 195 GB/s in a step. Asking for all 8
 /// took kbench's shared and VRAM experts from 2.65 to 2.27 ms a step and from 3.6 to 2.65 for a
 /// run of 2; asking for 2 or 4 at a time was slower than the walk as it was (3.10 and 2.88 ms a
-/// step), and 4 rows a workgroup slower than 2 (results/qwen-kernels.md, "Qwen4-35B-A3B's shapes").
+/// step), and 4 rows a workgroup slower than 2 (results/archive/writing-history.md, "Qwen4-35B-A3B's shapes").
 const EXPERT_AHEAD: usize = 8;
 
 /// One step of the walk for a thread: what it asks the memory for (`#` the step among those asked
@@ -311,7 +311,7 @@ fn experts_out_of(one: String) -> String {
 /// 13.3 ms with 8 rows, in the grid's order, the halving by 32 to 1 threads (down 8.3, its rows a
 /// word a thread); 8.9 in blocks and spread; 5.6 with 4 rows so (gate and up 1.54 each, down 2.24):
 /// half the workgroup memory, twice the workgroups a compute unit holds. Flash-Next's code prompt
-/// took 17.1 ms a layer for 22.3 on the GPU's clock in blocks and spread (results/qwen-kernels.md,
+/// took 17.1 ms a layer for 22.3 on the GPU's clock in blocks and spread (results/writing.md,
 /// the seventh pass). Dispatch (columns, many_tiles(ROWS, PERIOD), 1).
 pub fn experts_many() -> String {
     blocked(spread(experts_many_of(MANY_ROWS, TB, false)), 64, 16)

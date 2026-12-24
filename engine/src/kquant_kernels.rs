@@ -46,7 +46,7 @@ pub const ROWS_OUT: usize = 2;
 /// Rows each half of a workgroup of a dense batch's product takes, and positions a workgroup
 /// takes. Of 1x8, 2x8, 4x8, 8x4, 2x16, 1x32 and 4x4 (`kbench kqgpu`, 64 positions, the same bits
 /// in every shape), 8x4 and 4x4 were the fastest on both files' matrices, 8x4 by 15% on the 122B's
-/// Q6_K one (results/kernels-kq.md).
+/// Q6_K one (results/writing.md).
 pub const RB: usize = 8;
 pub const TB: usize = 4;
 /// The shape of `product` for a short run of `count` positions (2 to 8) of a matrix of `rows` rows
@@ -1550,7 +1550,7 @@ pub fn experts_in_sized(kq: Kq, cols: usize, ff: usize, few: bool) -> (String, u
 /// KEYHOLE_KQ_SHAPE=1, to compare. NVIDIA's cards had them from release 0.1.14 to 0.1.18 and have kernels that read each
 /// input once for several rows since (`kquant_wide::chosen`). On an RTX 3070 Laptop GPU, unsloth's UD-IQ4_XS (gate
 /// and up IQ4_XS, down Q4_K), us a layer's 8 picks at the median of 21 rounds in alternation, the
-/// same bits in every shape (kbench kqstep, results/kernels-kq.md): gate and up 88.0 as built and
+/// same bits in every shape (kbench kqstep, results/writing.md): gate and up 88.0 as built and
 /// 47.9 with 4 threads a row, down 41.4 and 30.3 with 16, both 131.9 and 79.7. On the RX 7900 GRE
 /// the same shapes are slower (46.2 for 27.3, 13.4 for 12.4).
 pub fn fewer_threads() -> bool {

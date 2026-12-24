@@ -17,7 +17,7 @@ const within = (from, ports) => to => {
 };
 
 // The tools as the model sees them. The names and parameters are the ones this model called without mistakes in
-// recorded sessions (results/client.md); a tool's text is in every prompt, so each is short. `Write` is
+// recorded sessions (results/clients.md); a tool's text is in every prompt, so each is short. `Write` is
 // files.mjs's `write` as it is, which the tools for Claude Code share (claude/tools-server.mjs): the path and the mode before the content, and `cut_by_limit`, by which the
 // engine ends a call that the reply's limit would cut, so that what came of a long file is written.
 const text = description => ({ type: "string", description });

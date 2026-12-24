@@ -1,6 +1,6 @@
 // The files the catalog lists as made on this PC (catalog.mjs: `made`, `from`, `recipe`). The engine makes each one from
 // its source (`keyhole-engine make RECIPE IN OUT`), byte for byte as llama.cpp's llama-quantize made it on the project's
-// PC (results/made-files.md); it writes NAME.part, which takes the file's name once its SHA-256 is the catalog's. A shard
+// PC (results/files.md); it writes NAME.part, which takes the file's name once its SHA-256 is the catalog's. A shard
 // of the made file whose bytes the source has too (the 4-bit-experts file's second part is the 8-bit file's own) is a
 // hard link to the source's, not written again. The engine must not serve meanwhile, and the rig is held, as for
 // writing a file anew: making one reads its source whole and keeps every CPU thread busy for minutes.

@@ -64,7 +64,7 @@ echo "$line" > "$lock/who"
 # The job's engines stop by themselves, leaving the GPU nothing to wait on, once $lock/stop is there
 # (KEYHOLE_STOP, engine/src/gpu.rs): at the limit that file comes first, and what still runs 3 s later
 # is ended hard. An engine ended in the middle of a GPU submission often leaves Windows to reset the
-# GPU (results/qwen-vram.md). Status 124 says that the limit was reached, as before. The file is
+# GPU (results/placement.md). Status 124 says that the limit was reached, as before. The file is
 # made only while the lock is still this job's, never in a later job's. A script that gives its
 # engines a KEYHOLE_STOP of its own ends them itself before the limit (lab/vram.sh does).
 # The job runs in the background, where Ctrl+C does not reach it: Ctrl+C or a TERM to this script

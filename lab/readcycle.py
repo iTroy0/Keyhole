@@ -1,4 +1,4 @@
-"""A session's reads after its replies, for `engine run` with KEYHOLE_READS=@KINDS (results/qwen-read.md, "A session's
+"""A session's reads after its replies, for `engine run` with KEYHOLE_READS=@KINDS (results/reading.md, "A session's
 reads after its replies").
 
     python -I lab/readcycle.py make TOKENS.bin OUT_DIR [PREFIX WRITTEN SIZE,SIZE,... ROUNDS]

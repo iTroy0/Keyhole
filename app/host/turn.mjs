@@ -217,7 +217,7 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         if ((!TOOLS[call.name] && !own) || (call.name === "Show" && !h.showing()) || (call.name === "Look" && !h.looking?.()) || (call.name === "Skill" && !h.picking?.())) return failed(`no such tool: ${call.name}`);
         if (call.name === "Show" && reply.shown) return failed("Show puts one file or page before the user a reply: the first one of this reply is shown, this one is not");
         // Not JSON and not cut by the limit: the model wrote it so, or the engine ended it so because a value held the
-        // call format's own closing tag with a tag after it, where a value cannot be told from its end (results/client.md,
+        // call format's own closing tag with a tag after it, where a value cannot be told from its end (results/clients.md,
         // "Calls the model writes in other shapes"). A value that begins with that line is read whole.
         if (call.bad) return failed(cut ? "the reply's length limit cut this call off before its end, so it was not run. Make the call shorter: a long file goes through Write in parts"
             : "the call's arguments were not valid JSON, so it was not run. Write the call again. If a value in it holds the call format's own closing tag (a line </parameter> with a tag such as <parameter= or </function> after it), the call ended there: write that file in parts, beginning a new part at the </parameter> line");

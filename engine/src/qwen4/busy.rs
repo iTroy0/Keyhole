@@ -7,7 +7,7 @@ use super::*;
 /// 12 to 13 ms of a layer of 42 for a lone piece of 757 positions where VRAM holds what a context of
 /// 262,144 leaves it. An idle card slows its clock, and the next layer's kernels up to the picks
 /// then run slower (a linear layer's products 33.5 ms warm and 47.0 after 100 ms idle,
-/// `results/qwen-kernels.md`): that piece took 21.7 ms a layer up to its picks, where a pair's piece
+/// `results/writing.md`): that piece took 21.7 ms a layer up to its picks, where a pair's piece
 /// of 1,024 took 15. So one workgroup waits on the GPU, behind the piece's VRAM experts, for the
 /// CPU's word in RAM (`Gpu::host_word`, memory neither caches) that the CPU writes once its experts
 /// are done, or until POLLS looks (some 2.4 µs each where the cache warm-up's watcher counted them,

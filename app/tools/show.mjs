@@ -8,7 +8,7 @@
 // A page of a server on this PC is shown too, by its address (`url`), in a tab of the server's own: a site of a build
 // tool runs only through its server, and a model that had looked at http://localhost:4321/ twenty times with Look had no
 // way to put that page before the person (asked to show it, it showed the built file's text and wrote that the server's
-// address was where to see it; results/client.md). The working folder's own server is shown unasked, another one of this
+// address was where to see it; results/clients.md). The working folder's own server is shown unasked, another one of this
 // PC is asked about as a site is, as for Look (host/allow.mjs).
 import fs from "node:fs";
 import path from "node:path";

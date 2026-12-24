@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** A check of the lab's gpt-oss reference (2026-11-24, gpt-oss-20b): its math against transformers, and the whole against llama.cpp. The reference holds; the file also records that about 0.02 KL is the noise floor between correct implementations. gpt-oss-120b was not checked. Numbers of the day: [now.md](../now.md).
+**Status:** A check of the lab's gpt-oss reference (2026-11-24, gpt-oss-20b): its math against transformers, and the whole against llama.cpp. The reference holds; the file also records that about 0.02 KL is the noise floor between correct implementations. gpt-oss-120b was not checked. Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 `lab/gptoss.py` runs gpt-oss straight from the GGUF file: MXFP4 experts and Q8_0 attention
 decoded to fp32 where they are used, all math in fp32. Two checks, 2026-11-24, on

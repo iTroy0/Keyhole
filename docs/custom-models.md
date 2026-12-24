@@ -8,7 +8,7 @@ anything loads. The app's "Use own model" takes the same files and asks `inspect
 the catalog lists, Swift-Qwen4-35B-A3B's files in unsloth's recipes, needs none of this: the app downloads and starts
 them as a model of its own, with the stock model's head and vision file ([qwen4-35b.md](qwen4-35b.md), section 11).
 
-The record of what was measured is [results/custom-models.md](../results/custom-models.md).
+The record of what was measured is [results/files.md](../results/files.md#other-peoples-model-files---ple-repacking---mtp).
 
 ## The n-gram table: --ple
 
@@ -36,7 +36,7 @@ model's split that is not there is passed over where the files that are and the 
 (`split.tensors.count`): unsloth's first file alone runs with any table.
 
 A model whose file has no table, started without `--ple`, stops before anything loads with a line that says which files
-hold one. Without `--ple` nothing else changes: the same file loads as before, to the bit (results/custom-models.md).
+hold one. Without `--ple` nothing else changes: the same file loads as before, to the bit (results/files.md).
 
 ## Packings with no product where they are
 
@@ -64,7 +64,7 @@ the store does not compute, is refused by name.
 
 ## The drafting head: --mtp
 
-A start writes with a drafting head ([qwen4-mtp.md](qwen4-mtp.md)) by one of:
+A start writes with a drafting head ([../results/drafting.md](../results/drafting.md#qwen38-flash-nexts-multi-token-prediction-head)) by one of:
 
 | Flag | Head |
 |---|---|
@@ -89,7 +89,7 @@ T tokens a pass; M drafts made, K kept`, and a served reply's line says its pass
 `written:` lines and their speed. Compare a fine-tune and its base model on each one's own reply, cut before either
 ends or repeats itself: the stock 4-bit head drafted 3.33 tokens a pass on the first 290 tokens of Swift-Qwen4-35B-A3B's
 code reply and of the stock model's, where the 3,000 tokens of "Measure this PC" gave 5.28 and 4.22 on two texts that
-were mostly not a reply ([results/swift.md](../results/swift.md)).
+were mostly not a reply ([results/quality.md](../results/quality.md#swift-qwen4-35b-a3b-against-the-stock-model)).
 
 ## Before a start: inspect
 

@@ -1,5 +1,5 @@
 //! The copy engine fetching a few of a written layer's RAM experts into VRAM: what the GPU computing a share
-//! of those experts would wait for (results/qwen4-35b.md, "The GPU's share of a written pass's RAM experts,
+//! of those experts would wait for (results/archive/writing-history.md, "The GPU's share of a written pass's RAM experts,
 //! priced").
 //!
 //!   kbench dmashare [TRIALS]

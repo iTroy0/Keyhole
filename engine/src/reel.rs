@@ -22,7 +22,7 @@
 //!
 //! Off unless KEYHOLE_RAW_RUNS=1. Measured on an RX 7900 GRE under Windows it wrote 2.4 to 2.6% faster, but there the GPU
 //! was reset in each of three sessions once the context had passed 81,920 positions (KEYHOLE_KVRAM's cache in use), after
-//! some 400 to 1,000 written runs; the same chat without it wrote on (results/qwen4-35b.md, "A pass's commands recorded
+//! some 400 to 1,000 written runs; the same chat without it wrote on (results/writing.md, "A pass's commands recorded
 //! once and played again").
 
 use crate::gpu::Gpu;

@@ -74,7 +74,7 @@ pub fn prep() -> String {
 /// beside it, and a thread loads eight values before it adds them, in the order it always
 /// did. (Computed three times over, and each value waited for before the next was asked for,
 /// the attention took 2.8 ms of a step at 2,000 positions and 3.6 at 10,000: 0.8 and 0.9 now,
-/// the same bits; results/qwen-kernels.md.) Dispatch (HEADS, count).
+/// the same bits; results/writing.md.) Dispatch (HEADS, count).
 // shortcut: one workgroup per head and position, 24 for a step; split a head's positions over several workgroups if the attention shows again.
 const ATTEND: &str = r#"
 override HEADS: u32;

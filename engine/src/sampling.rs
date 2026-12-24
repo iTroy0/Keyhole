@@ -387,7 +387,7 @@ impl Sampler {
         }
         // shortcut: tokens more than 25 temperatures below the best (weight under 1e-10) are left
         // out. That is not enough on its own: Qwen3.8-Flash-Next has 2,400 to 245,000 of its
-        // 248,320 tokens within 25 of the best (results/qwen-served.md).
+        // 248,320 tokens within 25 of the best (results/writing.md).
         let mut floor = top as f64 - 25.0 * self.temperature;
         // With top-k only the k heaviest can be drawn, so only the tokens near the k-th largest
         // logit are weighed and sorted. A token more than 1e-4 temperatures below it weighs less

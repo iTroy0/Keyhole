@@ -1,7 +1,7 @@
 //! Two probes of the GPU's side of a written token; neither changes what the engine computes.
 //!
 //! The card's cache (`warm`, `warmstep`). Never waiting, the GPU idles some 190 us a layer for the
-//! CPU's experts (results/qwen-kernels.md), and a layer's kernels up to its picks read some 80 MB of
+//! CPU's experts (results/writing.md), and a layer's kernels up to its picks read some 80 MB of
 //! fixed weights, more than the card's 64 MiB cache holds. `warm` times a layer's kernels up to its
 //! picks as a token runs them, behind the layer before's, its VRAM experts and the upload of the
 //! CPU's sum: cold, and with the first 16 to 80 MiB of the layer's weights read first by a plain

@@ -4,8 +4,8 @@
 //! engine (`Staged`) or read by a kernel, and laid out as the scratch holds it by that kernel
 //! (`SPLIT`), where the main thread used to pack it into memory the GPU then copied from (`pack`):
 //! 2.2 to 3.3 ms a piece-layer of 1,024 positions at a full context's experts, beside the CPU's
-//! experts on the same thread (results/qwen-read.md, "A read where VRAM holds few experts";
-//! results/qwen4-35b.md, "The scratch's experts from RAM without the CPU's packing").
+//! experts on the same thread (results/archive/reading-history.md, "A read where VRAM holds few experts";
+//! results/archive/reading-history.md, "The scratch's experts from RAM without the CPU's packing").
 //!
 //! On unless KEYHOLE_SCRATCH_RAM=0, which turns it off to compare: then nothing of it runs. On, nothing is taken at the load
 //! either, and no VRAM set aside: the driver's taking of the RAM costs a thread some 5 to 7 s, so
@@ -16,7 +16,7 @@
 //! run beside the taking take 4 to 5% longer (some 0.25 s in all, once), and a reply written beside
 //! it is 5% slower: taken more slowly, in smaller pieces with rests, the cost was spread thinner
 //! but no smaller, and a read of 20,000 tokens ended before the taking; at a lower priority, or
-//! held to one hardware thread, it was no smaller either (results/qwen4-35b.md, "The scratch's
+//! held to one hardware thread, it was no smaller either (results/reading.md, "The scratch's
 //! RAM taken when a read first needs it").
 //!
 //! The scratch gets the bytes `pack` gives it, to the bit, and the same kernels compute from there:
@@ -288,9 +288,9 @@ impl Lays {
 
 /// Experts a run's copy-engine room holds (`Staged`), 99 MB of VRAM each for Qwen4-35B-A3B's: a long
 /// piece's scratch at a full context's experts takes some 30 a layer from 32 positions on
-/// (results/qwen-read.md, "A read where VRAM holds few experts"), more from a lower threshold
+/// (results/archive/reading-history.md, "A read where VRAM holds few experts"), more from a lower threshold
 /// (SCRATCH_FROM_COPIED); a layer's others are laid out from RAM by the kernel. The chat prompt read
-/// at 971.80 tok/s with rooms of 56 from 24 positions, 908.75 with rooms of 32 (results/qwen4-35b.md).
+/// at 971.80 tok/s with rooms of 56 from 24 positions, 908.75 with rooms of 32 (results/writing.md).
 pub(super) const STAGED: usize = 56;
 
 /// The copy engine's part (`Gpu::dma`): it copies a long piece's scratch experts from the store's RAM
@@ -549,7 +549,7 @@ impl Direct {
                 if !importer.host_room(bytes as u64 + HOST_MARGIN) {
                     return true;
                 }
-                // Without this, a submission failed for want of memory soon after (results/qwen4-35b.md).
+                // Without this, a submission failed for want of memory soon after (results/writing.md).
                 if !holder.holds(before, before + bytes) {
                     let _ = holder.holds(before + bytes, before);
                     return false;
@@ -753,7 +753,7 @@ impl Direct {
     /// still reads. Otherwise a slot the GPU read a layer or more before stayed marked until the GPU
     /// had caught up with all it was given, and a read from the drive into it (`Store::empty`) waited
     /// for the GPU's latest work: on UD-IQ4_XS's session-shaped read at 5,800 experts in VRAM, 1 to
-    /// 1.6 ms more a piece-layer of waiting for the drive (results/qwen-read.md, "UD-Q5_K_M's long
+    /// 1.6 ms more a piece-layer of waiting for the drive (results/reading.md, "UD-Q5_K_M's long
     /// read: the scratch from RAM and the balance"). The events stay as they are until `read` sees all
     /// of the run's done. KEYHOLE_SCRATCH_EARLY=0: as before.
     fn read_done(&mut self, gpu: &Gpu, store: &mut Store, who: usize) {
@@ -859,7 +859,7 @@ impl Qwen4 {
     /// pairs wait for the CPU, which the packing then took 0.5 to 3.7 ms a piece-layer more of. Where
     /// VRAM holds more (UD-IQ4_XS's 5,800) the pairs wait for the GPU, the scratch takes few experts or
     /// none, and taking the RAM gave no gain (1,308.49 tok/s for 1,334.23 and 1,417.19 for 1,415.68;
-    /// results/qwen-read.md, "UD-Q5_K_M's long read: the scratch from RAM and the balance").
+    /// results/reading.md, "UD-Q5_K_M's long read: the scratch from RAM and the balance").
     /// The half holds for K-quant files whose experts are larger than UD-IQ4_XS's, where it was
     /// measured; UD-IQ4_XS, which falls under half past some 82,000 positions, and the IQ4_NL
     /// experts keep a third, as before, since a read of theirs with fewer than half in VRAM and more

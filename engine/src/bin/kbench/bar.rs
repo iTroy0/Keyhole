@@ -97,7 +97,7 @@ pub fn bar(moves: usize, rounds: usize) {
     // A pass's moves: the copies out given at once; then, as now, each chunk packed into RAM and its
     // copies into VRAM given; or each chunk packed into VRAM by BAR once its slots are copied out.
     // Idle, and with wgpu's queue copying VRAM into VRAM meanwhile, as the draft steps' kernels read
-    // it (the copy engine copied at about 21 GB/s beside them, results/qwen.md).
+    // it (the copy engine copied at about 21 GB/s beside them, results/drafting.md).
     let load = [0, 1].map(|_| gpu.buffer(512 << 20, wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST));
     for loaded in [false, true] {
         for threads in [4, 8, 15] {

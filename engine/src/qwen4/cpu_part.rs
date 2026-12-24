@@ -13,7 +13,7 @@ const COPY_BLOCKS: usize = 8192;
 /// posted writes and the event is set in the driver's memory elsewhere; a store fence orders the
 /// two as the processor sees them, and the GPU's join waits for the event alone. Without the read,
 /// with the CPU loaded, the GPU took a layer's sum otherwise than written: 6 trials of 113 of the
-/// going-back gate parted, none of 68 with it (results/qwen.md, "The going-back gate's rare
+/// going-back gate parted, none of 68 with it (results/long-context.md, "The going-back gate's rare
 /// failure"). The link delivers a read after the writes sent before it: once the word is back, the
 /// sum is there.
 /// KEYHOLE_JOIN_READ=0: no read, as before.

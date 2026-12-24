@@ -15,7 +15,7 @@ struct ByPacking {
 /// control and user-defined token (the chat format's, the tool calls', the thinking tags); none for 0, which is all of
 /// the vocabulary, as the launchers take it. A token outside the list is never drafted; the model checks every draft,
 /// so the text is the same. The head's output matrix then holds the list's rows alone (`Head::list`). At 65,536 the
-/// code reply gains 3 to 7%, prose and the code reply with the Swift adapter do not (results/qwen.md, "The head's
+/// code reply gains 3 to 7%, prose and the code reply with the Swift adapter do not (results/archive/drafting-history.md, "The head's
 /// drafts over a list of tokens").
 pub(super) fn head_list(k: &str, vocab: usize, token_types: &[u32]) -> io::Result<Option<Vec<u32>>> {
     let k: usize = k.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("KEYHOLE_HEAD_LIST is {k:?}: it takes a number of tokens, such as 65536, or 0 for all")))?;
@@ -94,7 +94,7 @@ pub(super) fn load_halved(g: &Gguf, file: &mut File, gpu: &Gpu, names: &[String]
 
 /// The VRAM the driver would take at a session's first requests, taken at the load, so that the
 /// budget the experts are sized against already holds it and the spare (`spare`) stays free once
-/// a session has begun (results/qwen-vram.md, "The VRAM a session takes after the load"):
+/// a session has begun (results/placement.md, "The VRAM a session takes after the load"):
 /// - The room for the kernels' registers put aside (their scratch), which the driver makes once, the
 ///   size the kernel that asks for the most needs, at the first submission that runs it, and keeps:
 ///   each of `jobs`' kernels (and a product's kernels for longer runs), and of `apart`'s, which are no
@@ -129,7 +129,7 @@ fn made_ahead<'a>(gpu: &Gpu, pipes: &[ComputePipeline], jobs: impl Iterator<Item
 /// The encoders whose command memory the load makes (`made_ahead`), unless KEYHOLE_POOLS says.
 /// In a session of Qwen4-35B-A3B's 4-bit-experts file as the app loads it (a read of 30,413 tokens, a
 /// reply of 1,500, a new conversation, a read of 73,727), the engine's VRAM grew by 178 MB after a
-/// load that made 80 and by 43 MB after one that made 110 (results/qwen-vram.md).
+/// load that made 80 and by 43 MB after one that made 110 (results/placement.md).
 const POOLS: usize = 110;
 
 /// The same where written runs go as commands recorded once (crate::reel), which take none of wgpu's encoders: a prompt's
@@ -163,7 +163,7 @@ impl Qwen4 {
         // 4-bit file holds in IQ4_NL (the mixers' hc_ffn_down_inject and hc_ffn_up, the output mixer's two, the
         // n-gram layer's ple_key and ple_value), in Q8_0, 0.18 GB more of VRAM. Each is computed by the product of
         // its packing; the experts stay as the file has them. The output moves, towards the 8-bit file's
-        // (results/qwen-mixed.md). Unset or 0, nothing here changes.
+        // (results/files.md). Unset or 0, nothing here changes.
         if let Some(file) = std::env::var_os("KEYHOLE_FIXED8").filter(|f| !f.is_empty() && f != "0") {
             let side = gguf::read(Path::new(&file)).map_err(|e| io::Error::new(e.kind(), format!("KEYHOLE_FIXED8: {e}")))?;
             let (held, before) = (side.tensors.len(), g.tensors.len());
@@ -437,7 +437,7 @@ impl Qwen4 {
         // on the batch's kernel or on the shader's kernel of the product and the mixer's output in one (`kmixer_long`), with
         // a step's bits: on an RX 7900 GRE a read of 16,384 tokens then went at 1,928.30 tok/s for 1,906.81 and the read of
         // 100,000 at 1,912.09 for 1,887.96. On RDNA3's cards they are off the units without it since, in a long piece's own
-        // kernel in f32 (mma::floats), faster than the batch's; other cards' units keep them (results/qwen-read.md).
+        // kernel in f32 (mma::floats), faster than the batch's; other cards' units keep them (results/reading.md).
         let up_on_units = !std::env::var_os("KEYHOLE_MMA_UP").is_some_and(|v| v == "0");
         let [attn_up_k, ffn_up_k] = [("blk.0.hc_attn_up.weight", &attn_mixed), ("blk.0.hc_ffn_up.weight", &ffn_mixed)].map(|(name, mixed)| kq_of(name).map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, dd, low, dd, 0, matrix_units && up_on_units, mixed[i].as_deref())))));
         // A batch's pieces compute a mixer's up product and the mixer's output in one kernel where the load has one (quants.rs
@@ -548,7 +548,7 @@ impl Qwen4 {
         // its own for what it puts aside, and makes the GPU's room for it once, for the kernel that
         // asks for the most, at the first submission that runs it: 688 bytes a thread for
         // delta_pieces, 192 for delta_chunks, 64 for delta_runs (`kbench isa NAME`), and of the
-        // engine's VRAM 136 MB at a session's first read with delta_pieces (results/qwen-vram.md,
+        // engine's VRAM 136 MB at a session's first read with delta_pieces (results/placement.md,
         // "The VRAM a session takes after the load"). KEYHOLE_CHUNKS=0: delta_pieces, as before.
         let apart = pieces && std::env::var_os("KEYHOLE_CHUNKS").is_none_or(|v| v != "0");
         let delta_runs = (!relay_pieces).then(|| make("delta rule", (if pieces && !apart { k::delta_pieces() } else { k::delta_runs() }, delta_constants.clone())));
@@ -564,7 +564,7 @@ impl Qwen4 {
         let attn_in = q8(&mut make, qkv_row, d);
         // With KEYHOLE_IQ4=DIR in the environment the two projections into the token mixers,
         // attn_qkv_gate and attn_q, are read from DIR's copies of them in IQ4_NL (lab/qwen4_lossy.py
-        // prep; results/qwen-lossy.md): 944 MB less in VRAM and for a token to read, and not the
+        // prep; results/quality.md): 944 MB less in VRAM and for a token to read, and not the
         // model's weights. Each projection is then two products into its one row (k::into): the
         // copy's rows, and in Q8_0 the few rows of the tensors beside it (ssm_beta_alpha; attn_k
         // and attn_v). A layer whose copy DIR does not hold keeps its projection as the file has
@@ -649,7 +649,7 @@ impl Qwen4 {
         // passes: the command memory of each new length of checking run, 0.12 GB with runs made ahead up to 3 positions
         // and 0.28 GB up to 8 (KEYHOLE_VRAM_WATCH, the RX 9070 XT). Where that growth found the card full, amdgpu evicted
         // the engine's own buffers inside the submission that asked for it, while the GPU waited for the CPU, and reset
-        // the GPU after 10 s (results/linux-gpu-reset.md): 0.4 GB is kept for it beside the spare (KEYHOLE_GROWTH_GB).
+        // the GPU after 10 s (results/cards.md): 0.4 GB is kept for it beside the spare (KEYHOLE_GROWTH_GB).
         let growth = std::env::var("KEYHOLE_GROWTH_GB").ok().and_then(|v| v.parse::<f64>().ok()).filter(|gb| gb.is_finite() && *gb >= 0.0).map(|gb| gb * 1e9);
         let margin = spare() + growth.unwrap_or(if gpu.vendor == 0x10DE { 3e8 } else if cfg!(target_os = "linux") { 4e8 } else { 0.0 });
         let probe = (asked > LEND_FROM).then(|| {
@@ -1056,7 +1056,7 @@ impl Qwen4 {
         // 17.77 and 17.40 to 17.21 and 17.14, the same bits. The output matrix (the vocabulary's rows) keeps the kernel of TB positions
         // for runs of 5 to 8: with the run of 2's it took 1.48 ms for 1.28 in a checking run of 5
         // on the engine, and with the run of 4's, alone in kbench, 1.44 and 1.56 ms for 1.40 and
-        // 1.47 in runs of 7 and 8 (results/qwen-kernels.md, the ninth and tenth passes).
+        // 1.47 in runs of 7 and 8 (results/writing.md, the ninth and tenth passes).
         let prod_one = |pp: &Buffer, p: Product, w: &Buffer, x: &Buffer, y: &Buffer| Job {
             kernel: p.shapes[0].map_or(p.step, |s| s.0),
             bind: bind(p.shapes[0].map_or(p.step, |s| s.0), &[pp, w, x, y]),
@@ -1637,7 +1637,7 @@ impl Qwen4 {
         ];
         output_all.extend(few_jobs(false, &logits_all));
         let few = few_buffers.map(|(_, ask, _, _, _, (into, at))| few::Few::new(ask, into, at as *const u32));
-        // The head (docs/qwen4-mtp.md section 3), on the layers' buffers: a layer of the same
+        // The head (results/drafting.md section 3), on the layers' buffers: a layer of the same
         // kernels, its input and its output mixer its own. All of it is in VRAM before the hot
         // set is sized, which so gets what the head leaves.
         // KEYHOLE_HEAD_ROOM=1 (`Qwen4::head_room`): the head's keys and values are homes of experts too, so with a
@@ -2075,7 +2075,7 @@ impl Qwen4 {
             // as VRAM: the same buffers in VRAM alone, as with KEYHOLE_BAR=0. A refusal after some
             // were made is VRAM short of room, which fewer experts answer below, still mapped: the
             // loads at a full VRAM take two or three tries, and the moves packed straight into VRAM
-            // stay (results/qwen.md, "The moves packed straight into VRAM").
+            // stay (results/writing.md, "The moves packed straight into VRAM").
             if short && bar && memories.is_empty() {
                 println!("  the card refused {:.2} GB of the shared buffers in the VRAM the CPU writes: they are made in VRAM alone, and the experts' moves copied (as KEYHOLE_BAR=0)", unmade as f64 / 1e9);
                 bar = false;
@@ -2118,7 +2118,7 @@ impl Qwen4 {
         // the next one's need beside them, and a pass's moves on their way (`late_on`). A layer may lose all that its buffer
         // does, and a piece keeps every layer an equal share of RAM (`settle`), so each has the room of the most one loses.
         // What --ram-gb gave past that would hold copies of VRAM's experts and is given back, before an expert enters RAM
-        // (results/quants.md, "RAM where VRAM holds every expert").
+        // (results/placement.md, "RAM where VRAM holds every expert").
         let (ram_slots, moved_room) = (store.slots, MOVED.max(MOVES[1] * copies));
         if hot.iter().all(|&h| h) {
             let full = reach(key_room(ctx), ctx, key_bytes, one);

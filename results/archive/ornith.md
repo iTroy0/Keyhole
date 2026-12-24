@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs Ornith-1.5 (Ornith-1.5-35B-A3B, Ornith-1.5-122B) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone. The K-quant kernels it measured stay (`engine/src/kquants.rs`, `kquant_kernels.rs`).
 
-**Status:** Ornith-1.5-35B-A3B and Ornith-1.5-122B (architecture `qwen35moe`): the lab's reference against llama.cpp, the files made for the engine's gates, and the engine's own runs on both models, measured on 2026-11-28 and 2026-11-29. The opening paragraph below lists the speeds reached; as it says, the timings here were taken between other jobs, so none is a speed of record. Numbers of the day: [now.md](../now.md).
+**Status:** Ornith-1.5-35B-A3B and Ornith-1.5-122B (architecture `qwen35moe`): the lab's reference against llama.cpp, the files made for the engine's gates, and the engine's own runs on both models, measured on 2026-11-28 and 2026-11-29. The opening paragraph below lists the speeds reached; as it says, the timings here were taken between other jobs, so none is a speed of record. Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 Main sections: [The reference](#the-reference-against-llamacpp) · [Engine on the 35B](#the-engine-on-the-35b) · [A long context](#a-long-context) · [Served](#served-the-server-the-chat-window-the-launcher-word) · [One submission a step](#one-submission-a-step-where-a-written-tokens-time-went-and-124-to-128-toks) · [Reading a prompt](#reading-a-prompt-the-experts-by-expert-the-trades-packed-in-place-780-toks) · [The drafting block](#writing-with-the-drafting-block-144-to-148-toks-on-the-code-reply-the-same-tokens) · [Engine on the 122B](#the-engine-on-the-122b-exact-its-experts-in-three-tiers-10-to-12-toks) · [Text side](#the-engines-text-side-tokens-templates-reader-sampling) · [Pictures](#pictures)
 
@@ -27,7 +27,7 @@ between them, so no timing here is a speed of record. No control was run.
 |---|---|---|
 | repository, revision | `ornith-ai/Ornith-1.5-35B-A3B-GGUF`, `12393612fd4f730ff5aadc23e9b8f9648aa49ceb` | `ornith-ai/Ornith-1.5-122B-GGUF`, `8d5893d767c449a4f18dd08f4bb6d0d6d4426175` |
 | bytes | 21,713,463,040 | 75,843,911,648 |
-| SHA-256, as listed and as computed here (Python's `hashlib` over the whole file) | `42739874cc2ccfdb8523b23fbe52e29b2a7555c8176737ca9ca0b5d59859d41f` (16.9 s) | `729fe18c2491aaa446074a923e12f184f9f2239ffd5ce3dae47b0ce9cf8df40c` (61.2 s, `results/models.md`) |
+| SHA-256, as listed and as computed here (Python's `hashlib` over the whole file) | `42739874cc2ccfdb8523b23fbe52e29b2a7555c8176737ca9ca0b5d59859d41f` (16.9 s) | `729fe18c2491aaa446074a923e12f184f9f2239ffd5ce3dae47b0ce9cf8df40c` (61.2 s, `results/files.md`) |
 | license | MIT (the card's `license: mit`, the header's `general.license = mit`) | MIT (the card's `license: mit`) |
 | `general.name` in the file | `Ornith-1.5-35B` | `Qwen3.5-122B-A10B-ck2100-v1014-MTP1740` |
 | layers (recurrent, attention), width | 40 (30, 10), 2048 | 48 (36, 12), 3072 |
@@ -133,7 +133,7 @@ and where the three part (positions 53, 74, 92 of the 35B's prose) llama.cpp's r
 other too. On 1,200 tokens of the 35B the reference is as near to each of llama.cpp's runs (96.8% and
 96.6% the same most likely token, KL 4.7e-3 and 9.6e-3) as they are to each other (96.7%, 1.04e-2); on
 the 122B it and llama.cpp's GPU run agree at 95.8%. For Flash-Next, llama.cpp picks another most likely token than the
-exact model at 5 to 8% of the positions of a longer text (`results/qwen-lossy.md`).
+exact model at 5 to 8% of the positions of a longer text (`results/quality.md`).
 
 **The lab against itself.** The 35B's 110 tokens in two segments, the prompt and then the written
 tokens, every state carried (`--split 46`, as an engine reads a prompt and then writes): the residual
@@ -214,12 +214,12 @@ $PYCPU -I lab/qwen35.py routing $C/ornith-35b/warm-wiki-1200.bin $MORN35 $C/orni
 - **The 122B spreads its picks wider and its experts are twice as large**: VRAM holds 41% of a new
   text's picks, VRAM and RAM together 80%, so a fifth of its picks, about 78 experts or 0.45 GB a token,
   would come from the drive, where Flash-Next's are 5% (23 experts, 64 MB). At the 6.5 GB/s the drive
-  gave Flash-Next's file with 8 readers (`results/qwen.md`) that is about 68 ms a token for the 122B,
+  gave Flash-Next's file with 8 readers (`results/drafting.md`) that is about 68 ms a token for the 122B,
   against 10 for Flash-Next: computed from counts, not measured, and before any moves of experts or a
   warm-up on the text itself.
 - The method agrees with the engine on Flash-Next: its replay of the same split with the engine's
   sizes (3,021 experts in VRAM, 7,201 in RAM kept by recency) gave VRAM 63.8%, RAM 30.1%, the drive
-  6.1% (`results/qwen.md`, "What each tier policy would serve").
+  6.1% (`results/archive/placement-history.md`, "What each tier policy would serve").
 
 ## The engine on the 35B
 
@@ -271,7 +271,7 @@ the same token ids in this vocabulary):
 | after it, the run of the budget below | 106.02 | 9.10 | 0.00 |
 
 The first four ran in turn in one rig job. The prompt is read at 399.7 tok/s (1,354 tokens in 3.4 s).
-Qwen3.8-Flash-Next writes 33 to 41 tok/s (`results/qwen.md`): this model writes 2.6 to 3.2 times as
+Qwen3.8-Flash-Next writes 33 to 41 tok/s (`results/drafting.md`): this model writes 2.6 to 3.2 times as
 fast. No control was run.
 
 **Where a token's 9.10 ms go** (`KEYHOLE_TIMES=1`): on the GPU's clock 8.78 ms, the 40 layers up to
@@ -295,7 +295,7 @@ about 3.6 ms, 280 tok/s. What the 9.1 ms hold beyond it:
   with the spare: 5.75 ms alone), the large products run at 375 to 490 GB/s and the small ones at 92
   to 294; the picks take 0.37 ms, the delta rule 0.41, the router 0.21, the norms 0.29.
 - **The VRAM experts** take 1.96 ms where their bytes take 1.1 (the 35B's down rows of 512 weights
-  leave half of a row's 32 threads idle, `results/kernels-kq.md`), but they run while the GPU waits
+  leave half of a row's 32 threads idle, `results/writing.md`), but they run while the GPU waits
   for the CPU: faster, they would leave it idle longer, not the token shorter.
 - **The output matrix**: 0.79 ms, 528 GB/s, at its floor.
 
@@ -874,7 +874,7 @@ build that packs the trades in place; gpt-oss-20b in VRAM and on the CPU `c1c477
 
 ## The K-quant kernels again: short runs, prompts, the experts by expert
 
-A pass of 2026-11-29 over the K-quant kernels on the 35B's own shapes (`results/kernels-kq.md`, "The
+A pass of 2026-11-29 over the K-quant kernels on the 35B's own shapes (`results/archive/writing-history.md`, "The
 second pass", has the kernels' numbers and commands). What it changed in the engine, the engine
 before it and after it in turn in each rig job:
 
@@ -1014,7 +1014,7 @@ gave 1.14 GB/s with one read in flight, 2.22 with two, 4.23 with three, 5.49 wit
   while the GPU computes the layers up to their picks and while the CPU sums, and runs at a depth
   of three to five reads for a third of its time, where it gives 4.2 to 5.5 GB/s.
 - **RAM's experts** are the second part: 22 ms for 1.17 GB, at RAM's rate (the CPU's experts read
-  what a plain read of their bytes reads, `results/kernels-kq.md`); a pick in VRAM takes a tenth of
+  what a plain read of their bytes reads, `results/writing.md`); a pick in VRAM takes a tenth of
   it, but VRAM holds 14% of the experts.
 - **The fixed weights** take 9.2 ms on the GPU's clock where their bytes take 6.1.
 
@@ -1032,7 +1032,7 @@ behind, `--wanted 1`), on the tokens exact mode wrote (`--follow`), one run each
 | a token, ms: waiting for reads; the store's calls that admit the wanted experts | 22.61; 11.76 | 8.67; 0.35 |
 
 Qwen3.8-Flash-Next's mode, on its replies of record, stands in for 4.8 to 6.8% of its picks and
-gives exact's most likely token at 93 to 96% of the positions, KL 2 to 3e-2 (`results/qwen.md`).
+gives exact's most likely token at 93 to 96% of the positions, KL 2 to 3e-2 (`results/drafting.md`).
 Here the code reply has a fifth of its picks stood in for and parts from exact's most likely token
 at one position in ten, KL four times Flash-Next's; and the mode reads about as many experts from
 the drive as exact does, behind the picks rather than in their way: some 76 a token admitted on the
@@ -1264,7 +1264,7 @@ is decided the same for these templates: a call the reply's limit cuts goes out 
 that runs; a string value goes out as it comes; a value that quotes the template's own closer with a tag
 after it goes out with arguments that are not JSON; a block that gives no call goes out as text; the other
 shapes (JSON in the wrapper, a parameter's tag as the opener, a call without its wrapper where the turn ends
-after it, openers off by a token, and the rest of `results/client.md`, "Calls the model writes in other
+after it, openers off by a token, and the rest of `results/clients.md`, "Calls the model writes in other
 shapes") are read only for a tool the request declares. One thing fits better here than for Flash-Next:
 these templates render an earlier call's `true` as `True`, which the reader already takes for JSON's `true`
 in a value whose schema is not a string's.
@@ -1328,7 +1328,7 @@ $PYCPU -I lab/serve.py all $E $M20 $C/wiki-20b.bin --ram-gb 1                   
 ## Pictures
 
 Each file's repository has a vision part beside it, `mmproj-Ornith-1.5-35B-BF16.gguf` (902,822,240
-bytes, `VORN35`) and `mmproj-Ornith-1.5-122B-BF16.gguf` (912,263,200 bytes, `VORN`; `results/models.md`).
+bytes, `VORN35`) and `mmproj-Ornith-1.5-122B-BF16.gguf` (912,263,200 bytes, `VORN`; `results/files.md`).
 Measured 2026-11-28, one rig job at a time with other jobs between them; `docs/qwen4-vision.md`
 section 13 has every table and command, and `$C/ornith-vision/` the outputs. No control was run.
 

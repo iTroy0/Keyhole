@@ -100,9 +100,9 @@
 //! **Rows side by side.** Each partial sum is a chain of fused multiply-adds, each waiting on the
 //! one before (4 cycles on Zen 4), so one row for one vector waits more than it computes: `rows`
 //! takes 4 rows at once for one vector and 2 for two to four, each block of a row decoded once,
-//! each piece of a vector loaded once for its rows (results/quants.md, "The CPU's experts of
+//! each piece of a vector loaded once for its rows (results/archive/writing-history.md, "The CPU's experts of
 //! several inputs"). Five vectors or more on rows of 2,048 columns or more go over the columns in
-//! tiles that stay in a core's first-level cache, six a decode (`tiled`, `Tiles`; results/quants.md,
+//! tiles that stay in a core's first-level cache, six a decode (`tiled`, `Tiles`; results/reading.md,
 //! "The CPU's K-quant experts over their columns in tiles").
 //!
 //! **One skeleton, a decode step a format.** What differs by format is `Decode`: a block's bytes into
@@ -1684,7 +1684,7 @@ unsafe fn first_tile<K: Decode>(w: &[u8], row: usize, m: usize, tile: usize) {
 /// operations as in `rows` and `plain`, and every result has their bits (the test
 /// `tiles_give_the_kernel_s_bits`). `rows` passes over all of every vector for each row: 8
 /// vectors of 2,048 floats are 64 KB, twice a core's first-level cache; here a tile of the
-/// vectors stays in that cache while the group's rows use it (results/quants.md, "The CPU's
+/// vectors stays in that cache while the group's rows use it (results/reading.md, "The CPU's
 /// K-quant experts over their columns in tiles"). The group's rows are as many streams, which
 /// the CPU's own prefetching does not follow: each step asks for the bytes the same step of the
 /// next tile, or of the next group, will read. `tile`: blocks a tile; `group`: rows, at most
@@ -1778,7 +1778,7 @@ unsafe fn tiled8<K: Decode, const G: usize, const R: usize>(w: &[u8], xs: &[&[f3
 
 /// The least row (columns) `many` puts in tiles, and each path's plan, sized by `kbench kqtiles`
 /// on Qwen4-35B-A3B's experts in a core's cache, both of the core's threads at work (ns a block of
-/// 256 weights and vector at 32 vectors; results/quants.md): on AVX-512 at 6 vectors a decode,
+/// 256 weights and vector at 32 vectors; results/files.md): on AVX-512 at 6 vectors a decode,
 /// rows two side by side, the task's 32 rows a group and tiles of 12 KB of the vectors, Q4_K's
 /// gate 9.4 for 17.0 as built, Q5_K's 12.6 for 21.5, IQ4_XS's 10.2 for 14.3 (4 vectors a decode
 /// 10.2, 14.5 and 11.1); on AVX2 (one row at a time) Q4_K's 18.0 for 27.4, Q5_K's 16.2 for 22.1.
@@ -2036,7 +2036,7 @@ pub(crate) mod tests {
     use Kq::*;
 
     /// The paths of AVX-512 and AVX2 that this PC's CPU has, each checked whatever KEYHOLE_SIMD says: both
-    /// where it has AVX-512, AVX2 alone where it has not (a Ryzen 9 5900X, `results/rx9070xt.md`), as
+    /// where it has AVX-512, AVX2 alone where it has not (a Ryzen 9 5900X, `results/cards.md`), as
     /// `crate::simd` picks them.
     fn paths() -> Vec<Simd> {
         assert!(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c"), "the tests are for a CPU with AVX2, FMA and F16C at least");

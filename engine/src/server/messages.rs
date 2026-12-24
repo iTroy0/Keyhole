@@ -81,7 +81,7 @@ fn text(data: &Json) -> String {
 
 /// Whether a prompt of `prompt` tokens and the `limit` tokens asked for at most (`max_tokens`) fit a
 /// context of `ctx`; if not, the API's words for it, which Claude Code reads: on the first it shortens
-/// the conversation, on the second it asks for less or shortens (`lab/window.py`, results/client.md).
+/// the conversation, on the second it asks for less or shortens (`lab/window.py`, results/clients.md).
 /// Without the second, a reply could run into the end of the context, and Claude Code ends a session there.
 fn fits(prompt: usize, limit: usize, ctx: usize) -> Result<(), String> {
     if prompt >= ctx {

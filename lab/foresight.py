@@ -29,7 +29,7 @@ runs, not a result. Record traces without the head (no --head, or --draft 0): wi
 in the same pass, which a move made between passes could not serve.
 
 The cost a written token would pay, reported per probe: its weights (f16) and multiply-adds for every layer, and the
-time to read those weights at this PC's rates (VRAM 640 GB/s on an RX 9070 XT; RAM about 44 GB/s, results/rx9070xt.md):
+time to read those weights at this PC's rates (VRAM 640 GB/s on an RX 9070 XT; RAM about 44 GB/s, results/cards.md):
 a probe that runs on the GPU between two layers must stay far under the layer's own 0.1 ms.
 """
 import os

@@ -141,7 +141,7 @@ pub(super) fn squares_order(d: usize) -> Option<Vec<usize>> {
 /// sum of squares written as the fused multiply-adds the driver makes of theirs
 /// (`squares_order`), the same norm; the same bits (`kbench rewrites writes`). The order of the
 /// squares had to be read from the machine code: added as the source of those kernels has it,
-/// in one straight walk, it rounded otherwise (results/qwen-kernels.md, the tenth pass).
+/// in one straight walk, it rounded otherwise (results/writing.md, the tenth pass).
 pub fn after_moe_at(d: usize) -> Option<String> {
     let order = squares_order(d)?;
     let each = |text: &str| (0..order.len()).map(|e| text.replace('#', &e.to_string()).replace('@', &format!("lane + {e}u * WIDE"))).collect::<String>();
@@ -179,7 +179,7 @@ fn written_out(kernel: &str, body: &str, order: &[usize]) -> String {
     [FOLD, &kernel].concat().replace("let (s, t) = (group.x, group.y);", "let s = group.x;\n    let t = group.y;")
 }
 
-/// The head's two inputs, normed (docs/qwen4-mtp.md section 3): ê = RMS(e) ⊙ enorm of each
+/// The head's two inputs, normed (results/drafting.md section 3): ê = RMS(e) ⊙ enorm of each
 /// position's token, and Ĥ_s = RMS(H_s) ⊙ hnorm_s of each stream of the residual the position
 /// is paired with: the row of x `pp.shift` rows before its own, and where the run has no such
 /// row, `last`. One workgroup of 256 threads per (stream, or as the fifth the embedding;

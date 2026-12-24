@@ -1,5 +1,5 @@
 //! Takes VRAM in steps beside a running engine and gives it back: another program that asks for
-//! GPU memory while the engine writes, under control (results/qwen-vram.md).
+//! GPU memory while the engine writes, under control (results/placement.md).
 //!
 //! ```text
 //! vramtake [--step-mb 128] [--every 2] [--max-gb 8] [--wait 8] [--after 15] [--seconds 150]

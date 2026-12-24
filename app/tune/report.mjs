@@ -63,5 +63,5 @@ export function tuneReport({ start, verdict, done = null, file = null, how = "th
         "",
         "</details>",
     ].join("\n");
-    return { title, text, url: `${ISSUES}?${new URLSearchParams({ template: "tune.md", title, body: text })}` };
+    return { title, text, url: `${ISSUES}?${new URLSearchParams({ template: "results/tune.md", title, body: text })}` };
 }

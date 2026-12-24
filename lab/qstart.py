@@ -609,7 +609,7 @@ if __name__ == "__main__":
         S, warm = qhot.sessions(sys.argv[1])
         names = tuple(a for a in rest if a in S) or tuple(S)
         if what == "same":
-            want = dict(real1=57.0, real2=39.9, **{"held-read": 48.9}, qa=62.1, chat=46.4)  # results/qwen-hot.md, the co-activation study: "the engine today"
+            want = dict(real1=57.0, real2=39.9, **{"held-read": 48.9}, qa=62.1, chat=46.4)  # results/archive/placement-history.md, the co-activation study: "the engine today"
             for k in HELD:
                 got = shares(*today(S, warm, k), S[k][1] > 0)[1]
                 print(f"{k}: {got:.1f}% of the written picks in VRAM; the co-activation study's row: {want[k]}")

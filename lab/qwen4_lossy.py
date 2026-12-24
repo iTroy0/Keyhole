@@ -1,4 +1,4 @@
-"""What storing Qwen3.8-Flash-Next's weights in fewer bits costs its output, class by class (results/qwen-lossy.md).
+"""What storing Qwen3.8-Flash-Next's weights in fewer bits costs its output, class by class (results/quality.md).
 
 A variant is the lab's reference (lab/qwen4.py) with some classes of tensors read in another form. It
 runs on the tokens of the exact pass (teacher-forced) and is compared with that pass: KL of the

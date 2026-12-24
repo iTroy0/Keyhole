@@ -31,7 +31,7 @@ use super::*;
 /// and again for the step made after it (`ahead_for`). So a model with the head has none unless
 /// KEYHOLE_WARM asks for it. With KEYHOLE_WARM=share, a run has it only while the CPU computes SHARE
 /// of the picks or more (`Qwen4::warming`): where VRAM holds few experts, as a long context leaves
-/// Qwen4-35B-A3B's (results/qwen4-35b.md, "The cache warm-up where VRAM holds few experts").
+/// Qwen4-35B-A3B's (results/writing.md, "The cache warm-up where VRAM holds few experts").
 pub(super) struct WarmUp {
     pipes: Vec<ComputePipeline>,     // by how many buffers a layer's read binds (`warm_kernel`)
     binds: Vec<(usize, BindGroup)>,  // [layer l]: the read in layer l's wait, of layer l + 1's weights

@@ -44,7 +44,7 @@ brings its window to the front; started while the first one still stops its engi
 40 s); started while the first one waits for Claude Code's terminal, it says so and ends. If the host ends before the
 window can show it, the end of `results\cache\app.log` says why.
 
-What the window costs (`results/client.md`, "What the app's window and host take"): 7 processes and 124 MB of private
+What the window costs (`results/clients.md`, "What the app's window and host take"): 7 processes and 124 MB of private
 memory on the Start page, 188 MB while a long reply streams, and no GPU memory; the Edge window was 9 processes, 168 to
 170 MB and 227 MB. The host is about 37 MB under either.
 
@@ -220,7 +220,7 @@ leaves, so a few GB of their experts are read from the drive.
   and 524,288 for the exact modes of Qwen4-35B-A3B's files in 4 to 6 bits, are only chosen by hand
   ([modes.md](modes.md), "Context").
 - **fastest**: of Qwen4-35B-A3B's files that fit this PC, where two or more do, the one that wrote the same reply fastest
-  ([results/quants.md](../results/quants.md), "The CPU's experts of several inputs, and an AVX2 path"). **nearest the
+  ([results/archive/writing-history.md](../results/archive/writing-history.md#the-cpus-experts-of-several-inputs-and-an-avx2-path-2026-12-05-evening), "The CPU's experts of several inputs, and an AVX2 path"). **nearest the
   8-bit file**: of those, the lowest KL from the 8-bit file's output on the code reply. On the PC above at 131,072:
   UD-IQ4_XS, and UD-Q5_K_M (UD-Q5_K_XL and UD-Q6_K_XL, nearer still, read 1 GB from the drive there).
 
@@ -341,7 +341,7 @@ the least from the drive: the least, then each nearer the 8-bit file than the on
 
 The chosen model's files are a table, a row a file: a dot for whether this PC has it (a ring where part of it came),
 its name within the model and its tag, its size, its distance from the model's reference (**From 8-bit**: the KL of
-its output from the 8-bit file's on a code reply, [results/quants.md](../results/quants.md); for Swift-Qwen4-35B-A3B
+its output from the 8-bit file's on a code reply, [results/files.md](../results/files.md#unsloths-gguf-files-of-qwen4-35b-a3b-on-the-engine-the-gate-the-distance-from-the-8-bit-file-the-speeds); for Swift-Qwen4-35B-A3B
 **From BF16**, its publisher's own figure, which is another yardstick), the RAM it takes on this PC as a bar and in
 words (`14 GB RAM`, or `21 GB RAM + 10 GB drive` where the drive would be read), the bars on one scale for the
 model's files, and its state in a word, with
@@ -398,7 +398,7 @@ after.
 4-bit copy are not downloaded: **Make** has the engine make one (`keyhole-engine make`) from its source, once that is
 here and while no engine runs, holding the rig as a start does. The engine writes the same file, byte for byte, as
 llama.cpp's `llama-quantize` (b12977) made ([qwen4-35b.md](qwen4-35b.md), sections 9 and 10;
-[results/made-files.md](../results/made-files.md)), and the app checks it by its SHA-256 before it takes its name. The
+[results/files.md](../results/files.md#the-model-files-made-on-this-pc-the-engines-make-against-llama-quantizes-files)), and the app checks it by its SHA-256 before it takes its name. The
 4-bit-experts file's second part is the 8-bit file's own, linked to it. While it is made, its panel shows the engine's
 progress and **Stop** (nothing of it is kept). The files with 4- and 5-bit experts use the head's 4-bit copy in place of
 the 8-bit head where it is here (a draft step of 1.0 to 1.2 ms for 1.7, and 385 experts more in VRAM; the text is the
@@ -413,7 +413,7 @@ IQ4_NL-experts file made on this PC: IQ4_XS, Q8_0, Q5_K_M, Q4_K_M, Q4_K_XL, Q5_K
 that packing, and each started exact as unsloth's file of the packing is (`qwen4-35b-swift` as `qwen4-35b-iq4xs`,
 `qwen4-35b-swift-exact` as `qwen4-35b-exact`, `qwen4-35b-swift-q5km` as `qwen4-35b-q5km`, and so on). Its tab gives its
 publisher's own figures against the stock model, marked as theirs, and its table each file's distance as the
-publisher's card has it (the mean KL from the BF16 parent, by llama.cpp on WikiText-2: [results/swift.md](../results/swift.md)),
+publisher's card has it (the mean KL from the BF16 parent, by llama.cpp on WikiText-2: [results/quality.md](../results/quality.md#swift-qwen4-35b-a3b-against-the-stock-model)),
 which is not the distance from an 8-bit file that the stock model's table gives; what was measured here is in
 [qwen4-35b.md](qwen4-35b.md), section 11. The default stays UD-IQ4_XS.
 
@@ -566,7 +566,7 @@ the seconds they took, so a session's first call gives the base. With a context 
 reads 1,200 tokens a second, a Read gives 1,800 lines or 72,000 characters and a WebFetch 27,000 characters; with
 Flash-Next reading 110 a second, the base. In one recorded session at the base sizes the model read the first 6,000
 characters of each of five pages of 24,000 to 99,000 and went on without the rest
-([results/client.md](../results/client.md), "The app's tools in a session that built a site"). The tools' descriptions name no
+([results/archive/clients-history.md](../results/archive/clients-history.md#the-apps-tools-in-a-session-that-built-a-site-2026-12-14), "The app's tools in a session that built a site"). The tools' descriptions name no
 size, so they are the same text in every request; a result that is cut says where the next part begins.
 
 ### Background commands
@@ -680,7 +680,7 @@ It takes time: the summary is written at the model's speed and the shortened con
 note in the conversation says "Making room", with about how long each part takes, and the summary shows as it is
 written; afterwards the note is one line, how many tokens became how many in how long. Stopping it leaves the context
 as full as it was. In one run planned for 4,096 tokens, 3,523 tokens became 2,698 in 26 s, 13 to summarise and 13 to
-read again (`results/client.md`, "The chat window on the engine"); at 262,144, 254,368 tokens held, the summary of 2,647
+read again (`results/archive/clients-history.md`, "The chat window on the engine"); at 262,144, 254,368 tokens held, the summary of 2,647
 tokens with its thinking was written in 18.7 s. What compaction costs in Claude Code is in [limits.md](limits.md).
 
 An engine started with a mark in **Stale steps leave from** (off by default) makes room sooner by itself: past the mark
@@ -694,7 +694,7 @@ What the engine has read of a chat is in the GPU's memory, and gone once Keyhole
 chat is then read again at its next message, 47 s for 100,000 tokens on the reference PC. **Keep long chats ready** (Settings,
 Chat; off by default) keeps it on the drive. A long chat you open again goes on at once: one of 125,000 tokens came back in
 0.9 s where reading it took 62, and its next message was answered 2 s after it was sent
-([results/saved.md](../results/saved.md)).
+([results/long-context.md](../results/long-context.md#chats-kept-on-the-drive-keyhole_saveddir-off-unless-set)).
 
 - **What it takes.** 100,000 tokens take some 2.7 GB on the drive at a context past 131,072, 5 GB up to there, and 6 GB with
   Qwen3.8-Flash-Next; the setting says it for the chosen start, and what the chats kept now take. **Room for them, at most**
@@ -901,7 +901,7 @@ What the model writes can be seen beside the chat, in the preview pane, as it is
   pane has it): told only "shown", a model took a page for seen as it meant it. In one recorded session without this
   tool, 32 of 73 replies went into looking at the page being built through a browser for the command line: 14 that only
   ran its commands, with 34 s of waits written into them, and 18 that only read a picture one of them had taken
-  ([results/client.md](../results/client.md), "The app's tools in a session that built a site"). With it, the same
+  ([results/archive/clients-history.md](../results/archive/clients-history.md#the-apps-tools-in-a-session-that-built-a-site-2026-12-14), "The app's tools in a session that built a site"). With it, the same
   task took 52 replies, none of them such a command, and the model called Look 18 times unasked ("The same task with
   those tools"). A look that comes in the same reply as the background command that starts the page's server waits
   for its port, 10 s at the most; and where a file is not where the model names it, Look and Show say where the folder
@@ -1063,6 +1063,7 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/mcp.mjs` | `serve` for Claude Code (a server a process) and `count` for measuring a server |
 | `app/opencode.mjs` | OpenCode set up for the engine and taken out again, from the Engine screen or a terminal ([other-tools.md](other-tools.md)) |
 | `app/bench.mjs` | Measure this PC: the README's measurement of a Qwen4-35B-A3B file here, and its report to share |
+| `app/numbers.json` | the reference PC's numbers, for Measure's report, the README and `docs/` alike; `app/release/measure.mjs` measures them at a release, `docs/numbers.mjs` puts them into the pages |
 | `app/bench/` | its parts: the runs' lines read (`lines.mjs`), the verdict (`verdict.mjs`), where the time goes (`where.mjs`), the results kept (`history.mjs`) |
 | `app/tune.mjs` | Tune for this card: the engine's tune of a file with the engine stopped, Re-check, Forget, and each file's tune as `engine inspect` gives it |
 | `app/tune/` | its parts: the engine's `tune` run and its JSON lines read (`run.mjs`), the report to share (`report.mjs`), the shapes a run's load took (`shapes.mjs`), the power state (`power.mjs`), and `keyhole-cli tune` (`command.mjs`) |

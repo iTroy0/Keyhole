@@ -1,6 +1,6 @@
 //! Chats kept on the drive (KEYHOLE_SAVED=DIR; off unless set), so that a conversation opened again after the engine was
 //! started anew, or after others took its place, goes on without its prompt read again: 125,000 tokens of Qwen4-35B-A3B
-//! taken back in 0.9 s where the read took 62 s on the reference PC (results/saved.md). Switched on, off, or to another
+//! taken back in 0.9 s where the read took 62 s on the reference PC (results/long-context.md). Switched on, off, or to another
 //! KEYHOLE_SAVED_GB while the engine runs by POST /keyhole/saved, the context it holds going on (`Server::keeps`).
 //!
 //! **Which.** A request names its chat (`keyhole_chat`: up to 64 letters, digits and hyphens), as the app's do; a

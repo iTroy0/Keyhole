@@ -20,7 +20,7 @@ every run sends the same results in the same eight requests; the eighth reply en
 may be 384 tokens at most. Exact mode writes too slowly for eight in a job: `short` is the first five.
 
 `cases` provokes, in one conversation, what made a real session (S1) read its whole prompt again twice
-(results/client.md): a reply cut off by max_tokens and sent back as it came, and a call sent back with its
+(results/clients.md): a reply cut off by max_tokens and sent back as it came, and a call sent back with its
 arguments in another order, as a client may re-serialize a call. It prints what the server kept of each.
 
 `back` makes a prompt differ late, which no rendering can prevent: a file's lines pasted and asked about (3,400
@@ -29,7 +29,7 @@ put into its middle, and that third request once more as it was (a retry). It pr
 engine goes back to a checkpoint of its recurrent state (qwen4.rs `rewind`) where it once read everything again.
 
 `think` sends, each as the first request of a session, two requests of the kind whose reply thought for all of its
-8,192 tokens in a real session (results/client.md): a whole file in one call. 1,400 tokens a reply: room
+8,192 tokens in a real session (results/clients.md): a whole file in one call. 1,400 tokens a reply: room
 past the server's cap on thinking at effort low (1,024) for what follows it. Each request restarts the server's
 context and memory (`keyhole_restart`), so that a request repeats whatever the one before it wrote, and two runs
 are compared request by request. Per request: the server's count of

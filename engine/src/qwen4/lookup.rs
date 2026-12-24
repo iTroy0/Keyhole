@@ -1,4 +1,4 @@
-//! Drafts copied from the context (prompt lookup decoding, docs/prior-art.md; docs/qwen4-mtp.md
+//! Drafts copied from the context (prompt lookup decoding, docs/prior-art.md; results/drafting.md
 //! section 13): the context's tokens, where each run of its last few tokens last ended, and how
 //! often a copied draft was the text, which decides how far a pass copies (`Qwen4::drafts`). The
 //! model checks every draft as it checks the head's, so the text is the text without them.
@@ -208,7 +208,7 @@ impl Lookup {
     /// bits (VRAM served 86 to 93% of the picks), and 6 to 9 ms for 13 to 15 with them in 8 bits
     /// (62 to 77%): a draft pays if it is the text 0.3 and 0.55 of the time. The line through
     /// those two, by the share of the passes' picks that VRAM did not serve, held to 0.3 to 0.9
-    /// (results/qwen.md, "Drafts copied from the context").
+    /// (results/drafting.md, "Drafts copied from the context").
     pub(super) fn floor(&self) -> f64 {
         self.floor.unwrap_or_else(|| {
             let [all, vram] = self.picks;

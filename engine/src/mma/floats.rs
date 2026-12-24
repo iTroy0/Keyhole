@@ -2,7 +2,7 @@
 //! kquant_many's kernels for a dense matrix (`dense`, `dense_q8`, `mixer`), a thread a row for 16 positions at once, each
 //! position's input read once for a subgroup of threads. The units take a product in two limbs of int8 with their sums in
 //! int32 (mma.rs); an RX 7900 GRE made 6 to 8.5 T multiply-adds a second of the model's products so, and 8.5 to 12.5 T in
-//! this form (`kbench mma forms`; results/qwen-read.md, "Long pieces in f32"). The units stay ahead on the longest rows,
+//! this form (`kbench mma forms`; results/reading.md, "Long pieces in f32"). The units stay ahead on the longest rows,
 //! Q8_0's of 4,096 and 8,192 weights, and keep them.
 //!
 //! The bits: a K-quant's or IQ4_XS's rows get a step's, which the units' do not (their inputs are rounded into the limbs);
@@ -11,8 +11,8 @@
 //! on rows of 256 and 512 (1.6e-8 to 2.3e-8 for 1.0e-8 to 1.4e-8).
 //!
 //! On RDNA3's cards (`CARDS`), measured on an RX 7900 GRE, and on RDNA4's (`RDNA4`), measured on an RX 9070 XT: its units
-//! make 2.6 times the int8 products of the other's a second (results/rx9070xt.md), and yet it read 16,384 tokens 4.1% faster
-//! so (results/qwen-read.md, "Asked for on a card the placed kernels do not fit"). An integrated GPU reads the weights, here
+//! make 2.6 times the int8 products of the other's a second (results/cards.md), and yet it read 16,384 tokens 4.1% faster
+//! so (results/reading.md, "Asked for on a card the placed kernels do not fit"). An integrated GPU reads the weights, here
 //! again for every 16 positions, from the machine's RAM and keeps its units, unless KEYHOLE_MMA_FLOATS=1 asks for these.
 
 use super::Codes;

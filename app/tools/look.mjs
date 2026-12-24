@@ -5,7 +5,7 @@
 // and of the folder's own server is looked at without a question; another server of this PC is asked about as a site is
 // (host/allow.mjs); nothing of the web is looked at here (WebFetch reads it, asked by site), and nothing of the app's own
 // ports. Offered where the model sees pictures and this PC has Edge or Chrome.
-// One recorded session, before this tool, shows what it is for (results/client.md, "The app's tools in a session that
+// One recorded session, before this tool, shows what it is for (results/archive/clients-history.md, "The app's tools in a session that
 // built a site"): 32 of its 73 replies went into looking at the page being built through a browser for the command line
 // that the task's message named, 14 that only ran its commands (with 34 s of waits written into them) and 18 that only
 // read a picture one of them had taken.

@@ -20,7 +20,7 @@
 //!
 //! That a long piece's down product read its input once for all the rows is the idea of AMD's Loom project, from its notes on
 //! Qwen3.8-Flash-Next's mixers (github.com/loom-fun/loom-skills, MIT); its kernels are others and take 16-bit floats.
-//! Measured on an RX 7900 GRE (`kbench mma held`; results/qwen-read.md, "The mixers' down products").
+//! Measured on an RX 7900 GRE (`kbench mma held`; results/reading.md, "The mixers' down products").
 
 use super::{floats, op, Codes, Spv};
 

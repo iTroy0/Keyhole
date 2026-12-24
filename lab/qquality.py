@@ -1,5 +1,5 @@
 """Does a mode of the engine, or the sampling temperature, change how exactly Qwen3.8-Flash-Next copies text and how
-well it writes code? (results/qwen-code-by-mode.md)
+well it writes code? (results/quality.md)
 
     python -I lab/qquality.py check                               the self-check: no model, no rig
     python -I lab/qquality.py plan                                the trials by name, and what each asks

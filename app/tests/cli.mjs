@@ -296,7 +296,7 @@ try {
         [code, out, err] = await whole(["tune", IQ4, "--share"], T);
         const link = out.trim().split("\n").at(-1), form = new URL(link);
         assert.ok(code === 0 && out.startsWith(`# Tune result: AMD Radeon RX 7900 GRE, IQ4_XS, Keyhole `) && out.includes("| Writing | **+3.10%** | 0.29% | 134 | yes | yes |"), out);
-        assert.deepEqual([form.origin + form.pathname, form.searchParams.get("template"), form.searchParams.get("body").includes("`keyhole-cli tune`")], ["https://github.com/iTroy0/Keyhole/issues/new", "tune.md", true]);
+        assert.deepEqual([form.origin + form.pathname, form.searchParams.get("template"), form.searchParams.get("body").includes("`keyhole-cli tune`")], ["https://github.com/iTroy0/Keyhole/issues/new", "results/tune.md", true]);
         for (const own of [os.homedir(), os.userInfo().username, top]) assert.ok(!out.slice(0, out.indexOf(link)).includes(own) && !decodeURIComponent(link).includes(own), own);
         // The verdict by intervals: a part undecided keeps its defaults while the other is kept, after the session went on (a
         // total that grew); the report says each part's decision and the rounds more. Could not tell: the engine's sentence as

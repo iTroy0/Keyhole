@@ -32,7 +32,7 @@ can do and how they ask.
   rule that a browser adds `Origin` to a request it sends to another site, which `docs/prior-art.md`
   ("A server on 127.0.0.1 that a web page must not reach") gives as remembered, not read; the
   refusal under rebinding does not rest on it. The server sends no CORS headers, so a client that
-  runs inside a browser page cannot use it (`engine/src/server/http.rs`, `foreign`; `results/client.md`,
+  runs inside a browser page cannot use it (`engine/src/server/http.rs`, `foreign`; `results/clients.md`,
   "A web page cannot reach the server"). It was not tested with a real browser.
 - **`code.sh` checks the port first**: if something already answers there, it stops instead of
   giving Claude Code to that other server.
@@ -47,7 +47,7 @@ can do and how they ask.
   decides whether to run them (`engine/src/server.rs`). A call written without its wrapper counts only
   where the turn ends after it, so an example of the format or a line that begins like a call in the
   middle of an answer is not sent as one; and a call whose value may have been cut short at a closer it quoted goes out with arguments that are not JSON, so that no
-  client runs it (`engine/src/qwen/reader.rs` and `engine/src/qwen/markup.rs`; `results/client.md`,
+  client runs it (`engine/src/qwen/reader.rs` and `engine/src/qwen/markup.rs`; `results/clients.md`,
   "Calls the model writes in other shapes").
 - **Serving, it reads no files but the model's own**: the model's files, the warm-up file, the vision
   file, in `qwen-lean` the 4-bit copies, and in `qwen-fixed8` the file of the 8-bit file's
@@ -76,7 +76,7 @@ can do and how they ask.
 ## What the tools for Claude Code can do
 
 Claude Code runs every tool itself. Whether and how it asks before a tool runs is Claude Code's own
-behaviour, and its permission prompts were not tested with the engine (`results/client.md`, "Web
+behaviour, and its permission prompts were not tested with the engine (`results/archive/clients-history.md`, "Web
 search and fetch" and "A tool that writes a file", their "Not tested").
 
 - **Skipping permission prompts**: `--dangerously-skip-permissions` given to `code.sh` goes on to
@@ -98,7 +98,7 @@ search and fetch" and "A tool that writes a file", their "Not tested").
   name could answer with another address between the check and the request; the file says so.
 - **Risk: a web page is untrusted text.** It may hold sentences written to steer the model. With
   permission prompts skipped, the model could read a file and send its content out in a URL without
-  being asked (`results/client.md`, "Web search and fetch"). Keep the prompts on when the model
+  being asked (`results/archive/clients-history.md`, "Web search and fetch"). Keep the prompts on when the model
   reads the web, or remove the `web` server from `code-mcp.json`.
 - **The status line**: `code.sh` gives Claude Code the `statusLine` of your
   `~/.claude/settings.json`, if it has one; that is your own script, run by Claude Code.
@@ -200,7 +200,7 @@ folder it is started in. What follows is that file's own rules (its header, and 
 ## Downloads
 
 The engine downloads nothing. The model files are downloaded by the app or `keyhole-cli` (below), or by hand as
-`docs/setup.md` says for Qwen3.8-Flash-Next and `results/models.md` for the others; poppler (only
+`docs/setup.md` says for Qwen3.8-Flash-Next and `results/files.md` for the others; poppler (only
 for PDFs) as `docs/setup.md` says, with a SHA-256 to check there; llama.cpp (only to compare
 against) as `docs/benchmarks.md` says, with its zips' SHA-256 in `results/archive/baselines.md`.
 `qwen-fixed8`'s file of 0.38 GB is fetched, when you run it, by `lab/qfixed8.py --fetch` from the

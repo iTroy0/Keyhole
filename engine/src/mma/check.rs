@@ -2,7 +2,7 @@
 //! weights as the kernel reads them, a position's limbs as the kernel makes them, the int32 sums, then the f32 sums in
 //! the kernel's order. Two cards whose units agree with it agree with each other. The units' own check at the load
 //! (`run`) holds one product of every kind against it, on every device but AMD's units, where `kbench mma exact` holds
-//! every kind in several shapes (results/qwen-read.md, "A long piece's products on NVIDIA's matrix units").
+//! every kind in several shapes (results/cards.md, "A long piece's products on NVIDIA's matrix units").
 
 use super::{product_on, Codes, Rows, Way};
 use crate::kquant_kernels as kk;

@@ -16,7 +16,7 @@ export const ramMost = total => Math.max(8, Math.round(total / GIB) - 4);
 /** The records' card: the experts in VRAM that the catalog gives were held by a 16 GB GPU. */
 const CARD = 16 * GIB;
 /** The VRAM other programs held on that card beside those loads: 1.11 GB in the loads that checked the catalog's counts
- *  (results/quants.md, "The loads against the catalog's counts"), Windows' desktop among them. 1.0 GB is taken: with
+ *  (results/placement.md, "The loads against the catalog's counts"), Windows' desktop among them. 1.0 GB is taken: with
  *  what this PC's other programs hold in its place (`gpu.others`), the reckoning stays under a load where they held
  *  none, an RTX 3070 Laptop GPU's (UD-IQ4_XS: 1,731 experts at 32,768 in app/tests/bench-runs/rtx-3070-laptop-write.txt,
  *  1,746 at 49,152 as the app started it; 1,705 reckoned). Where this PC's are not measured, the same 1.0 GB. */
@@ -61,7 +61,7 @@ const BESIDE = 5248;
  *  fills; `full`: that context), `rooms` whether RAM keeps each of
  *  them at its own size (below). The experts in VRAM are the load's; as the context fills, its keys and values take
  *  the room of experts, which then need RAM: a full 262,144 of Qwen4-35B-A3B's 16-bit keys took 3,020 of a load's 4,934
- *  (results/qwen4-35b.md, "What a long context costs a token"); `seen` the time of the load the figures took the experts
+ *  (results/archive/long-context-history.md, "What a long context costs a token"); `seen` the time of the load the figures took the experts
  *  in VRAM from, null where they are reckoned. Null figures where the file or the PC gives none; without the card's
  *  memory (no GPU read), only the RAM's: the room for experts in VRAM is not known, so no file is said to fit or not, and
  *  the context stays at the shortest (a 16 GB card's reckoning in its place said every file fit an 8 GB laptop). */
@@ -155,7 +155,7 @@ const best = (pc, ctx, has, better, loads) => {
     const among = full.length ? full : fitting; // a tag compares: with one file that fits, none
     return among.length > 1 ? among.sort((a, b) => better(a.fit, b.fit))[0].id : null;
 };
-/** The page's two tags, each a fact of the records: "fastest", the file that wrote the same reply fastest (results/quants.md,
+/** The page's two tags, each a fact of the records: "fastest", the file that wrote the same reply fastest (results/files.md,
  *  like for like: each file following the IQ4_NL-experts file's reply), and "nearest the 8-bit file", the lowest KL from the
  *  8-bit file's output on the code reply; each among the files that fit this PC. */
 export const fastest = (pc, ctx = 0, loads = null) => best(pc, ctx, f => f?.tps != null, (a, b) => b.tps - a.tps, loads);

@@ -20,11 +20,11 @@ whose batch trades each layer's most picked experts into VRAM, then a token at a
 leavers are read back into RAM. A pick that neither holds is a read that exact mode waits for.
 
 The clock (`Drive`): a token is BASE ms of the GPU's and the CPU's work, spread evenly over its 48 layers, plus a
-layer's wait for the experts it misses, 0.23 + 0.47 n ms for n of them (results/qwen.md, "Exact mode's SSD part").
+layer's wait for the experts it misses, 0.23 + 0.47 n ms for n of them (results/placement.md, "Exact mode's SSD part").
 Reads ahead get only the drive's idle time: in each layer's share of BASE the drive delivers experts at RATE ms each
 (5.8 GB/s: 0.476 ms; 4.4 GB/s, the slower day: 0.63 ms), a read at a time from a queue, and a read ahead never delays a
 read that is waited for (an ideal the drive does not give: COST=0.65 adds what the drive measured, 1.72 ms for a waited
-read beside reads ahead in flight where it takes 1.07 alone, results/qwen-served.md, to each layer that waits while
+read beside reads ahead in flight where it takes 1.07 alone, results/writing.md, to each layer that waits while
 reads ahead are queued). The moves' read-backs take their time from the token's first window. Idle time is not saved
 up while the queue is empty, and a read ahead not served by the end of the token after its own is dropped. A read
 ahead that arrives is in RAM as a read-back is (as if just used, with the count it had) in the place of what the keep
@@ -43,7 +43,7 @@ import qkeep  # noqa: E402
 E, USED = 512, 10
 VRAM, RAM, LEAD, HALF = qkeep.VRAM, qkeep.RAM, qkeep.LEAD, qkeep.HALF
 PROMPT = 1000
-BASE = 29.0  # ms a token outside the wait: the GPU's 18, the CPU's experts 10.4 (results/qwen.md, the code reply at 24 GB)
+BASE = 29.0  # ms a token outside the wait: the GPU's 18, the CPU's experts 10.4 (results/drafting.md, the code reply at 24 GB)
 FIXED, EACH = 0.23, 0.47  # a layer's wait for n experts: FIXED + EACH n ms
 WARM = Path(__file__).parent.parent / "engine/fixtures/qwen-warm-wiki-1200.bin"  # the launchers' warm-up
 

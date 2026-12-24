@@ -1,5 +1,5 @@
 //! The router's scores beyond its ten picks, written for the study of reading experts ahead
-//! (`results/qwen-ahead.md`): with KEYHOLE_SCORES=FILE in the environment, every step, short run
+//! (`results/archive/placement-history.md`): with KEYHOLE_SCORES=FILE in the environment, every step, short run
 //! and batch of Qwen3.8-Flash-Next writes, for each of its positions and layers, the `KEEP`
 //! experts the router scores highest with their logits, the log of the sum of the exponentials
 //! of all 512 logits (so that any expert's share of the softmax is exp(logit - that)), and the

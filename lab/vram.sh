@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The runs of results/qwen-vram.md: what another program's use of the GPU's memory does to an
+# The runs of results/placement.md: what another program's use of the GPU's memory does to an
 # engine, and how an engine is ended. Each mode is one rig job, from the root of a checkout with
 # the engine built (it builds vramtake too); logs go to results/cache/vram-yield/NAME.*.
 #

@@ -30,7 +30,7 @@ export async function bash(a, env) {
     const done = await run(env.bash, args, { seconds, signal: env.signal, env: shell, shell: true, job: env.job });
     const ports = env.listening ? await env.listening.told(env.chat ?? "") : ""; // what began or stopped listening (listening.mjs)
     // A failed command's result names the folder it ran in: every command starts in the working folder, and a model that
-    // had changed folder in one command took the next for being there, failed twice and asked `pwd` (results/client.md).
+    // had changed folder in one command took the next for being there, failed twice and asked `pwd` (results/clients.md).
     const text = (done.text || "(no output)") + (done.why ? `\n[${done.why}]` : done.code ? `\n[exit status ${done.code}, run in ${slash(process.cwd())}: each command starts there]` : "") + (ports ? "\n" + ports : "");
     if (done.why || done.code) throw new Error(text);
     return text;

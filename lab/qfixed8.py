@@ -1,5 +1,5 @@
 """The always-used tensors of Qwen3.8-Flash-Next's 8-bit file, alone in a small GGUF that the 4-bit file runs with
-(the engine's KEYHOLE_FIXED8, lab/qwen4.py's --fixed8; results/qwen-mixed.md).
+(the engine's KEYHOLE_FIXED8, lab/qwen4.py's --fixed8; results/files.md).
 
 The publisher's two files of the model differ only in the tensors the 4-bit file holds in IQ4_NL: the routed experts,
 and 100 tensors every token uses (the second mixer's hc_ffn_down_inject and hc_ffn_up of each of the 48 layers, the

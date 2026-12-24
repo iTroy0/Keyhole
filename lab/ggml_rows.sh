@@ -22,7 +22,7 @@
 #                         Q2_K, Q4_K and Q5_K compute d * q - m, which a compiler may fuse (with
 #                         -mfma, or on AArch64, whose base instruction set has it); the others only
 #                         multiply, or add before they multiply. A fused build gives the same bits,
-#                         because each product d * q is exact in float (results/quants.md, "Ten
+#                         because each product d * q is exact in float (results/exactness.md, "Ten
 #                         low-bit packings against ggml's own decoders"); the flag keeps the build
 #                         as written all the same.
 #   no -ffast-math        nothing reassociated, no flush of subnormals to zero, no reciprocals.

@@ -1,5 +1,5 @@
 //! kbench: where the GPU's part of a written token of Qwen3.8-Flash-Next goes, kernel by
-//! kernel, and what this card's memory gives our kind of read (results/qwen-kernels.md).
+//! kernel, and what this card's memory gives our kind of read (results/writing.md).
 //!
 //! It needs no model file. The fixed weights are random numbers in the file's shapes
 //! (docs/qwen4exp.md section 3) and in the layouts qwen4.rs gives them; every kernel is

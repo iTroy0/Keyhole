@@ -3,7 +3,7 @@ server's own sampling or at a temperature given, with or without a hint appended
 tool is run. Every request is Claude Code's as code.sh starts it: under --bare its system blocks and its three tools,
 Bash, Edit and Read (lab/session.py), and beside them the tools of code-mcp.json's two servers as `node code-tools.mjs
 files|web` lists them, mcp__files__write, mcp__web__fetch, mcp__web__search; streamed; thinking adaptive, effort low.
-The one tool result a case needs is scripted. Two cases are about a long file (results/client.md): `cut`, a file too long for
+The one tool result a case needs is scripted. Two cases are about a long file (results/clients.md): `cut`, a file too long for
 the reply's limit, where the server ends the call the limit would cut (server.rs), the tool's answer to that call is scripted
 as code-tools.mjs gives it, and the model's next reply is judged (two requests a sample; run it with KEYHOLE_THINK=256 in the
 job's environment, so that the thinking leaves room for the call in CUT_LIMIT tokens and a sample is short); and `nomode`, a
@@ -16,7 +16,7 @@ the content again.
     python -I lab/qcalls.py check                                                             # the judges, on canned calls: no model
 
 ARMS: comma-separated HINT or HINT@T: HINT a name of HINTS, appended to the last system block after a blank line as
-`claude --append-system-prompt` puts it (recorded: results/client.md), or of WORDS or SHAPES, other words or another shape
+`claude --append-system-prompt` puts it (recorded: results/clients.md), or of WORDS or SHAPES, other words or another shape
 for the write tool; T a temperature sent in every request of the arm (none: the server's own, as Claude Code gets it). CASES: names of CASES. `run` starts the server, takes, until 165 s
 after its own start, a sample of the (case, arm) with the fewest below N, so that every job's minutes go to the arms
 alike, appends one line to OUT.jsonl per sample and stops the server. A sample still running at the end is not kept.

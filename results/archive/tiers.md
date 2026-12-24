@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** A replay of recorded gpt-oss-120b routing against measured component speeds (2026-11-24) to predict an exact engine's speed by where each expert is. It is a prediction made before any engine existed; later records measure the engine itself. Numbers of the day: [now.md](../now.md).
+**Status:** A replay of recorded gpt-oss-120b routing against measured component speeds (2026-11-24) to predict an exact engine's speed by where each expert is. It is a prediction made before any engine existed; later records measure the engine itself. Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 Measured 2026-11-24. Exact inference, no trick: every expert the router picks is read in
 full. A token reads 144 experts of 13.25 MB (1.909 GB) out of a pool of 4608 (61 GB), plus

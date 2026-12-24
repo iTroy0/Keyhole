@@ -5,7 +5,7 @@
 // ID.pictures beside it, each named by its content and written once; the conversation's file holds their names. The
 // file is written anew at every step of a turn, and held whole it carried every picture twice, as base64: in the
 // messages the engine is sent and in the items the page shows. A session's 31 pictures of a page made a file of 22.6 MB
-// (results/client.md, "The app's tools in a session that built a site"). In memory a picture is as it was: its base64,
+// (results/archive/clients-history.md, "The app's tools in a session that built a site"). In memory a picture is as it was: its base64,
 // which the engine's request and the page take.
 import crypto from "node:crypto";
 import fs from "node:fs";

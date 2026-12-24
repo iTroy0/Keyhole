@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** What the real gpt-oss targets read per token, from the GGUF headers (2026-11-24). The file's closing estimates are kept as written before the first measurements, which it states above them. Numbers of the day: [now.md](../now.md).
+**Status:** What the real gpt-oss targets read per token, from the GGUF headers (2026-11-24). The file's closing estimates are kept as written before the first measurements, which it states above them. Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 From the GGUF headers (no weights loaded). Command:
 

@@ -52,7 +52,7 @@ E, USED, LAYERS = qkeep.E, 10, 48
 EXPERT = 2_764_800  # bytes of an expert of the IQ4_NL file (store.rs)
 MB = EXPERT / 1e6
 VRAM = 3108  # the default mode's load line at a context of 131,072 with the adapter merged: "3108 experts in VRAM"
-HEAD = 847  # the drafting head's room, in experts (docs/qwen4-mtp.md)
+HEAD = 847  # the drafting head's room, in experts (results/drafting.md)
 SPEEDS = (33, 40, 50, 60, 70, 80, 90, 100)
 WITHIN = (1, 10, 100)
 
@@ -522,7 +522,7 @@ def clocked(S, warm, rows, names, vram, tps, gbs, onways=("wait", "stand"), orde
 
 
 def head(S, warm, names, vram):
-    print(f"RAM {qkeep.RAM}; VRAM with all of the drafting head's room ({HEAD} experts) taken; with a lighter head's (docs/qwen4-mtp.md: 330 to 370 given back); with half; none")
+    print(f"RAM {qkeep.RAM}; VRAM with all of the drafting head's room ({HEAD} experts) taken; with a lighter head's (results/drafting.md: 330 to 370 given back); with half; none")
     for label, group in GROUPS.items():
         group = [k for k in group if k in names]
         if not group:

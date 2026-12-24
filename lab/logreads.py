@@ -9,7 +9,7 @@ prints no such line, so a read of more than a pair's tokens counts only its pair
 printed inside the read, from its line "now msg_N: reading" to its own line: the account of the reply before,
 which a server prints before each prompt's read after the first, comes first in them. Of those, the lines of a
 draft step ("    step ..."), which builds before the server's account went reply by reply printed for every step
-since the load (`results/qwen4-35b.md`, "A served session's account of its runs"). Counts and seconds only:
+since the load (`results/clients.md`, "A served session's account of its runs"). Counts and seconds only:
 nothing of what was said is read.
 
 With --sizes, for each log the reads after the first by how they go through the model (up to 8 tokens a step's
@@ -17,7 +17,7 @@ way, 9 to 31 a piece alone, 32 to 2,048 a pair of pieces or of a piece's halves,
 seconds a read less its one pair where it had one (what a read costs outside its layers), the wait for the n-gram
 layer's rows as a share of the reading ("waited for the n-gram layer's rows N ms"), and least-squares lines
 seconds = a + b * tokens through the reads of up to 512 and of up to 2,048 tokens: a is what a read would cost
-with no token at all, if the cost were a straight line (`results/client.md`, "What a served request costs outside
+with no token at all, if the cost were a straight line (`results/reading.md`, "What a served request costs outside
 its read and its reply"). Where the log has them (KEYHOLE_TIMES, from that section's build on), also the sums of
 each request's parts ("msg_N: the request's parts, ms: ...") and of its read's ("the read's parts, ms: ...").
 """

@@ -4,7 +4,7 @@
 //! its own, and VK_AMD_shader_info's disassembly on stdout and the registers it uses on stderr.
 //! The driver adds, multiplies and fuses as it sees fit (it reorders products and sums and makes
 //! multiply-adds of them); a rewrite keeps a kernel's bits only by doing what its machine code
-//! does, which this shows (results/qwen-kernels.md, the fourteenth pass).
+//! does, which this shows (results/writing.md, the fourteenth pass).
 use ash::vk;
 use keyhole_engine::qwen4_kernels as k;
 use std::collections::HashMap;

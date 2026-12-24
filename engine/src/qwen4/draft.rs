@@ -11,9 +11,9 @@ fn pack_beside() -> bool {
 }
 
 /// With KEYHOLE_HEAD_PROFILE=1 (and with KEYHOLE_JOBS, which times the model's kernels so, jobs.rs), every
-/// kernel of a draft step on the GPU's clock, each in a pass of its own with a stamp after it (results/qwen-kernels.md, "The eleventh pass"); with =2, the step
+/// kernel of a draft step on the GPU's clock, each in a pass of its own with a stamp after it (results/archive/drafting-history.md, "The eleventh pass"); with =2, the step
 /// as it runs, a stamp before and after it; with =3, as =2, and the CPU waits after the
-/// submission until the GPU has begun the step (`Gpu::started`; results/qwen-kernels.md, "The
+/// submission until the GPU has begun the step (`Gpu::started`; results/archive/drafting-history.md, "The
 /// twelfth pass"). All: the CPU's seconds encoding and submitting it, and from its submission to
 /// the CPU's seeing it done. A pass's first step and the later ones apart, averages printed
 /// every 128 first steps.
@@ -141,7 +141,7 @@ pub(super) struct Seen {
 /// leave, and its latest ones come back into half the room (`Qwen4::head_seen_anew`).
 const SEEN_FREE: usize = 8;
 
-/// The head that drafts further tokens (module documentation; docs/qwen4-mtp.md): its runs on
+/// The head that drafts further tokens (module documentation; results/drafting.md): its runs on
 /// the layers' buffers (`head_run`), and what it keeps.
 pub(super) struct Head {
     pub(super) seen: Option<Seen>, // its list where it grows with the context's tokens
@@ -426,7 +426,7 @@ pub(super) struct Guessing {
 pub(super) const GIVEN: usize = 48;
 
 /// Whether the next pass's first draft step runs behind a pass's output on a guess (`guess_step`;
-/// results/qwen-kernels.md, "The thirteenth pass"). KEYHOLE_GUESS=0: as before; and not where
+/// results/drafting.md, "The thirteenth pass"). KEYHOLE_GUESS=0: as before; and not where
 /// KEYHOLE_HEAD_PROFILE times the first step as it is submitted.
 pub(super) fn guessing() -> bool {
     static GUESS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -434,7 +434,7 @@ pub(super) fn guessing() -> bool {
 }
 
 /// Whether a pass's work that waits for no pick runs behind its run's output, while the CPU
-/// reads the logits and picks (results/qwen-kernels.md, "The twelfth pass"): the head's
+/// reads the logits and picks (results/archive/drafting-history.md, "The twelfth pass"): the head's
 /// catch-up of a checking run's positions, all of them as if every draft stays, and of a run of
 /// one position its last layer's write-back; and a run of one position leaves its moves to the
 /// next pass's first draft step, on the copy engine, as a checking run does. Before, the moves'
@@ -636,7 +636,7 @@ pub(super) struct Split {
     /// (`Qwen4::halving`, KEYHOLE_HALVES=share): where VRAM holds few of the experts, as a long
     /// context leaves it, the halves overlap the CPU's experts with the GPU's part; where it holds
     /// most, the GPU is the one waited for, and the halves' second pass over the layer's weights
-    /// costs more than they hide (results/qwen4-35b.md, "The experts in 4 bits, and what a pass needs").
+    /// costs more than they hide (results/archive/writing-history.md, "The experts in 4 bits, and what a pass needs").
     pub(super) by_share: bool,
     pub(super) last: Option<usize>, // the first half of the checking run last made, for `take_back`
 }
@@ -891,7 +891,7 @@ impl Qwen4 {
     }
 
     /// The head's drafts of the tokens that follow `token`, which is at the current position
-    /// and not yet run (docs/qwen4-mtp.md section 12): its first step on `token` and the
+    /// and not yet run (results/drafting.md section 12): its first step on `token` and the
     /// residual of the position before (`Head::last`), each further step on the draft before and
     /// its own residual, always its most likely token. It drafts on while its confidence in
     /// the drafts so far, the product of each one's probability among its own ten most likely,
@@ -964,7 +964,7 @@ impl Qwen4 {
         // (`moves_dma`) the copies out of VRAM run on it from the planning on, and those into VRAM
         // chunk by chunk as the packer packs them, beside the draft steps; without it, the packer
         // submits them all to wgpu's one queue once they are packed, and the draft steps after them
-        // wait until they are done (results/qwen.md, "The moves on the copy engine").
+        // wait until they are done (results/writing.md, "The moves on the copy engine").
         let mut parts = [0.0f64; 7]; // KEYHOLE_TIMES: `Times::drafting`
         fn lap(parts: &mut [f64; 7], i: usize, clock: &mut Instant) {
             parts[i] += clock.elapsed().as_secs_f64();
@@ -1332,7 +1332,7 @@ impl Qwen4 {
 
     /// After a checking run of `run` (`step_inner`, checked), of whose positions the first
     /// `kept` are the text: the others are taken back, and what a step does when it is done is
-    /// done for those that stay. What a position leaves (docs/qwen4-mtp.md section 12's table):
+    /// done for those that stay. What a position leaves (results/drafting.md section 12's table):
     /// the recurrent layers' state, which the run kept after each of its positions (k::RING);
     /// the n-gram layer's two tokens and its history, moved on now by the c of the positions
     /// that stay, which the run left in its buffer; the attention layers' keys and values and
@@ -1635,7 +1635,7 @@ impl Qwen4 {
         self.guessed[checked as usize][0] += 1;
     }
 
-    /// The head on `tokens` at positions `pos` on (docs/qwen4-mtp.md section 3), each with the
+    /// The head on `tokens` at positions `pos` on (results/drafting.md section 3), each with the
     /// residual x holds `shift` rows before its own (0 or 1; with 1 the first takes
     /// `Head::last`). As far as its cache, which is all a position the model has run owes it
     /// (the catch-up: a position's keys and values are made of its first mixer's output); or

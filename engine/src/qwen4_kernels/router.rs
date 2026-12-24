@@ -26,7 +26,7 @@ use super::*;
 /// memory, EXPERTS rounded up to a power of two (36 rounds for 256, each behind a barrier: the
 /// sort was 0.25 ms of a step's 6.4 up to the picks at Qwen4-35B-A3B's shapes, the fifteenth
 /// pass; before it, each ranked against all others, 512 x 512 comparisons in the one workgroup,
-/// took 23 of the kernel's 28 us; results/qwen-kernels.md). So a step's 40 picks took 0.181 and
+/// took 23 of the kernel's 28 us; results/writing.md). So a step's 40 picks took 0.181 and
 /// 0.191 ms of the step where the sort of all places took 0.246 and 0.252 (`kbench kinds`), the same
 /// picks, weights and Routed (`kbench rewrites picks`). The layer's
 /// table of VRAM slots is read by all threads at the start, not one slot at a time by the thread
@@ -39,7 +39,7 @@ use super::*;
 /// the first thread walk the order for the held, as before. At Qwen4-35B-A3B's shapes (256
 /// experts, so 256 places sorted where 512 were) kbench took a step's layers up to their picks
 /// from 6.71 and 6.46 ms to 6.41 and 6.37, and a run of 4's from 8.53 and 8.51 to 8.39 and 8.39,
-/// the same picks, weights and Routed (`kbench rewrites picks`; results/qwen-kernels.md, the
+/// the same picks, weights and Routed (`kbench rewrites picks`; results/writing.md, the
 /// tenth pass).
 const PICK: &str = r#"
 override EXPERTS: u32;   // at most 512

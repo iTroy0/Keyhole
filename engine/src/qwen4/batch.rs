@@ -249,7 +249,7 @@ pub(super) struct Plan {
 }
 
 /// What a long piece's experts cost where they go, in ms (`Qwen4::scratch_choice`), as the reference PC
-/// computes Qwen4-35B-A3B's at a full context's load (results/qwen-read.md, "A read's experts where the
+/// computes Qwen4-35B-A3B's at a full context's load (results/reading.md, "A read's experts where the
 /// GPU and the CPU each have the time"): on the CPU an expert and each of its pairs (the time of
 /// `cpu_layer`'s products over a layer's experts, fitted to two splits of each file: IQ4_NL 13.6 to
 /// 20.4 ms for 125 to 149 experts and 1,134 to 1,777 pairs, the K-quants 10.2 to 16.7 ms for 115 to
@@ -258,7 +258,7 @@ pub(super) struct Plan {
 /// bytes is priced that much higher (`Qwen4::balance`): UD-Q5_K_M's experts of 2,301,952 bytes took
 /// the CPU 0.022 ms an expert and 0.0106 a pair (or 0.0119 a pair at 0.012 an expert, the byte's
 /// price), where UD-IQ4_XS's prices said 0.009 and 0.0088, so the CPU, a pair's bound on a session's
-/// text there, was given experts the scratch would have taken (results/qwen-read.md, "UD-Q5_K_M's
+/// text there, was given experts the scratch would have taken (results/reading.md, "UD-Q5_K_M's
 /// long read: the scratch from RAM and the balance").
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Balance {
@@ -354,7 +354,7 @@ const BALANCE_BESIDE: f64 = 0.005;
 /// BALANCE_UP where the other piece's delta rule goes by chunks (`delta_chunk_from`): its layer up to
 /// its picks took 8.98 us a position early in a read of 50,000 tokens at a full context's load and
 /// 9.57 at 48,000 positions, on UD-IQ4_XS and UD-Q5_K_M alike, where BALANCE_UP and BALANCE_DEPTH
-/// say 16.1 and 17.1 (results/qwen-read.md, "A long piece's delta rule by chunks"): priced so high,
+/// say 16.1 and 17.1 (results/reading.md, "A long piece's delta rule by chunks"): priced so high,
 /// the CPU was given experts the GPU would have finished sooner, and the pair waited for it.
 const BALANCE_UP_CHUNKED: f64 = 0.0088;
 /// The bytes of the expert whose CPU the K-quants' prices of `Balance` are: UD-IQ4_XS's.
@@ -394,7 +394,7 @@ pub(super) fn standing(written: u32, picked: usize, positions: usize) -> usize {
 /// a reply put back what the reply's own moves (by the uses lately, `tiers::Recent`) had put out, some 800 to
 /// 1,900 experts a read, each packed, copied and its leaver read from the drive again, and the pieces after
 /// it moved nothing. Kept in place, a read after a reply moves none of them and the reply after it starts
-/// from what the one before left (results/qwen-read.md, "A session's reads after its replies").
+/// from what the one before left (results/reading.md, "A session's reads after its replies").
 fn written_keep() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("KEYHOLE_WRITTEN").map_or(true, |v| v != "rank"))
@@ -406,7 +406,7 @@ fn written_keep() -> bool {
 /// before). A move costs its packing, its copy and, for the one that leaves, a read from the drive when it is
 /// next picked; with a lead of 2 a read of a session's 103,003 tokens in pieces of 1,024 made 116,008 moves and
 /// waited 10.1 s for the drive, with 16 56,244 and 2.2 s, and took 94.3 s for 103.9 (32: 95.6 s; 64: 97.5 s;
-/// results/qwen-read.md, "A session's reads after its replies").
+/// results/reading.md, "A session's reads after its replies").
 fn picks_lead(positions: usize) -> f32 {
     static SET: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     SET.get_or_init(|| std::env::var("KEYHOLE_PICKS_LEAD").ok().and_then(|v| v.parse().ok())).unwrap_or(((positions / 64) as f32).max(tiers::LEAD))
@@ -509,9 +509,9 @@ fn by_expert_asked() -> Option<usize> {
 /// products take the card's matrix units; such a piece goes alone. As halves, both halves' picks are waited
 /// for before the first half's experts and the CPU computes the layer's experts once for each half, which
 /// paid while a lone piece's layer up to its picks was slow (21.7 ms for a piece of 757 before the units,
-/// with the card's clock slowed by its wait; results/qwen4-35b.md); with the units and the card kept busy
+/// with the card's clock slowed by its wait; results/writing.md); with the units and the card kept busy
 /// (`Busy`), a session's reads of 512 to 1,023 tokens took 13.9% less time alone on UD-Q5_K_M and 18.8% on
-/// UD-IQ4_XS (results/qwen-read.md, "A long piece that trades goes alone"). A shorter piece that trades
+/// UD-IQ4_XS (results/reading.md, "A long piece that trades goes alone"). A shorter piece that trades
 /// (256 to 511 positions) keeps its halves. KEYHOLE_TRADING_HALVES=1: every piece that trades as halves, as
 /// before; 0: none.
 pub(super) fn trading_halves(units: bool) -> bool {
@@ -1917,7 +1917,7 @@ impl Qwen4 {
     /// lent to it made the code prompt's read slower: 173.39 tok/s for 196.48 without them. On a Ryzen 9
     /// 5900X (AVX2) beside an RX 9070 XT the loan doubled the CPU's part of a long read, which then set
     /// the pace: a read of 17,814 tokens went at 1,396 tok/s without it for 1,072 with it
-    /// (results/vram-scratch-balance.md); the reference PC on the AVX2 kernels (KEYHOLE_SIMD=avx2) read
+    /// (results/reading.md); the reference PC on the AVX2 kernels (KEYHOLE_SIMD=avx2) read
     /// 1.5% faster without it, and on its own AVX-512 kernels as fast either way.
     fn vram_to_cpu(&self) -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

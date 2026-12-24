@@ -1,5 +1,5 @@
 """Which experts VRAM holds while a reply is written, by the engine's rule and by rules that count an
-expert once a pass (results/qwen4-35b.md, "Counting an expert once a pass in the moves' rule").
+expert once a pass (results/archive/placement-history.md, "Counting an expert once a pass in the moves' rule").
 
 Reads a recording of `engine run ... --passes OUT.bin` (engine/src/qwen4/foresight.rs `Passes`): every run of
 the model while the reply was written, with VRAM's experts as it began and every position's picks, the ones

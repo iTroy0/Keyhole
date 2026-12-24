@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** the engine's own measurements on gpt-oss-20b and gpt-oss-120b, from the first kernels on 2026-11-24 to its speed, never-wait mode, `engine serve` and context limits. Sections 4 and 5 tell it in the order it happened, and the Headline gives the numbers of record when the file was last written; the work on Qwen3.8-Flash-Next and Ornith-1.5 is in [qwen.md](../qwen.md) and [ornith.md](ornith.md). Numbers of the day: [now.md](../now.md).
+**Status:** the engine's own measurements on gpt-oss-20b and gpt-oss-120b, from the first kernels on 2026-11-24 to its speed, never-wait mode, `engine serve` and context limits. Sections 4 and 5 tell it in the order it happened, and the Headline gives the numbers of record when the file was last written; the work on Qwen3.8-Flash-Next and Ornith-1.5 is in [../drafting.md](../drafting.md#qwen38-flash-next-numbers) and [ornith.md](ornith.md). Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 Main sections: [Headline](#headline) · [4. Speed](#4-speed) · [5. Where the time goes](#5-where-the-time-goes-and-what-that-says-to-do-next) · [6. Never waiting](#6-a-mode-that-never-waits-for-the-ssd) · [8. `engine serve`](#8-for-other-programs-engine-serve) · [11. Prompts in batches](#11-prompts-in-batches) · [15. A context of 16,384](#15-a-context-of-16384-at-no-cost-while-never-waiting) · [Limits](#limits-of-this-version)
 
@@ -1208,7 +1208,7 @@ engine kernels M20
 - Windows only (unbuffered file reads, `VirtualLock`).
 - A chat for a person (`engine chat`) and OpenAI's chat-completions API for programs
   (`engine serve`), with tools, and Anthropic's Messages API beside it for Claude Code
-  (`results/client.md`). No images, one request at a time, a context of 4096 tokens
+  (`results/clients.md`). No images, one request at a time, a context of 4096 tokens
   unless `--ctx` says more (`code.sh`: 16,384; section 15).
 - Sampling in `engine chat` only; the other commands take the most likely token.
 - Prompts go through in batches of up to 1024 tokens (section 11), and experts move into

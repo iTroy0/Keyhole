@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** the task yardstick built on 2026-11-24 to tell whether gpt-oss-120b answers better than gpt-oss-20b, including never waiting for the SSD as a variant, and a second yardstick for coding agents added on 2026-11-25. It is the gpt-oss version; the same yardstick for Qwen3.8-Flash-Next against Qwen3.8-27B is in [qwen-quality.md](../qwen-quality.md). Numbers of the day: [now.md](../now.md).
+**Status:** the task yardstick built on 2026-11-24 to tell whether gpt-oss-120b answers better than gpt-oss-20b, including never waiting for the SSD as a variant, and a second yardstick for coding agents added on 2026-11-25. It is the gpt-oss version; the same yardstick for Qwen3.8-Flash-Next against Qwen3.8-27B is in [quality-history.md](quality-history.md#the-yardstick-for-qwen38-flash-next-against-qwen38-27b). Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 Main sections: [What it is](#what-it-is) · [Result](#result-exact-gpt-oss-120b-is-clearly-better-than-exact-gpt-oss-20b) · [The larger set](#the-larger-set-the-gap-is-half-as-wide) · [What it can and cannot show](#what-it-can-and-cannot-show) · [A second yardstick](#a-second-yardstick-what-a-coding-agent-needs)
 
@@ -123,7 +123,7 @@ What follows for Rule 2:
 The verdict was to be made again on the mode as it is after experts began to move, prompts
 went in batches and a batch began to move experts (commit `9ce7a1d`, `--no-wait 0`). The
 run on `test2` was stopped after 71 of its 175 tasks on 2026-11-25, when another
-model was chosen to run (`results/qwen.md`). It
+model was chosen to run (`results/drafting.md`). It
 was stopped before it was scored; the answers are kept (`C/tasks/test2-nowait-9ce7a1d-*.bin`)
 and the run can go on from there.
 

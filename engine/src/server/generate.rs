@@ -95,7 +95,7 @@ impl Server {
     /// that the reply goes on. `say` returns whether the client is still there. `id` names the request in the log.
     ///
     /// A call that holds what a short step of the history shows in place of a text (`shed::noted`: the server's
-    /// note, or `PLACE`) is never sent: the model copied the note into new commands (results/client.md, "The
+    /// note, or `PLACE`) is never sent: the model copied the note into new commands (results/clients.md, "The
     /// server's note in a new call"). For Qwen, when the turn ends with such a call, the server ends the turn,
     /// answers it with a short result of its own (`HELD`) and the model writes on in a new turn, up to `TRIES`
     /// times; the client sees only what follows. Else, and after the last try, the reply ends without the call,

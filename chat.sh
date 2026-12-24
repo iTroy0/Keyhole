@@ -33,7 +33,7 @@
 #
 # KEYHOLE_SPARE_GB: the GPU memory the engine leaves free for other programs, here 0.6 GB unless it is set (the
 # engine's own default, and the gates', is 0.5). It stays free while the engine runs: the load makes the memory a
-# session takes later (results/qwen-vram.md, section 6). The engine once grew by some 0.6 GB after its load, so the
+# session takes later (results/placement.md, section 6). The engine once grew by some 0.6 GB after its load, so the
 # 1.2 GB left here before were some 0.6 once a session's first reply was written; 0.6 leaves that from the start,
 # with 191 experts more of Qwen4-35B-A3B's 4-bit-experts file in VRAM than the load of 1.2 held, and 122 more of
 # Flash-Next's (section 7). A browser's first seconds with a video page take 1.2 GB, and 1.07 GB is what another
@@ -93,12 +93,12 @@ case "$word" in
         # Exact: with the head that drafts further tokens (the same text, 22% faster in a session). Never waiting:
         # with it too where its file is, unless KEYHOLE_HEAD=0 (faster: the code reply about 61 tok/s for 51, a
         # session about 47 for 42; but its 2.2 GB of VRAM leave fewer experts there, so a few more picks are stood in
-        # for and the text is a little further from exact: results/qwen.md, "The head in a session"), and waiting
+        # for and the text is a little further from exact: results/drafting.md, "The head in a session"), and waiting
         # for a layer's heaviest missing expert as it always did. Waiting less (`--wait-heaviest 1 --wait-share 0.16`)
-        # is a quarter faster on the same kind of reply and the model acts worse with it (results/qwen.md): no word here.
+        # is a quarter faster on the same kind of reply and the model acts worse with it (results/drafting.md): no word here.
         head=$models/Qwen3.8-Flash-Next-GGUF/mtp-Qwen3.8-Flash-Next-Q4_0.gguf
         # A long prompt's products stay off the card's matrix units, measured a gain on Qwen4-35B-A3B's files only
-        # (KEYHOLE_MMA; results/qwen-read.md, "Flash-Next on the 0.1.5 release's engine").
+        # (KEYHOLE_MMA; results/archive/reading-history.md, "Flash-Next on the 0.1.5 release's engine").
         export KEYHOLE_MMA=${KEYHOLE_MMA:-0}
         case "$word" in
             qwen) fast=(--no-wait 0)
@@ -108,22 +108,22 @@ case "$word" in
             # the first 15 attn_qkv_gate stay as the file has them: they carried half of the distance), and the
             # keys and values in 16 bits. The code reply at 46 to 47 tok/s for 42 to 44. On a kept code reply the
             # mean KL from exact is 1.4e-2 for this set and 1.8e-2 for the plans beside it, where never waiting's
-            # own is 1.5e-2 and all layers in 4 bits had 2.9e-2 (results/qwen-lossy.md, "Closer to exact"). Not
+            # own is 1.5e-2 and all layers in 4 bits had 2.9e-2 (results/quality.md, "Closer to exact"). Not
             # the same bits as qwen.
             qwen-lean)
                 fast=(--no-wait 0)
                 export KEYHOLE_IQ4=${KEYHOLE_IQ4:-results/cache/qwen-lossy/iq4-finer} KEYHOLE_KV16=1
-                [ -f "$KEYHOLE_IQ4/blk.3.attn_q.weight.bin" ] || { echo "qwen-lean needs the 4-bit copies in $KEYHOLE_IQ4 (results/qwen-lossy.md, \"Closer to exact\", says how they are made)" >&2; exit 1; } ;;
+                [ -f "$KEYHOLE_IQ4/blk.3.attn_q.weight.bin" ] || { echo "qwen-lean needs the 4-bit copies in $KEYHOLE_IQ4 (results/quality.md, \"Closer to exact\", says how they are made)" >&2; exit 1; } ;;
             # qwen-fixed8: never waiting, and the 100 tensors every token uses that the file holds in 4 bits (the
             # mixers' hc_ffn_down_inject and hc_ffn_up, the output mixer's two, the n-gram layer's ple_key and
             # ple_value) in 8 bits instead, as the model's 8-bit file has them: a file of 0.38 GB made once from it
             # (lab/qfixed8.py, docs/setup.md), 0.18 GB more of VRAM. The experts stay in 4 bits. Most of the 4-bit
-            # file's distance from the 8-bit one is in those tensors (results/qwen-mixed.md). Not the same bits as qwen.
+            # file's distance from the 8-bit one is in those tensors (results/files.md). Not the same bits as qwen.
             qwen-fixed8)
                 fast=(--no-wait 0)
                 export KEYHOLE_FIXED8=${KEYHOLE_FIXED8:-results/cache/qwen-fixed8/Qwen3.8-Flash-Next-fixed-Q8_0.gguf}
                 [ -f "$KEYHOLE_FIXED8" ] || { echo "qwen-fixed8 needs the 8-bit file's always-used tensors in $KEYHOLE_FIXED8 (docs/setup.md says how they are made)" >&2; exit 1; } ;;
-            # qwen-q8: the model's 8-bit file, exact, to judge what the 4-bit experts cost (results/qwen-q8.md):
+            # qwen-q8: the model's 8-bit file, exact, to judge what the 4-bit experts cost (results/files.md):
             # an expert is 5.2 MB for 2.8, so VRAM and RAM hold about half as many and a token reads more from the
             # SSD. Without the head: its file is the 4-bit file's companion, and it was not checked with this one.
             qwen-q8) fast=() ;;
@@ -141,7 +141,7 @@ case "$word" in
         # The context: 32,768 positions, or KEYHOLE_CTX (the app's choice, up to 131,072). A position
         # takes its 52 KB of VRAM from the experts only once the context has reached it: about 3,500 experts are
         # there at the start whatever the size, and a context that is full leaves 2,385 of them at 65,536 and
-        # 1,142 at 131,072 (results/qwen-kernels.md, "The fourth pass").
+        # 1,142 at 131,072 (results/long-context.md, "The fourth pass").
         # Served (Claude Code, the chat window, serve.sh), the model sees pictures: the vision part's file, read only
         # when a picture comes (834 MB of RAM for a second or two, 0.2 to 0.9 s to encode one; a picture is 1,024
         # tokens at most).
@@ -162,7 +162,7 @@ case "$word" in
     # two parts; the second is its n-gram table alone, read a row at a time as Flash-Next's), never waiting for the
     # drive, with its drafting head where the head's file is (KEYHOLE_HEAD=0: without). qwen4-35b-exact: the same,
     # exact. Its 10,240 experts (34 GB) nearly all fit VRAM and RAM, so never waiting stands in for few picks: on the
-    # code reply exact with the head was the faster, 78 to 80 tok/s for 73 to 77 (results/qwen4-35b.md). The context, the RAM and the GPU's room as the Qwen words have them;
+    # code reply exact with the head was the faster, 78 to 80 tok/s for 73 to 77 (results/writing.md). The context, the RAM and the GPU's room as the Qwen words have them;
     # served, pictures through its vision part (mmproj-F16.gguf, docs/qwen4-35b.md, "Pictures") where it is there and
     # KEYHOLE_VISION is not 0. Its warm-up its own, the cache's file or its tracked twin.
     #
@@ -172,10 +172,10 @@ case "$word" in
     # 5,000 of the 10,240 for 2,600 and serves 85 to 90% of a token's picks for 62 to 72%; RAM holds all the others
     # in 16 GB (KEYHOLE_RAM_GB for another amount), and no token reads the drive. On a 600-token reply 98 to 120
     # tok/s for the 8-bit file's 66 to 77; on that file's own text its most likely token is the same at 96.8 to
-    # 97.6% of the positions (results/qwen4-35b.md).
+    # 97.6% of the positions (results/writing.md).
     #
     # qwen4-35b-q5km, qwen4-35b-q4km, qwen4-35b-iq4xs, qwen4-35b-q4kxl, qwen4-35b-q5kxl, qwen4-35b-q6kxl: unsloth's UD files of the same model (experts in 4 to 6 bits by
-    # file and layer, results/quants.md), each exact to its file, run as qwen4-35b-q4 runs its file: the head's 4-bit
+    # file and layer, results/files.md), each exact to its file, run as qwen4-35b-q4 runs its file: the head's 4-bit
     # copy, a checking run in one piece, 16 GB of RAM, which hold every expert VRAM does not. qwen4-35b-unc-q8:
     # OpenUncensored's 8-bit file itself, run as the 8-bit word runs the stock one. qwen4-35b-swift and the words after
     # it: ukisai's fine-tune Swift-Qwen4-35B-A3B from its files, which are unsloth's recipes (the same tensors in the
@@ -183,7 +183,7 @@ case "$word" in
     # qwen4-35b-iq4xs, qwen4-35b-swift-exact as qwen4-35b-exact, qwen4-35b-swift-q5km as qwen4-35b-q5km, ...), with the
     # stock model's drafting head and vision part (docs/qwen4-35b.md, "Swift-Qwen4-35B-A3B"). qwen4-35b-q3kxl,
     # qwen4-35b-q2kxl, qwen4-35b-iq2xxs: unsloth's UD files under 4 bits; qwen4-35b-gsq-q3k and the words after it:
-    # ISTA-DASLab's GSQ-RCO files of the same model in 2.75 to 4.5 bits a weight (results/quants.md, "The files with
+    # ISTA-DASLab's GSQ-RCO files of the same model in 2.75 to 4.5 bits a weight (results/files.md, "The files with
     # packings under 4 bits"). Their experts are in the packings Q2_0, Q2_K, Q3_K and IQ1_S to IQ3_S, by layer; each runs
     # as qwen4-35b-iq4xs runs its own file (`like`), with the stock model's head and vision part, exact to its file:
     # a GSQ-RCO build's tensors in BF16, and the attention's in a K-quant, are computed in their packings. They are
@@ -203,13 +203,13 @@ case "$word" in
         [ "$like" = qwen4-35b ] && fast=(--no-wait 0)
         [ "${KEYHOLE_HEAD:-1}" != 0 ] && [ -f "$head" ] && fast+=(--head "$head")
         # The exact words with the head: where a reply's text is drawn, its drafts are drawn from its ten most likely tokens and kept
-        # by rejection sampling (KEYHOLE_REJECT; results/qwen4-35b.md, "The head's drafts kept by rejection sampling,
+        # by rejection sampling (KEYHOLE_REJECT; results/drafting.md, "The head's drafts kept by rejection sampling,
         # built"): the reply is distributed as without it, a seed gives another text, and some 2.5% more is written
         # on the same passes. KEYHOLE_REJECT=0: the head's most likely token, kept where the draw takes it. Not
         # tried never waiting, so qwen4-35b stays without it.
         [ "$like" != qwen4-35b ] && [ "${KEYHOLE_HEAD:-1}" != 0 ] && [ -f "$head" ] && export KEYHOLE_REJECT=${KEYHOLE_REJECT:-1}
         # The 4-bit words write up to 8 tokens a pass (7 of them drafts), past the third only while the head's confidence stays at 0.9
-        # or above and never while a reply's text is drawn (results/qwen4-35b.md, "Deeper drafts with the head of 2026-12-07"): UD-IQ4_XS wrote
+        # or above and never while a reply's text is drawn (results/drafting.md, "Deeper drafts with the head of 2026-12-07"): UD-IQ4_XS wrote
         # the code reply at 220.5 and 216.9 tok/s for 211.5 and 212.4 with three. Their first three drafts need a
         # confidence of 0.5 where the engine's own floors (0.7, 0.8 in drawn text) were set where a draft taken back
         # costs reads from the drive (KEYHOLE_SURE, KEYHOLE_SURE_DRAWN): a reply that thinks 4% faster, the same tokens.
@@ -221,7 +221,7 @@ case "$word" in
         [ -f "$warm" ] || warm=engine/fixtures/qwen4-35b-warm-wiki-1200.bin
         # The experts' buffers in VRAM not mapped for the CPU (KEYHOLE_BAR=0): mapped, past about 2,900 of this
         # model's experts (9.7 GB) the GPU's experts take twice as long and the code reply is written 28% slower
-        # (results/qwen4-35b.md, "VRAM the CPU writes"). KEYHOLE_BAR=1 maps them.
+        # (results/archive/writing-history.md, "VRAM the CPU writes"). KEYHOLE_BAR=1 maps them.
         export KEYHOLE_BAR=${KEYHOLE_BAR:-0}
         # The head's drafts over the vocabulary's first 65,536 tokens and the special ones (KEYHOLE_HEAD_LIST): a
         # draft step reads a quarter of its 508 MB output matrix, 0.9 to 1.0 ms for 1.7; the model checks every
@@ -229,7 +229,7 @@ case "$word" in
         # The 4-bit words, which are exact: the vocabulary's first 32,768 tokens and up to 4,096 tokens the context
         # comes to hold (KEYHOLE_HEAD_SEEN), since a reply's rarer tokens are mostly ones its context already holds:
         # the shorter list drafts as much and a draft step reads half the rows, 1.5% more written on the code reply
-        # and 2.4% deep in a long session, the same text (results/qwen4-35b.md, "The drafting head's list with the
+        # and 2.4% deep in a long session, the same text (results/drafting.md, "The drafting head's list with the
         # tokens the context holds"). KEYHOLE_HEAD_SEEN=0: the list of 65,536 alone, as before.
         list=65536
         case $like in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl)
@@ -242,12 +242,12 @@ case "$word" in
         export KEYHOLE_TABLE=${KEYHOLE_TABLE:-1}
         # Past 131,072 positions the attention's keys and values in 16 bits (KEYHOLE_KV16=1), as the app has them: in
         # 32 they would take 10.7 GB at 262,144, more than the weights leave on a 16 GB card. At 120,000 positions 16
-        # bits gave the same most likely token at 95.2% of the positions, KL 8.3e-3 (results/qwen4-35b.md).
+        # bits gave the same most likely token at 95.2% of the positions, KL 8.3e-3 (results/writing.md).
         [ "${KEYHOLE_CTX:-32768}" -gt 131072 ] && export KEYHOLE_KV16=${KEYHOLE_KV16:-1}
         # Past 131,072 positions too, in the exact modes, the old positions' keys and values in RAM past a cache of
         # 81,920 (KEYHOLE_KVRAM=1; 0: every position's in VRAM): exact, nothing until the context passes the cache, the
         # same experts held in all with more of them in VRAM; a session written at 168 to 175 tok/s from 132,000 to
-        # 255,000 tokens on the 4-bit-experts file and 127 to 130 on UD-Q6_K_XL (results/kv-ram.md, "Ported"). The
+        # 255,000 tokens on the 4-bit-experts file and 127 to 130 on UD-Q6_K_XL (results/long-context.md, "Ported"). The
         # never-waiting word stays without it: its restart was not tried with the cache.
         [ "${KEYHOLE_CTX:-32768}" -gt 131072 ] && [ "$like" != qwen4-35b ] && export KEYHOLE_KVRAM=${KEYHOLE_KVRAM:-1}
         model=$dir/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf ram=24
@@ -264,13 +264,13 @@ case "$word" in
             export KEYHOLE_HALVES=${KEYHOLE_HALVES:-0}
         elif [ -n "$(case ${like#qwen4-35b-} in q5km | q4km | iq4xs | q4kxl | q5kxl | q6kxl) echo ud ;; esac)" ]; then
             # The XL files with experts of 2.58 MB lock 17 GB: 16 leave some 180 of UD-Q5_K_XL's and UD-Q6_K_XL's experts
-            # on the drive (results/quants.md, "The XL files").
+            # on the drive (results/files.md, "The XL files").
             ram=16
             case ${like#qwen4-35b-} in q5km) ud=UD-Q5_K_M ;; q4km) ud=UD-Q4_K_M ;; iq4xs) ud=UD-IQ4_XS ;; q4kxl) ud=UD-Q4_K_XL ;; q5kxl) ud=UD-Q5_K_XL ram=17 ;; q6kxl) ud=UD-Q6_K_XL ram=17 ;; esac
             # Past 131,072 positions a full context's keys take the VRAM of experts, and 16 GB of RAM no longer hold
             # every expert of UD-Q4_K_M and UD-Q4_K_XL that VRAM then lacks: at a full context of 262,144, 1,661 and
             # 1,685 of them were left to the drive and the moves no longer arrived late. 21 GB hold them all with the
-            # moves' room (UD-Q4_K_XL wrote 74.1 tok/s for 70.6: results/quants.md, "A context of 262,144 with
+            # moves' room (UD-Q4_K_XL wrote 74.1 tok/s for 70.6: results/archive/reading-history.md, "A context of 262,144 with
             # 16-bit keys"). The files with larger experts were not measured there and keep their amount.
             [ "${KEYHOLE_CTX:-32768}" -gt 131072 ] && case $ud in UD-Q4_K_M | UD-Q4_K_XL) ram=21 ;; esac
             model=$models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-$ud-00001-of-00002.gguf
@@ -295,7 +295,7 @@ case "$word" in
             export KEYHOLE_WARM=${KEYHOLE_WARM:-64}
         fi
         # The files in 4 and 5 bits: the GPU's cache warm-up only in the runs where the CPU computes a fifth of the picks
-        # or more, as a long context leaves it (KEYHOLE_WARM=share; results/qwen4-35b.md, "The cache warm-up where VRAM
+        # or more, as a long context leaves it (KEYHOLE_WARM=share; results/writing.md, "The cache warm-up where VRAM
         # holds few experts"). The 8-bit files have theirs set above.
         export KEYHOLE_WARM=${KEYHOLE_WARM:-share}
         # A LoRA adapter made for Flash-Next (KEYHOLE_LORA, such as the Swift adapter) does not fit this model's
@@ -350,7 +350,7 @@ esac
 # Conversations parked in RAM (KEYHOLE_PARK=2; 0: none) where the engine can park: the exact words, where nothing is
 # shed (KEYHOLE_SHED). A program that sends requests of another conversation between its own (Claude Code's side
 # requests, VS Code's) then finds its conversation again in about a second, where the engine read it again from where
-# the two part (results/park.md: two conversations interleaved, 29 to 31 s at the client for 114 to 118). The same
+# the two part (results/long-context.md: two conversations interleaved, 29 to 31 s at the client for 114 to 118). The same
 # bits. With the old positions' keys in RAM (KEYHOLE_KVRAM, which the exact words of Qwen4-35B-A3B set past 131,072)
 # the VRAM cache's slots and the RAM pools' blocks are parked too. The app's table (app/engine/modes.mjs, `parkVars`)
 # has the same rule.

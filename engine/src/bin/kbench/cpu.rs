@@ -1,4 +1,4 @@
-//! kbench's CPU side (results/qwen-kernels.md, "The second pass"): what this PC's RAM gives a
+//! kbench's CPU side (results/writing.md, "The second pass"): what this PC's RAM gives a
 //! read, the experts' kernel against it, and what a call of the experts costs beside its bytes.
 //!
 //! No model file. The experts are random IQ4_NL blocks in the store's layout (store.rs): one
@@ -573,7 +573,7 @@ pub fn experts(model: &std::path::Path, gb: f64, gap_us: f64, inputs: usize) {
     black_box(&many.out);
 }
 
-/// The processor's cache as a tier (results/qwen-kernels.md, "The second pass", the CPU's
+/// The processor's cache as a tier (results/writing.md, "The second pass", the CPU's
 /// experts): what the engine's own cpu::experts_many takes for an expert whose bytes are already
 /// in the 96 MB cache, against one it reads from RAM. Calls of 1 to 6 experts at random among
 /// `gb` of the model's experts in RAM, one input each (as a step makes them), the caller spinning
@@ -1093,7 +1093,7 @@ pub fn argmax() {
 /// A draw as the server makes it for Claude Code (temperature 1, top-p 0.95, top-k 20: the model file's), us
 /// a call at best of 5, on each position of a run kept by `engine run --save` (qwen4.rs `Saved`), beside the
 /// same draw without top-k, which weighs and sorts every token within 25 of the best as the top-k draw did
-/// before results/qwen-served.md.
+/// before results/writing.md.
 pub fn draws(saved: &std::path::Path) {
     use keyhole_engine::sampling::{most_likely, Sampler};
     let words: Vec<u32> = std::fs::read(saved).expect("a kept run").chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();

@@ -13,7 +13,7 @@ use std::time::Instant;
 /// Reads the drive is given at once. Qwen's file, a matrix of 0.92 MB a read (`ssdprobe rawN`, 2026-11-27): alone
 /// 1.15 GB/s and 0.80 ms a read; 3 in flight 3.14 and 0.88; 5, 3.93 and 1.17; 8, 4.4 to 4.7 and 1.6 to 1.7; 12 to
 /// 32, 4.8 (2.3 ms a read at 12). The rate needs the depth and a read's time grows with it: fewer in flight
-/// starve what is read ahead, more give nothing (results/qwen-served.md, "What a read that a token waits for costs").
+/// starve what is read ahead, more give nothing (results/archive/placement-history.md, "What a read that a token waits for costs").
 const READERS: usize = 8;
 
 /// A read's kind: pushed at the front of the line; moved there later (`hurry`); and, in the log

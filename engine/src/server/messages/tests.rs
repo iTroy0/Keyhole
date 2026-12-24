@@ -629,7 +629,7 @@ fn a_default_filled_in_is_the_same_call() {
 
 /// A call the reader ended without its closing brace (a value that quoted a closer and a tag: qwen.rs,
 /// `a_value_that_quotes_a_closer_and_a_tag_is_not_run`) comes back from Claude Code 2.1.332 with its input as
-/// `{"__unparsedToolInput": {"raw": ..., "len": ...}}` and an error for its result (results/client.md). The server
+/// `{"__unparsedToolInput": {"raw": ..., "len": ...}}` and an error for its result (results/clients.md). The server
 /// takes the request, and by the rule for a call cut short (`same`: only its name counts) the turn is the model's
 /// own tokens; where the context no longer holds it, the template renders it. Neither is refused, and the server
 /// writes no line of the request's text either way: a refusal's line is its kind and counts (`Refused`).

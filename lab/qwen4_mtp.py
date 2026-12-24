@@ -1,4 +1,4 @@
-"""The multi-token-prediction head of Qwen3.8-Flash-Next, on top of lab/qwen4.py (docs/qwen4-mtp.md).
+"""The multi-token-prediction head of Qwen3.8-Flash-Next, on top of lab/qwen4.py (results/drafting.md).
 
 The head is one more block of the model (attention, its own 512 experts) fed with the main
 model's four-stream residual after its last layer, h_{q-1}, and the embedding of the token at

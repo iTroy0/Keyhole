@@ -23,7 +23,7 @@ static HEARD: AtomicU64 = AtomicU64::new(0);
 const WAITS: Duration = Duration::from_secs(3);
 
 /// WebView2's switches. wry's own (`--disable-features=...`) are given again, since these take their place; then the
-/// two that keep the Edge window light (results/client.md, "What the app's window and host take"): drawing without the
+/// two that keep the Edge window light (results/clients.md, "What the app's window and host take"): drawing without the
 /// GPU leaves its memory to the engine, and no built-in extension with a background page is started. WebView2 runs no
 /// extension of the person's (Tauri leaves them off). The last two are the Edge window's `PAGE_FLAGS`
 /// (app/host/window.mjs): no page fetched ahead for a `<link rel=prerender>`, and no WebRTC packet over UDP, which a page in

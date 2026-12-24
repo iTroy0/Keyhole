@@ -34,29 +34,25 @@ import { STARTS } from "./models/catalog.mjs";
 import { present } from "./models/download.mjs";
 import { watch } from "./pc.mjs";
 import { VERSION } from "./version.mjs";
+import NUMBERS from "./numbers.json" with { type: "json" };
 
 export const CTX = 32768, WRITTEN = 3000, PIECE = 300, LONG_TOKENS = 16384;
 export const PROMPT = "engine/fixtures/qwen-code-prompt.bin", TOOL = "engine/fixtures/qwen4-35b-wiki-1200.bin";
 /** The long read's prompt: the first 16,384 tokens of the README's long one (`p100k.bin`: docs/*.md, then engine/src's
- *  Rust files, each in the order of their names, as main held them at 0.1.12; results/rtx4070.md says how it is made). */
+ *  Rust files, each in the order of their names, as main held them at 0.1.12; results/archive/cards-history.md says how it is made). */
 export const LONG = "engine/fixtures/qwen-long-16k.bin";
 export const ISSUES = "https://github.com/iTroy0/Keyhole/issues/new";
 const refuse = (status, words) => Object.assign(new Error(words), { status });
 const UNDER_WAY = ["waiting", "writing", "reading", "long"];
 
-/** The reference PC's numbers: release 0.1.25's engine on 2026-12-23, each file as the app starts it, the writing and the
- *  long read the faster of two runs (README.md, "Benchmarks"; results/vs-llamacpp.md, "Keyhole 0.1.25"). `writing`, `pass`
+/** The reference PC's numbers (app/numbers.json, which the README and docs/ take theirs from too): the last release's engine
+ *  that was measured, each file as the app starts it, the writing the faster of two runs. `writing`, `pass`
  *  (tokens a pass), `prompt` (its 1,354 tokens read), `vram` (experts in VRAM at that load), `tool` (the pieces of 300),
  *  `long` (the long read's 16,384 tokens). */
 export const REFERENCE = {
-    pc: "Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5, Windows 11",
-    version: "0.1.25",
-    words: {
-        "qwen4-35b-iq4xs": { writing: 296.45, pass: 4.22, prompt: 881.09, vram: 6554, tool: 1527.63, long: 2034.34 },
-        "qwen4-35b-q4kxl": { writing: 281.78, pass: 4.69, prompt: 1093.71, vram: 5188, tool: 1254.38, long: 2107.97 },
-        "qwen4-35b-q5km": { writing: 249.54, pass: 5.57, prompt: 850.80, vram: 4725, tool: 1322.42, long: 1921.15 },
-        "qwen4-35b-q6kxl": { writing: 215.53, pass: 5.20, prompt: 866.46, vram: 4163, tool: 1202.83, long: 1950.22 },
-    },
+    pc: NUMBERS.pc,
+    version: NUMBERS.keyhole.version,
+    words: Object.fromEntries(Object.entries(NUMBERS.keyhole.files).map(([word, { writing, pass, prompt, vram, tool, long }]) => [word, { writing, pass, prompt, vram, tool, long }])),
 };
 
 /** The starts that can be measured: the files of Qwen4-35B-A3B's own weights in exact mode (unsloth's, the one made

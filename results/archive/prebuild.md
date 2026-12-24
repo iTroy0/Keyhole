@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** five checks run on 2026-11-24, before the engine was built, each to settle one design choice (waiting for the SSD or not, a fixed hot set in VRAM, a separate prompt path, the memory the PC really has, wgpu), all on gpt-oss-120b. Its closing section gives the predicted speed, and what the engine then measured is in [engine.md](engine.md). Numbers of the day: [now.md](../now.md).
+**Status:** five checks run on 2026-11-24, before the engine was built, each to settle one design choice (waiting for the SSD or not, a fixed hot set in VRAM, a separate prompt path, the memory the PC really has, wgpu), all on gpt-oss-120b. Its closing section gives the predicted speed, and what the engine then measured is in [engine.md](engine.md). Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 Run 2026-11-24, each to settle one design choice. gpt-oss-120b on this PC throughout.
 Simulation output: `results/archive/tiers-120b-chat.txt`. Quality run output: `results/archive/missing-120b.txt`.

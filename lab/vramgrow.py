@@ -109,7 +109,7 @@ def main():
     try:
         time.sleep(3)
         say(f"MARK loaded: {engine_mb(proc.pid):.0f} MB")
-        docs = ["docs/architecture.md", "docs/app.md", "docs/qwen4-35b.md", "docs/negative-results.md", "results/qwen4-35b.md"]
+        docs = ["docs/architecture.md", "docs/app.md", "docs/qwen4-35b.md", "docs/negative-results.md", "results/writing.md"]
         first = text_of(docs, int(os.environ.get("CHARS", "110000")))
         conv = [{"role": "user", "content": first + "\n\nSay OK and nothing else."}]
         text, usage, s = ask(conv, 1)
@@ -127,7 +127,7 @@ def main():
         time.sleep(2)
         say(f"MARK after a new conversation: {engine_mb(proc.pid):.0f} MB")
         if time.time() - T0 < 105 and os.environ.get("SECOND", "1") == "1":
-            more = text_of(["results/qwen-read.md", "results/now.md", "docs/quants.md", "results/quants.md", "docs/setup.md"], 110_000)
+            more = text_of(["results/reading.md", "docs/benchmarks.md", "docs/quants.md", "results/files.md", "docs/setup.md"], 110_000)
             conv += [{"role": "assistant", "content": text or "Done."}, {"role": "user", "content": more + "\n\nSay OK and nothing else."}]
             text, usage, s = ask(conv, 1)
             say(f"second long read: {usage} in {s:.1f} s")

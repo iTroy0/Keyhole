@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** llama.cpp build b12675 on this PC, measured on 2026-11-24: gpt-oss-20b all in VRAM (the control) and gpt-oss-120b with llama.cpp's defaults, the speeds the engine is compared with in [engine.md](engine.md). One build, one PC, gpt-oss models only. Numbers of the day: [now.md](../now.md).
+**Status:** llama.cpp build b12675 on this PC, measured on 2026-11-24: gpt-oss-20b all in VRAM (the control) and gpt-oss-120b with llama.cpp's defaults, the speeds the engine is compared with in [engine.md](engine.md). One build, one PC, gpt-oss models only. Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 Measured 2026-11-24. llama.cpp build b12675 (commit c212d25a), prebuilt from
 https://github.com/ggml-org/llama.cpp/releases/tag/b12675, unpacked under `tools/llama.cpp/`:

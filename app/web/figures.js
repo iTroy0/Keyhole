@@ -45,7 +45,7 @@ export const EXPERTS = 48 * 512;
 
 /** RAM's room, by the engine's rule (engine/src/store.rs): an expert's three matrices, each of 921,600 bytes rounded
  *  up to whole pages of 4,096, so 2,777,088 bytes an expert. 24 GB hold 8,642 and 20 GB 7,201, as measured
- *  (results/qwen.md, "24 GB of RAM"). */
+ *  (results/placement.md, "24 GB of RAM"). */
 export const ramExperts = gb => Math.floor((gb * 1e9) / (3 * 925696));
 /** A VRAM budget given in GB (--vram-gb) holds at most this many experts (engine/src/qwen4.rs, `open_with`: 2,764,800
  *  bytes an expert; 9 GB hold 3,255, as the gates load). */
@@ -58,7 +58,7 @@ export const MODES = {
         name: "Never waiting",
         tps: "about 54 tok/s",
         more: "A wanted expert that neither VRAM nor RAM holds is stood in for by the best one held, and the drafting head writes ahead: 61 to 64 tok/s on a code reply, and text a little different from exact.",
-        session: [53.8], // a Claude Code session with the head, 2026-12-04 (results/now.md)
+        session: [53.8], // a Claude Code session with the head, 2026-12-04 (docs/benchmarks.md)
     },
     "qwen-exact": {
         name: "Exact",
@@ -70,18 +70,18 @@ export const MODES = {
         name: "8-bit file",
         tag: "experimental",
         tps: "about 8 tok/s",
-        more: "The model's 8-bit file, every picked expert computed. Its experts are twice the size, so half as many fit in memory and a token reads 57 to 70 from the SSD: to judge what the 4-bit experts cost (results/qwen-q8.md).",
+        more: "The model's 8-bit file, every picked expert computed. Its experts are twice the size, so half as many fit in memory and a token reads 57 to 70 from the SSD: to judge what the 4-bit experts cost (results/files.md).",
         session: [6.5, 8.9],
-        ram: 4584, // 24 GB hold this many of its experts (results/qwen-q8.md); `ramExperts` is the 4-bit file's rule
+        ram: 4584, // 24 GB hold this many of its experts (results/files.md); `ramExperts` is the 4-bit file's rule
     },
-    // Another model on Flash-Next's architecture (results/qwen4-35b.md, "Speeds"): 8-bit experts, nearly all of them
+    // Another model on Flash-Next's architecture (results/archive/writing-history.md, "Speeds"): 8-bit experts, nearly all of them
     // in VRAM or RAM. No session was measured; its speeds are of the code reply, 250 tokens.
     "qwen4-35b-q4": {
         name: "Exact, 4-bit experts",
         family: "Qwen4-35B-A3B",
         tps: "about 116 tok/s",
         more: "The same model from a file whose experts are in 4 bits, made once from the 8-bit file: VRAM then holds about half of the experts and serves 85 to 90% of a token's picks, and RAM holds all the others. 131 tok/s on a code reply, 110 after a long chat, up to 268 where a reply copies what the context holds, and 154 in a scripted Claude Code session. On the 8-bit file's own text its most likely token is the same at 97% of the positions.",
-        session: [115.8], // a session in the app, 2026-12-04: 20 requests, 31,096 tokens (results/qwen4-35b.md)
+        session: [115.8], // a session in the app, 2026-12-04: 20 requests, 31,096 tokens (results/writing.md)
         experts: 40 * 256,
         ram: 5258, // every expert the 4,982 in VRAM leave at a context of 131,072 (16 GB of RAM hold 8,979)
         rams: "RAM: every expert VRAM does not hold, in the 16 GB this mode locks",
@@ -100,10 +100,10 @@ export const MODES = {
         family: "Qwen4-35B-A3B",
         tps: "67 to 76 tok/s",
         more: "Every expert a token picks is computed, and its drafting head writes ahead: 104 tok/s on a code reply and 81 after a long chat since the night of 2026-12-04. VRAM and RAM hold nearly all its experts, so a token almost never waits for the drive.",
-        session: [67.4, 75.5], // two sessions in the app with the head, 2026-12-04 (results/qwen4-35b.md)
+        session: [67.4, 75.5], // two sessions in the app with the head, 2026-12-04 (results/writing.md)
         experts: 40 * 256, // all its experts: 40 layers of 256
-        ram: 7154, // RAM holds this many at 24 GB (results/qwen4-35b.md, "Speeds")
-        rams: "RAM: 7,154 experts at 24 GB, as the record's loads held them (results/qwen4-35b.md)",
+        ram: 7154, // RAM holds this many at 24 GB (results/archive/writing-history.md, "Speeds")
+        rams: "RAM: 7,154 experts at 24 GB, as the record's loads held them (results/writing.md)",
     },
     "qwen4-35b": {
         name: "Never waiting",
@@ -112,7 +112,7 @@ export const MODES = {
         more: "A wanted expert that neither VRAM nor RAM holds is stood in for, and the drafting head writes ahead. With so few experts outside memory it is no faster than exact mode, and its text is a little different. No session measured yet.",
         experts: 40 * 256,
         ram: 7154,
-        rams: "RAM: 7,154 experts at 24 GB, as the record's loads held them (results/qwen4-35b.md)",
+        rams: "RAM: 7,154 experts at 24 GB, as the record's loads held them (results/writing.md)",
     },
 };
 
@@ -120,15 +120,15 @@ export const MODES = {
  *  context (a position takes VRAM only once the context reaches it), but the records differ by the GPU's other
  *  users too, so each figure stays with its context. */
 export const LOADS = {
-    qwen: { 32768: { n: [3323, 3382, 3403, 3408, 3570], from: "five loads: results/client.md, \"Stale parts of a history leave\" and \"The Keyhole app\"; results/qwen-check.md" }, 131072: { n: [3258], from: "results/client.md, \"The same job again after the changes\"" } },
-    "qwen-exact": { 32768: { n: [2439, 2527, 2561], from: "three loads: results/client.md, \"The Keyhole app\" (the drafting head is in VRAM)" }, 131072: { n: [2257], from: "results/client.md, \"The same job again after the changes\" (the drafting head is in VRAM)" } },
-    "qwen-q8": { 32768: { n: [1715, 1876], from: "results/qwen-q8.md" } },
-    "qwen4-35b-q4": { 32768: { n: [5400], from: "results/qwen4-35b.md, The experts in 4 bits (the drafting head is in VRAM)" }, 131072: { n: [4982], from: "results/qwen4-35b.md, The experts in 4 bits (the drafting head is in VRAM)" },
+    qwen: { 32768: { n: [3323, 3382, 3403, 3408, 3570], from: "five loads: results/clients.md, \"Stale parts of a history leave\" and \"The Keyhole app\"; results/archive/exactness-history.md" }, 131072: { n: [3258], from: "results/clients.md, \"The same job again after the changes\"" } },
+    "qwen-exact": { 32768: { n: [2439, 2527, 2561], from: "three loads: results/clients.md, \"The Keyhole app\" (the drafting head is in VRAM)" }, 131072: { n: [2257], from: "results/clients.md, \"The same job again after the changes\" (the drafting head is in VRAM)" } },
+    "qwen-q8": { 32768: { n: [1715, 1876], from: "results/files.md" } },
+    "qwen4-35b-q4": { 32768: { n: [5400], from: "results/writing.md, The experts in 4 bits (the drafting head is in VRAM)" }, 131072: { n: [4982], from: "results/writing.md, The experts in 4 bits (the drafting head is in VRAM)" },
         262144: { n: [4626, 4674], from: "two loads with 16-bit keys: docs/modes.md, Context (the drafting head is in VRAM)" } },
-    "qwen4-35b-unc": { 65536: { n: [5207, 5207], from: "results/qwen4-35b.md, An uncensored copy (the drafting head is in VRAM)" },
+    "qwen4-35b-unc": { 65536: { n: [5207, 5207], from: "results/writing.md, An uncensored copy (the drafting head is in VRAM)" },
         262144: { n: [4833, 4934, 4997], from: "three loads with 16-bit keys: docs/modes.md, Context (the drafting head is in VRAM)" } },
-    "qwen4-35b-exact": { 32768: { n: [2680], from: "results/qwen4-35b.md, \"Speeds\" (the drafting head is in VRAM)" } },
-    "qwen4-35b": { 32768: { n: [2680], from: "results/qwen4-35b.md, \"Speeds\" (the drafting head is in VRAM)" } },
+    "qwen4-35b-exact": { 32768: { n: [2680], from: "results/writing.md, \"Speeds\" (the drafting head is in VRAM)" } },
+    "qwen4-35b": { 32768: { n: [2680], from: "results/writing.md, \"Speeds\" (the drafting head is in VRAM)" } },
 };
 
 /** Experts left in VRAM once the context is full, and how much slower a short code reply is written then than at the

@@ -1,4 +1,4 @@
-//! Old positions' keys and values in RAM (qwen4/kvram.rs, KEYHOLE_KVRAM; results/kv-ram.md): each
+//! Old positions' keys and values in RAM (qwen4/kvram.rs, KEYHOLE_KVRAM; results/long-context.md): each
 //! sparse-attention layer keeps a cache of SLOTS slots of a block of four positions each in VRAM, in
 //! the part of its shared buffers where the keys are, and the blocks the cache does not hold in a pool
 //! in RAM that the GPU reads and writes over the card's link: each block in one place. A table gives

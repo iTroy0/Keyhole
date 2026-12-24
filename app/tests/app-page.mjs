@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { REFERENCE } from "../bench.mjs";
 import { WINDOWS } from "../common.mjs";
 import { ramMost } from "../fit.mjs";
 import { start } from "../host/start.mjs";
@@ -249,14 +250,15 @@ try {
     await page.until(`/^Run 3 of 3: reading a long prompt of 16,384 tokens… \\d+ s$/.test(${benchSays})`, "the third run");
     delete process.env.FAKE_RUN_MS;
     await page.until(`!!${BENCH}.querySelector(".bench-table")`, "the measurement's numbers");
+    const ref = REFERENCE.words["qwen4-35b-iq4xs"], as = (n, places = 1) => n.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places });
     assert.deepStrictEqual(await page.run(`[...${BENCH}.querySelectorAll(".bench-table tbody tr")].map(r => [...r.cells].map(c => c.textContent))`),
-        [["Writing, tok/s", "250.0", "296.5"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "881.1"], ["A tool's result, tok/s", "857.1", "1,527.6"],
-            ["A long read, tok/s", "11,702.9", "2,034.3"], ["Experts in VRAM", "6,305", "6,554"]]);
+        [["Writing, tok/s", "250.0", as(ref.writing)], ["Tokens a pass", "–", as(ref.pass, 2)], ["Reading the prompt, tok/s", "967.1", as(ref.prompt)], ["A tool's result, tok/s", "857.1", as(ref.tool)],
+            ["A long read, tok/s", "11,702.9", as(ref.long)], ["Experts in VRAM", "6,305", as(ref.vram, 0)]]);
     // The verdict's main limit depends on this PC's GPU and on what other programs hold of it: its headline does not.
-    assert.match(await page.run(`${BENCH}.querySelector('[data-name="bench-verdict"]')?.textContent ?? ""`), /^Writing 250\.0 tok\/s, 84% of the reference PC\. /);
+    assert.match(await page.run(`${BENCH}.querySelector('[data-name="bench-verdict"]')?.textContent ?? ""`), new RegExp(`^Writing 250\\.0 tok/s, ${Math.round(25000 / ref.writing)}% of the reference PC\\. `));
     assert.deepStrictEqual(await page.run(`[${BENCH}.querySelector('[data-name="bench-where"]').open, ${BENCH}.querySelectorAll('[data-name="bench-where"] li').length >= 5, !!${BENCH}.querySelector('[data-name="bench-last"]')]`), [false, true, false]);
     const share = new URL(await page.run(`${BENCH}.querySelector('[data-name="bench-share"]').href`));
-    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 296.5 |")],
+    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes(`| **250.0** | ${as(ref.writing)} |`)],
         ["https://github.com/iTroy0/Keyhole/issues/new", "benchmark.md", true, true]);
     const homes = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
     Object.assign(process.env, { USERPROFILE: box.home, HOME: box.home });
@@ -306,7 +308,7 @@ try {
     await page.until(`document.querySelector("[data-name=tune-verdict]")`, "the tune's verdict");
     const tuneShare = new URL(await page.run(`document.querySelector("[data-name=tune-share]").href`));
     assert.deepStrictEqual([await page.run(`document.querySelector("[data-name=tune-verdict] p").textContent`), tuneShare.searchParams.get("template"), /^Tune result: AMD Radeon RX 7900 GRE, IQ4_XS, Keyhole /.test(tuneShare.searchParams.get("title"))],
-        ["Tuned. Kept: writing +3.1% (noise 0.3%), reading +0.6% (noise 0.4%) of the GPU's time saved.", "tune.md", true]); // the engine's sentence, as it gave it
+        ["Tuned. Kept: writing +3.1% (noise 0.3%), reading +0.6% (noise 0.4%) of the GPU's time saved.", "results/tune.md", true]); // the engine's sentence, as it gave it
     await shot("2d-tune-verdict");
     await page.run(`document.querySelector("[data-name=tune-done]").click()`);
     const TUNE_STATE = `document.querySelector("[data-name=tune-state]").textContent`, today = `new Date(new Date().toISOString().slice(0, 10) + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long" })`;

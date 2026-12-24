@@ -102,7 +102,7 @@ function ramShort(at) {
         el("button", { type: "button", class: "link", "data-name": "ram-use", onclick: () => set({ ramGb: best }) }, `Use ${best} GB`));
 }
 /** Under the switch that keeps long chats ready: what a chat takes on the drive (the engine's own figures,
- *  results/saved.md: Flash-Next's, and Qwen4-35B-A3B's by the bits of its context's keys and values, 16 past 131,072
+ *  results/long-context.md: Flash-Next's, and Qwen4-35B-A3B's by the bits of its context's keys and values, 16 past 131,072
  *  positions and 32 up to there), and what the ones kept take now. */
 function savedNote(at) {
     const { chats = 0, bytes = 0 } = at.app.saved ?? {}, own = at.word === "own" && at.s.own?.find(p => p.id === at.s.ownId)?.family;

@@ -4,7 +4,7 @@
 
 ### The engine (`engine/`)
 
-- **RDNA4's cards (RX 9000) read long prompts faster, an RX 9070 XT some 4%** (#30; [results/qwen-read.md](results/qwen-read.md), "Asked for on a card
+- **RDNA4's cards (RX 9000) read long prompts faster, an RX 9070 XT some 4%** (#30; [results/reading.md](results/reading.md#asked-for-on-a-card-the-placed-kernels-do-not-fit-2026-12-23), "Asked for on a card
   the placed kernels do not fit"). They read them as an RX 7600 to 7900 does since 0.1.24, most of a long piece's products in
   32-bit floats off the card's matrix units, which 0.1.25 did there only with `KEYHOLE_MMA_FLOATS=1`. An RX 9070 XT on
   Windows with UD-IQ4_XS, two runs each way: 16,384 tokens at 2,531 and 2,655 tok/s for 2,444 and 2,537, pieces of 300 at 1,413
@@ -15,18 +15,18 @@
 
 ### The engine (`engine/`)
 
-- **A reply deep in a long chat is written some 4% faster** ([results/qwen4-35b.md](results/qwen4-35b.md), "A long run's
+- **A reply deep in a long chat is written some 4% faster** ([results/writing.md](results/writing.md#a-long-runs-commands-the-moves-gaps-and-a-draft-step-without-its-checks-2026-12-22), "A long run's
   commands, the moves' gaps and a draft step without its checks"). On UD-IQ4_XS and an RX 7900 GRE, writing for five minutes
   in a chat of 113,000 tokens: 301.4 and 300.1 tok/s for 0.1.24's 289.4, with as many tokens a pass and the same bits. The
   code reply of the README, right after a load: UD-IQ4_XS 296 tok/s for 292 and UD-Q4_K_XL 281 for 277, UD-Q5_K_M 249 for 238
-  and UD-Q6_K_XL 214 for 205 ([results/vs-llamacpp.md](results/vs-llamacpp.md), "Keyhole 0.1.25"). A
+  and UD-Q6_K_XL 214 for 205 ([results/vs-llamacpp.md](results/vs-llamacpp.md#keyhole-0125-the-releases-engine-beside-0124s-2026-12-23), "Keyhole 0.1.25"). A
   pass's commands are made and sent by a thread of their own, experts on their way into VRAM are packed while the CPU has
   nothing else to do, a draft step leaves out checks it does not need (on AMD's cards, as NVIDIA's had it), and two of a
   layer's kernels are one.
 - **A long text is read 1 to 2% faster** on RDNA3's cards (RX 7000), with the same bits
-  ([results/qwen-read.md](results/qwen-read.md), "The mixers' down products"). On UD-IQ4_XS and an RX 7900 GRE 16,384 tokens go at
+  ([results/reading.md](results/reading.md#the-mixers-down-products-each-subgroup-by-itself-and-a-mixers-first-two-kernels-in-turns-2026-12-23), "The mixers' down products"). On UD-IQ4_XS and an RX 7900 GRE 16,384 tokens go at
   2,080 tok/s for 2,029 (means of nine runs each; 1.8% by the GPU's clock), 100,000 tokens at 2,147 for 2,127 (of two).
-- **A chat can be kept on the drive** (`KEYHOLE_SAVED=DIR`, off unless set; [results/saved.md](results/saved.md)): what the
+- **A chat can be kept on the drive** (`KEYHOLE_SAVED=DIR`, off unless set; [results/long-context.md](results/long-context.md#chats-kept-on-the-drive-keyhole_saveddir-off-unless-set)): what the
   engine has read of it is written when another chat takes its place, after two minutes without a request and as the engine
   ends, and taken back when it goes on. On an RX 7900 GRE 125,000 tokens came back in 0.9 s where the read took 62 s, with
   the same bits, and a chat's pictures are not encoded again. A request names its chat (`keyhole_chat`); other programs'
@@ -35,12 +35,12 @@
 - **The second new chat of a session starts at once.** A checkpoint stays where the person's last message begins, so the
   next new chat reads its own message alone, 25 tokens in 0.11 s for 2,062 in 1.23 on an RX 7900 GRE at a context of 262,144,
   and a last message sent again is not read with what came before it. Every later message is read some 15 ms slower for it.
-- **RAM is no longer locked for experts that are all in the GPU's memory** (#28; [results/quants.md](results/quants.md),
+- **RAM is no longer locked for experts that are all in the GPU's memory** (#28; [results/placement.md](results/placement.md#ram-where-vram-holds-every-expert-2026-12-23),
   "RAM where VRAM holds every expert"). Where the GPU's memory holds every expert of the file, the load gives back the RAM
   it was given but for the experts that leave as a long context fills, and a batch's: UD-IQ2_XXS on a 16 GB card at a
   context of 32,768 keeps 0.71 GB locked of the 8, at 65,536 4.14, at the same speed and with the same bits. `--ram-gb`
   (**RAM for experts**) is then the most, not the amount. Where not every expert fits, nothing changes.
-- **Tune keeps the part that gains** (#17; [results/tune.md](results/tune.md), "Judged once more"). Where a card's shapes
+- **Tune keeps the part that gains** (#17; [results/tune.md](results/tune.md#judged-once-more-the-part-that-gains-where-another-loses-2026-12-23), "Judged once more"). Where a card's shapes
   gained clearly in one part, reading say, and lost clearly in another, a tune kept none of them. It now judges the shapes
   of what gained once more, alone, and keeps them if they still gain and nothing clearly loses; the sentence at the end says
   what was kept and what lost. Programs that read a tune's JSON lines find a step more and what the first judging found
@@ -81,9 +81,9 @@
 
 ### The engine (`engine/`)
 
-- **A prompt reads faster on AMD's cards, short pieces and long ones** ([results/qwen-read.md](results/qwen-read.md), "Short
+- **A prompt reads faster on AMD's cards, short pieces and long ones** ([results/reading.md](results/reading.md#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22), "Short
   pieces in the experts' form, and long pieces in f32"). Against 0.1.23 in one sitting on an RX 7900 GRE
-  ([results/vs-llamacpp.md](results/vs-llamacpp.md), "Keyhole 0.1.24"): 1,200 tokens in pieces of 150 at 1,248 tok/s for
+  ([results/archive/vs-llamacpp-history.md](results/archive/vs-llamacpp-history.md#keyhole-0124-the-releases-engine-beside-0123s-2026-12-22), "Keyhole 0.1.24"): 1,200 tokens in pieces of 150 at 1,248 tok/s for
   946 on UD-IQ4_XS and at 1,020 for 857 on UD-Q5_K_M, in pieces of 300 at 1,484 for 1,100 and 1,265 for 991, 16,384 tokens
   at 2,042 for 1,843 and 1,867 for 1,521, 100,000 at 2,124 for 1,905 and 1,848 for 1,461. Pieces of up to 511 tokens, most
   of what a chat reads, keep their bits: the linear attention's delta rule, the K-quants' fixed products and their experts
@@ -98,8 +98,8 @@
   of Swift's IQ4_XS file (reading +27.9%; an 880M's three tunes of UD-IQ4_XS read 24.9 to 27.8% faster). An 890M
   without a tune takes them; other files keep AMD's set and are told that a tune may make them faster. An 890M tuned
   before is told that its defaults changed: `keyhole-cli tune --check` checks its tune again
-  ([results/tune.md](results/tune.md), "The Radeon 890M's built-in set").
-- **A reply is written faster** ([results/qwen4-35b.md](results/qwen4-35b.md), "A written pass, on the CPU, on the GPU
+  ([results/tune.md](results/tune.md#the-radeon-890ms-built-in-set-2026-12-21), "The Radeon 890M's built-in set").
+- **A reply is written faster** ([results/writing.md](results/writing.md#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22), "A written pass, on the CPU, on the GPU
   and in the app's window"). On UD-IQ4_XS and an RX 7900 GRE, twenty-four drawn replies served with the app's settings
   at 197.4 tok/s for 189.8 on 0.1.23, as many tokens a pass, and the code reply of 3,000 tokens at 290.0 for 283.5. The
   next two entries say from what; and a fault in the moves of experts between RAM and VRAM, never seen in a run, is
@@ -111,7 +111,7 @@
 - **The end of a pass costs the CPU less.** A drawn token is chosen among the few tokens the GPU sends, not by going
   through all 248,320, and the server writes a pass's tokens to its client at once, not one by one: some 2% more
   written, the same text for the same seed.
-- **A prompt waits less for the drive** ([results/qwen-read.md](results/qwen-read.md), "A prompt's n-gram rows"). The
+- **A prompt waits less for the drive** ([results/reading.md](results/reading.md#a-prompts-n-gram-rows-held-asked-for-first-and-before-the-experts-that-leave-2026-12-22), "A prompt's n-gram rows"). The
   n-gram rows read lately are held in 64 MB of RAM, and the others are asked for first. On top of the faster kernels
   above, a chat's read of 330 tokens takes 252 ms for 271 and one of 700 takes 451 for 478: they wait 12 and 33 ms for
   those rows, where it was 29 and 61. A long read waits for them some 2% of its time and gains 1% at most.
@@ -166,7 +166,7 @@
   at 1,080.
 - **Skills are read again only when they change.** Each message looks at the skills; a `SKILL.md` is read again only
   where its size, time or file changed. A look took 11.0 ms with 65 skills on a Ryzen 9 5950X, 1.07 ms now; 12.48 ms
-  with 23 skills on the records' PC, 5.93 ms now ([results/lean-skills-fs.md](results/lean-skills-fs.md)).
+  with 23 skills on the records' PC, 5.93 ms now ([results/clients.md](results/clients.md#lean-skills-and-file-tools)).
   Contributed by Kyszi (pull request #26).
 - **Edit, and Write's replace, write a file whole or not at all.** The text goes to a new file beside it, which is
   synced and renamed over it: a crash or a program reading the file never sees half of it, and a full drive leaves it
@@ -189,7 +189,7 @@
   here, its packing, its words and its repository. Swift-Qwen4-35B-A3B's table gives its publisher's own distances
   (from the BF16 parent, marked as theirs); the uncensored copy's and Qwen3.8-Flash-Next's 4-bit files have theirs from
   their own 8-bit files, measured for this page (a KL of 0.0094 and 0.0323 on the code reply:
-  [results/quants.md](results/quants.md#two-more-distances-from-the-8-bit-file-and-the-loads-against-the-catalog-2026-12-21)). The page does what it did: one download at a time, Pause, Resume, Cancel,
+  [results/placement.md](results/placement.md#two-more-distances-from-the-8-bit-file-and-the-loads-against-the-catalog-2026-12-21)). The page does what it did: one download at a time, Pause, Resume, Cancel,
   Check, Make, and Delete, which removes that file alone (a part shared with another file here stays for that file,
   and the panel says what a delete frees).
 - **Eleven files of Qwen4-35B-A3B with packings under 4 bits, for a PC that holds no 4-bit file.** The Models page, the
@@ -222,7 +222,7 @@
   each is the lab's reference of its own weights (every pick, a KL of about 1e-9; below). Written like for like on an
   RX 7900 GRE they were from 2% under UD-IQ4_XS to 13% over it, with their fixed weights in Q8_0; a read of 16,384 tokens ran at 1,836 to 1,903 tok/s on the three measured for its
   1,902, their experts by expert in the shape a tune finds for AMD's cards (1,896 tok/s on GSQ-RCO Q3_K for 1,211 as
-  built). The files the engine ran before keep their hashes ([results/quants.md](results/quants.md#the-files-with-packings-under-4-bits-2026-12-20)).
+  built). The files the engine ran before keep their hashes ([results/files.md](results/files.md#the-files-with-packings-under-4-bits-2026-12-20)).
 - **RAM can keep each expert at its own size (`KEYHOLE_RAM_ROOMS=1`), for a file with a packing under 4 bits whose
   layers differ.** A slot of RAM sets aside room for the largest expert of any layer: 19.5 GB for GSQ-RCO Q3_K's
   12.8 GB of experts. Asked, the store reserves its slots' addresses and a slot takes only its own expert's pages,
@@ -253,7 +253,7 @@
   file's order, whatever order its tokens ask for them in (the code prompt's 15,942 reads in 97 to 104 ms for 124 to
   200). The long read as it was within a percent (1,857 and 1,849 tok/s for 1,846 and 1,840 with the first change);
   the code prompt 1,052 tok/s for 992 and 1,033 with the second
-  ([results/qwen-read.md](results/qwen-read.md#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)).
+  ([results/reading.md](results/reading.md#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)).
 - **A prompt's pieces make a mixer's output in the kernel of its up product.** Each of a layer's two mixers ended, for
   a piece of a prompt, in a product of 8,192 rows and a kernel that read those rows again to make the mixer's output:
   67 MB written and read again for a piece of 2,048 positions. Where the up product is a K-quant's (UD-IQ4_XS), the
@@ -262,7 +262,7 @@
   keeps the two kernels where one differs). On an RX 7900 GRE: a read of 16,384 tokens at 1,914 and 1,908 tok/s for
   1,876 and 1,874, the read of 100,000 at 1,899 and 1,892 for 1,876 and 1,870, 50,000 tokens at a context of 262,144 at
   1,882, 1,876 and 1,859 for 1,844, 1,810 and 1,811. `KEYHOLE_UP_FUSED=0`: as before
-  ([results/qwen-read.md](results/qwen-read.md#a-mixers-up-product-and-its-output-in-one-kernel-on-the-matrix-units-and-off-them-2026-12-20)).
+  ([results/reading.md](results/reading.md#a-mixers-up-product-and-its-output-in-one-kernel-on-the-matrix-units-and-off-them-2026-12-20)).
 - **`KEYHOLE_RAM_FILL=1`, off by default: every expert VRAM lacks is read into RAM behind the load.** A process's
   first read otherwise waits for the drive at each expert the warm-up did not use. It is off because a long read's
   numbers then follow other copies in RAM than before (the record says how, and what `KEYHOLE_VRAM_CPU=0` changes).
@@ -294,7 +294,7 @@
   file. Each second part is unsloth's of the same packing byte for byte: a download of either links it to the other's
   where that is here, whichever came first (fetched where the link cannot be made). On each model's own reply the stock head drafts as many tokens a pass
   for it as for the stock model ([docs/qwen4-35b.md](docs/qwen4-35b.md#11-swift-qwen4-35b-a3b),
-  [results/swift.md](results/swift.md)). The default stays UD-IQ4_XS.
+  [results/quality.md](results/quality.md#swift-qwen4-35b-a3b-against-the-stock-model)). The default stays UD-IQ4_XS.
 - **A part two files share says so on the Models screen.** A file here whose part is one file with another file's
   (a hard link) says which part, with which file, and what **Delete** frees, since the part stays for the other file;
   the folder's total counts it once (it counted it for each file). **Download**'s title says what is linked rather than
@@ -346,7 +346,7 @@
   engine before them, back to back: 100,000 tokens at a context of 131,072 at 1,857 tok/s for 1,532 to 1,548 (+20 to
   +21%), 50,000 session-shaped tokens at the app's 262,144 +19.4%, the 1,354-token code prompt +11.8%, a tool's result
   in pieces of 150 and 300 +4.9 and +4.5%, UD-Q5_K_M's long read +7.7%; writing as before; every gate's hash as before
-  ([results/qwen-read.md](results/qwen-read.md#the-four-sections-of-2026-12-19-together)).
+  ([results/reading.md](results/reading.md#the-four-sections-of-2026-12-19-together)).
 - **`engine inspect --json` says the tune file's entry** (`tune_entry`: the entry of this card and model that the load's
   rule finds, its date, driver, verdict and shapes as the file holds them) and whether a tune covers the file at all
   (`tune_covers`), beside the state it said (`tune`): the app's account of a tune comes from them.
@@ -365,7 +365,7 @@
   under both. `--check` judges a saved tune again after a
   driver update, `--forget` drops it, `--json` says the progress as JSON lines. On the RX 7900 GRE a run took 57 s and
   found the defaults best (writing -0.1%, reading -1.4%, the noise 0.3% and 0.4%); judged against the kernels as built,
-  AMD's sets saved 7.0% of writing's GPU time and 10.4% of reading's ([results/tune.md](results/tune.md)). Where a card
+  AMD's sets saved 7.0% of writing's GPU time and 10.4% of reading's ([results/tune.md](results/tune.md#tune-for-this-card-keyhole-engine-tune-on-the-reference-pc)). Where a card
   has no built-in set and no tune of the model, or its tune was made with another driver or other defaults, the load
   says so in one line and `engine inspect` as a warning (only for the files a tune covers: Qwen4-35B-A3B's in K-quants
   or IQ4_XS); `GET /health` and `/v1/models` say `"tune"`. `KEYHOLE_TUNED=0` leaves the file out
@@ -385,7 +385,7 @@
   (`long` and `long_extensions` in the `verdict` line); the experts by expert are judged with reading. On the RX 7900
   GRE a tune took 56 s and found the defaults best (writing -0.0%, reading +0.6%, the noise 0.3% and 0.4%): no placed
   shape beat this card's, and kquant_many's `/alt8` for gate and up was proposed and not kept
-  ([results/tune.md](results/tune.md), [docs/setup.md](docs/setup.md#tune-for-this-card)).
+  ([results/tune.md](results/tune.md#tune-for-this-card-keyhole-engine-tune-on-the-reference-pc), [docs/setup.md](docs/setup.md#tune-for-this-card)).
 - **Fewer GPU resets on Linux when the card fills during a pass.** amdgpu could evict one of the engine's buffers while
   its GPU work waited for the CPU, and reset the GPU after 10 s (`ring gfx_0.0.0 timeout`); the engine then spun on a
   core. On Linux the VRAM budget now counts the memory amdgpu moved out of VRAM for other programs (a load right after
@@ -394,7 +394,7 @@
   engine's own growth (`KEYHOLE_GROWTH_GB`; 1.5% of the writing beside a light desktop). An event the GPU has not set
   for 30 s now ends the engine with one line (`KEYHOLE_GPU_WAIT_S`, 0: forever), on every system. On an RX 9070 XT
   under a test that took 3 GB beside the engine, 1 run in 12 reset where 4 in 10 had; the gates give the same bits
-  ([results/linux-gpu-reset.md](results/linux-gpu-reset.md), [docs/setup.md](docs/setup.md)). Contributed by Sharkjpg
+  ([results/cards.md](results/cards.md#the-gpu-reset-on-linux-when-the-card-fills-during-a-pass-an-rx-9070-xt-2026-12-17-and-18), [docs/setup.md](docs/setup.md)). Contributed by Sharkjpg
   (pull request #23).
 - **An earlier release of Qwen4-35B-A3B's drafting head is said at the load.** A head file with the size of unsloth's
   release of 2026-12-07, or of its 4-bit copy, and other bytes is the release before, which drafted 2.62 tokens a pass
@@ -615,12 +615,12 @@ For Windows and Linux.
   `KEYHOLE_MMA_SHAPE` and `KEYHOLE_MMA_MANY` give their workgroups' shapes. The first load after the update compiles their
   kernels once, some 12 s more on the laptop. AMD's kernels are the same to the word, and every gate prints its hash.
   `kbench mma exact` holds every kind of the units' kernel against the CPU's arithmetic bit for bit; `kbench mma read`,
-  `shapes` and `parts` time them against a read's kernels and by their parts ([results/qwen-read.md](results/qwen-read.md),
+  `shapes` and `parts` time them against a read's kernels and by their parts ([results/cards.md](results/cards.md#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18),
   "A long piece's products on NVIDIA's matrix units").
 - **A call whose arguments are not a JSON object is rendered, not refused.** A call the reply's limit cut, sent back as it
   was written, or arguments a client keeps as `""`, render as a call with no parameters, as both models' templates
   render `""`. After an engine's start, or once another conversation had taken the context, such a call had every later
-  request of its conversation refused with 400 (`engine/src/qwen/template.rs`; [results/client.md](results/client.md),
+  request of its conversation refused with 400 (`engine/src/qwen/template.rs`; [results/clients.md](results/clients.md#requests-the-server-should-not-hold-whole-calls-and-pictures-sent-back-oddly-and-a-reply-that-fails-2026-12-18),
   "Requests the server should not hold whole").
 - **What a request makes the engine hold is bounded.** A body grows as it comes, where room for all a head announced was
   made at once: six connections that announced 500 MB each and sent 1 MB took 2,867 MB of RAM, and take 4 MB. The
@@ -658,23 +658,23 @@ For Windows and Linux.
   minute.
 - **Writing is faster with unsloth's files, the text the same.** The kernels of the experts in VRAM now come in the shape a card
   computes fastest for each packing: on the RX 7900 GRE UD-IQ4_XS writes 228.6 tokens a second for 224.0, UD-Q5_K_M 202.0 for
-  197.2 and UD-Q4_K_M 253.9 for 250.2 ([results/kernels-kq.md](results/kernels-kq.md), "By card and packing"). On an RTX 3090
+  197.2 and UD-Q4_K_M 253.9 for 250.2 ([results/writing.md](results/writing.md#by-card-and-packing-each-input-read-once-for-several-rows-2026-12-17), "By card and packing"). On an RTX 3090
   gate and up of a layer's eight experts take 18.4 µs for 27.0, and down 12.0 for 16.4.
 - **An NVIDIA card is no longer filled past what it holds.** Windows' driver there gives each program a budget that leaves out
   about half of what the others hold: on an RTX 3090 the engine asked for 1.1 GB too much, and reads fell to 189 tokens a second
   for 451. The engine counts the other programs' memory itself now ([docs/setup.md](docs/setup.md)).
 - **Writing is faster again on AMD's cards, the text the same.** A written token's own kernels (the fixed products, the mixers'
   up step, the shared expert, the attention) take the shapes measured fastest on the RX 7900 GRE over unsloth's six files: 1,500
-  tokens of UD-IQ4_XS at 236.1 tokens a second for 221.9, UD-Q4_K_M at 275.1 for 254.2 ([results/kernels-kq.md](results/kernels-kq.md),
+  tokens of UD-IQ4_XS at 236.1 tokens a second for 221.9, UD-Q4_K_M at 275.1 for 254.2 ([results/writing.md](results/writing.md#a-written-tokens-kernels-in-shapes-of-their-own-2026-12-18),
   "A written token's kernels in shapes of their own"). `KEYHOLE_STEP_SHAPES=0`: as built.
 - **Short reads are faster on AMD's cards.** A read's products and its experts by expert compute several rows from each fetch of
   their input: after a reply, a tool's result of 180 tokens was read in 218 ms for 284, one of 330 in 350 for 431; longer ones as
-  before ([results/kernels-kq.md](results/kernels-kq.md), "A read's kernels with several rows from each fetch"). `KEYHOLE_READ_SHAPES=0`:
+  before ([results/reading.md](results/reading.md#a-reads-kernels-with-several-rows-from-each-fetch-2026-12-17), "A read's kernels with several rows from each fetch"). `KEYHOLE_READ_SHAPES=0`:
   as built.
 - **NVIDIA's cards take their own kernels.** The shapes measured fastest on an RTX 3090 for a written token's kernels and a read's,
   with the card's subgroup operations on (`KEYHOLE_SUBGROUPS=0`: off). There 1,500 tokens were written at 245.5 and 249.2 tokens
   a second for 174.5 and 155.6, a text in pieces of 300 read at 887 for 494 and 8,192 tokens at 1,140 for 433, the text the same
-  as on the RX 7900 GRE ([results/rtx3090.md](results/rtx3090.md)).
+  as on the RX 7900 GRE ([results/cards.md](results/cards.md#an-rtx-3090)).
 - **A card's own shapes, measured on it.** `kbench writes MODEL HEAD` and `kbench reads MODEL` time every shape of those kernels
   on the model's own matrices, each checked for the bits as built, and print the set that is fastest on that card, for
   `KEYHOLE_STEP_SHAPES` and `KEYHOLE_READ_SHAPES`. `kbench watch` says, twice a second beside a run, how much of the card's memory
@@ -699,7 +699,7 @@ come with its next release.
 - **A checkpoint stays where prompts part.** A program that sends one long start with many endings (a template's rules,
   then a case) had the start read again with every request. From the third such request on the read goes on from where
   they part: twelve requests with 1,445 tokens in common took 22.8 and 23.6 s for 30.4 and 31.5 on the reference PC, the
-  replies the same ([results/park.md](results/park.md)). Contributed by Kyszi (pull request #16). Off Windows a
+  replies the same ([results/long-context.md](results/long-context.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone)). Contributed by Kyszi (pull request #16). Off Windows a
   conversation is also parked on the CPU pool's threads, and `KEYHOLE_POOL_PIN=1` takes Linux's numbering of a core's
   two threads.
 
@@ -715,7 +715,7 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
 - **The engine on Linux**, with its server and `keyhole-cli`. The store's memory is mmap and mlock there, its reads are
   O_DIRECT where the file system takes it, a stop is SIGINT or SIGTERM asked the same way Ctrl+C asks, and a CPU adapter
   is never taken for a GPU (`docs/setup.md`, "Linux"). Run on an RX 9070 XT and a Radeon 890M
-  ([results/linux.md](results/linux.md)).
+  ([results/cards.md](results/cards.md#linux-on-the-rx-9070-xt-the-gates-pictures-and-the-app)).
 - **Pictures on Linux.** Off Windows a picture is decoded by the `image` crate (PNG, JPEG, GIF, WebP, BMP; TIFF, which
   Windows' decoder reads, is refused by name). PNG, GIF, BMP and lossless WebP give the file's pixels as Windows' decoder
   does; a JPEG's may differ from it by a few values, and the model's words about it with them.
@@ -746,7 +746,7 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   between its main one's (VS Code's Copilot does), the next side request was read whole: the conversation put back for it
   was the one that had nothing to go on from at that place. The one the prompt goes on from the furthest is put back now:
   2.2 s for 5.3 a request of 6,100 tokens on the reference PC, the same replies
-  ([results/park.md](results/park.md)).
+  ([results/long-context.md](results/long-context.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone)).
 - **A picture is encoded in six tenths of the time.** A screenshot (1,008 tokens) takes 0.48 s for 0.81 on the reference
   PC, one at no cap (2,040 tokens) 1.32 s for 2.18, a small one (64 tokens) 0.06 s for 0.07, and the rows are the same
   bytes. The vision encoder's products waited for memory twelve times a block where twice does; its attention made every
@@ -802,7 +802,7 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
 ### The records
 
 - **llama.cpp's newest build, b13358, against Keyhole 0.1.15** on the same PC, files and prompt, the same day
-  ([results/vs-llamacpp.md](results/vs-llamacpp.md), "llama.cpp b13358"): it writes 20.8% faster than b12977 on
+  ([results/vs-llamacpp.md](results/vs-llamacpp.md#llamacpp-b13358-2026-12-16), "llama.cpp b13358"): it writes 20.8% faster than b12977 on
   UD-IQ4_XS (54.98 tok/s), Keyhole 4.6 to 6.0 times as fast on the four files, 7.3 times on a 100,000-token read, 9.7
   and 5.5 times on Flash-Next; its own drafting (MTP, DFlash) wrote slower than without. The README's table and
   [docs/benchmarks.md](docs/benchmarks.md) carry it, Flash-Next's rows with Keyhole's numbers of that day.
@@ -820,7 +820,7 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   KEYHOLE_HEAD_SEEN=4096`, one text written again: the code reply at 248.7 and 249.8 tok/s for 242.8 to 246.2, a
   conversation of 12,693 written tokens at 215.4 and 214.3 for 210.3 to 212.9, a long session from its 60,000th token
   on at 179.9 to 181.3 for 175.8 to 176.8. The same text: the model checks every draft
-  ([results/qwen4-35b.md](results/qwen4-35b.md), "The drafting head's list with the tokens the context holds").
+  ([results/drafting.md](results/drafting.md#the-drafting-heads-list-with-the-tokens-the-context-holds-keyhole_head_seen-2026-12-15-off-unless-set), "The drafting head's list with the tokens the context holds").
   `chat.sh` and the app set those two for the exact words of the files in 4 to 6 bits; `KEYHOLE_HEAD_SEEN=0` keeps
   the list of 65,536 alone, as before. The engine alone has the switch off.
 - **Where a picture's encode goes** (`KEYHOLE_VISION_PROFILE=1`, a measurement): `engine vision` prints each kind of
@@ -859,7 +859,7 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   where nothing is shed): programs that send requests of their own between a conversation's turns no longer make the
   engine read it again. VS Code's Copilot through its gateway sent one between every two, and the engine read 22,000
   to 44,000 tokens again each time; two conversations interleaved so took 30.9 s for 118.4 at a context of 65,536 and
-  29.0 s for 114.5 at 262,144 ([results/park.md](results/park.md)). Same bits. "Further switches" take `KEYHOLE_PARK`
+  29.0 s for 114.5 at 262,144 ([results/long-context.md](results/long-context.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone)). Same bits. "Further switches" take `KEYHOLE_PARK`
   (`0`: none).
 - **The launch table sets the head's list with the context's tokens** for the exact words of Qwen4-35B-A3B's files
   in 4 to 6 bits (above), and "Further switches" take `KEYHOLE_HEAD_SEEN` (`0`: the list as before).
@@ -867,8 +867,8 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
 ### The records
 
 - Release 0.1.15's engine measured as the app starts each file, against 0.1.14's in the same sitting, with every
-  gate's hash ([results/vs-llamacpp.md](results/vs-llamacpp.md), "Keyhole 0.1.15"); the README's table and
-  [results/now.md](results/now.md) carry its numbers.
+  gate's hash ([results/archive/vs-llamacpp-history.md](results/archive/vs-llamacpp-history.md#keyhole-0115-the-releases-engine-2026-12-16), "Keyhole 0.1.15"); the README's table and
+  [docs/benchmarks.md](docs/benchmarks.md) carry its numbers.
 - Runs of every length made ahead, a chain of fewer draft steps after a short run, and the head's list cut to its
   first 16,384 tokens, each measured on release 0.1.14's engine and not kept
   ([docs/negative-results.md](docs/negative-results.md)). `lab/headlist.py` counts the drafts a list of the head's
@@ -883,12 +883,12 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   IQ4_XS experts), gate and up take 4 threads a row and down 16, in place of 32, every row's sums halved in
   workgroup memory as before: the same bits. On an RTX 3070 Laptop GPU, UD-IQ4_XS, a layer's 8 picks: gate and up
   87.6 to 47.6 us, down 40.5 to 30.1, both 128.4 to 77.9 (`kbench kqstep`, the load's choice;
-  [results/kernels-kq.md](results/kernels-kq.md), "On an NVIDIA card: fewer threads a row"). AMD's cards keep the
+  [results/writing.md](results/writing.md#on-an-nvidia-card-fewer-threads-a-row), "On an NVIDIA card: fewer threads a row"). AMD's cards keep the
   kernels as built, where the fewer threads are slower (the RX 7900 GRE: 46.2 us for 27.3, 13.4 for 12.4).
   `KEYHOLE_KQ_SHAPE=0` keeps them as built on every card, `=1` takes the fewer threads on every card; with `=1` the
   K-quant files' gates print their hashes on the RX 7900 GRE. What it gives the writing on a desktop NVIDIA card is
   not measured: at most some 14% by the RTX 4070's record, whose VRAM experts' kernels took 2.88 of its 9.55 ms a
-  token ([results/rtx4070.md](results/rtx4070.md)), nothing where the processor holds the writing back.
+  token ([results/archive/cards-history.md](results/archive/cards-history.md#the-engine-on-an-nvidia-card-an-rtx-4070-with-a-ryzen-7-9800x3d)), nothing where the processor holds the writing back.
 - **A context too long for VRAM says so.** Where the context's keys and values alone outgrow what VRAM has beside
   the model's other parts, the load ends saying what they take, what VRAM has for them (its budget less the other
   parts and the 0.5 GB kept spare) and the longest context whose keys fit, where it said "no room for the experts
@@ -937,13 +937,13 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   without its `-00001-of-0000N` and says its files. Without the flags a load is the same to the bit: UD-IQ4_XS's run
   followed the base's at KL 0.00e0, and with `--ple` naming its second file as closely as the base's own second run
   (KL 4.41e-13 both). The Fable-5 distill's Q4_K_M, with that file as its table, writes the same 512 tokens with the
-  stock head and without it, 73.17 and 56.04 tok/s on an RX 9070 XT ([results/custom-models.md](results/custom-models.md)).
+  stock head and without it, 73.17 and 56.04 tok/s on an RX 9070 XT ([results/files.md](results/files.md#other-peoples-model-files---ple-repacking---mtp)).
 
 - **OpenUncensored's 8-bit file starts** (`qwen4-35b-unc-q8`, and the app's start of that file). It holds its mixers,
   `ssm_beta_alpha` and the n-gram layer's convolution in BF16, and the load stopped at the first of them: the start
   never ran. The 151 mixer and `ssm_beta_alpha` tensors now load repacked in Q8_0, as a fine-tune's do (above), and the
   convolution is widened to f32, each weight exactly its BF16 value. 200 tokens after the code prompt: 134.41 tok/s,
-  the stock head keeping 136 of 153 drafts ([results/custom-models.md](results/custom-models.md), "On the reference
+  the stock head keeping 136 of 153 drafts ([results/archive/files-history.md](results/archive/files-history.md#on-the-reference-pc-2026-12-14), "On the reference
   PC"). The layers a load repacks for can no longer wrap or outrun the file's tensors on a header that states a wrong
   count of blocks.
 
@@ -987,7 +987,7 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
 - Look gives a picture file of the folder as Read gives it: a model asked it to see a `.png`.
 - **The same task with these tools: 52 replies for 73, and none spent looking through a command.** The model called Look
   18 times unasked, no Write was refused, six of seven pages came whole, and the turn's time outside the engine fell
-  from 163 s to 84 s ([results/client.md](results/client.md), "The same task with those tools"). Two calls of it failed,
+  from 163 s to 84 s ([results/archive/clients-history.md](results/archive/clients-history.md#the-same-task-with-those-tools-2026-12-14-later), "The same task with those tools"). Two calls of it failed,
   and both are changed: Look waits up to 10 s for the port of a server that a background job of the conversation
   started a moment ago, where a look in the same reply as the job was told that nothing answers; and Show and Look say
   where the folder has a file of the name asked for, where a model named `index.html`, which was in `dist/`, got "no
@@ -996,7 +996,7 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   file alone: in three sessions that built such a site the model's own Show never left the finished site in the pane.
   In the third it had looked at `http://localhost:4321/` 20 times with Look, ended without showing it, and, asked to,
   showed the built file's text and wrote that the server's address was where to see it
-  ([results/client.md](results/client.md), "The same task on the build of 0.1.13"). Now `url` puts the server's page
+  ([results/clients.md](results/clients.md#the-same-task-on-the-build-of-0113-and-show-by-a-servers-address-2026-12-14-afternoon), "The same task on the build of 0.1.13"). Now `url` puts the server's page
   in the pane, in the server's own tab, loaded again each time it is shown; the call's row in the chat opens it again.
   The folder's own server is shown unasked, another server of this PC is asked about by its port, and nothing is shown
   where nothing answers. In a session after it, told to start the site's server and show the site, the model called
@@ -1043,7 +1043,7 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   went at 1,396 tok/s without it for 1,072. On the reference PC nothing changes (AVX-512); on its AVX2 kernels the
   read was 1.5% faster. `KEYHOLE_VRAM_CPU=1` lends on AVX2 too, `=0` never. And `KEYHOLE_BALANCE_PRICES` sets the
   balance's prices for the PC it runs on, its line under `KEYHOLE_TIMES` priced beside the CPU's measured time to
-  fit them by (`results/vram-scratch-balance.md`). Contributed by Sharkjpg (pull request #8), the default after it
+  fit them by (`results/reading.md`). Contributed by Sharkjpg (pull request #8), the default after it
   from its numbers.
 - **Fixed: a long read could wait for good** on UD-Q5_K_M in the first prompts after the load, in the change above
   before any release: where a long piece's scratch had more experts the GPU does not reach yet than the copy engine's
@@ -1060,19 +1060,19 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   app's further switches). The head's two buffers, made for the whole context, hold the experts of a few layers,
   those with fewest in VRAM, in what the context has not reached, as the attention layers' do; they leave as its keys
   reach them. On UD-Q5_K_M at 262,144: 176 experts more at the load, 134 after 99,820 positions, where they took 2% of
-  a reply's picks off RAM; the same bits for the same experts in VRAM (`results/qwen4-35b.md`).
+  a reply's picks off RAM; the same bits for the same experts in VRAM (`results/writing.md`).
 - **Conversations parked in RAM** (`KEYHOLE_PARK=N`, off unless set). Where a client sends two conversations in turn,
   as Claude Code's main agent and its side requests can, `engine serve` copies the context a prompt would throw away
   into RAM and puts the same bytes back in the same places when its conversation returns, instead of reading its
   prompt again: the bits of a context never parked. A scripted session of two conversations on an RX 9070 XT took
   116.7 s for 270.8. Not with `--shed`, `KEYHOLE_KVRAM` in use (the exact Qwen4-35B-A3B words past a context of
   131,072), the never-waiting mode, or after a picture; it parks only where 1.5 GB of RAM stays free
-  (`results/park.md`). Contributed by Sharkjpg (pull request #7). A copy back into the GPU now checks the parked
+  (`results/long-context.md`). Contributed by Sharkjpg (pull request #7). A copy back into the GPU now checks the parked
   bytes' length before it copies.
 
 ### Records
 
-- `results/qwen4-35b.md`, "What a session's calls cost deep in a context, and a reply that copies its context" and "A
+- `results/archive/long-context-history.md`, "What a session's calls cost deep in a context, and a reply that copies its context" and "A
   real session on the half cache and the pinned pool": a cache of half the size and the pinned pool won 7% on that
   reply and nothing in a real session, and are not the default; `lab/logdepth.py` reads a session's log a kind of pass
   at a time. `docs/negative-results.md`: both entries, a pass of eight in halves (no gain as built), and the buffers
@@ -1098,29 +1098,29 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
   45.1 KB up to 262,144, more than the 32 KB the RX 9070 XT's and the RX 7900 GRE's drivers give); `KEYHOLE_KVRAM` is
   on by itself past 262,144; and the load names the largest context that fits where one does not. The same blocks
   are chosen, and every gate prints the hash it printed. On the reference PC a prompt of 280,000 tokens at 524,288
-  was read at 1,337.90 tok/s and written after at 120.98, 0 faults (`results/kv-ram.md`, "Past 262,144 in the
+  was read at 1,337.90 tok/s and written after at 120.98, 0 faults (`results/long-context.md`, "Past 262,144 in the
   engine"). Contributed by Sharkjpg (pull request #3).
 - **`run --foresight`**: every written position's h′, picks and the experts VRAM held, for `lab/foresight.py`, which
-  asks whether a small network could name a token's misses ahead: not with h′ alone (`results/foresight.md`). Off
+  asks whether a small network could name a token's misses ahead: not with h′ alone (`results/archive/placement-history.md`). Off
   unless given. Contributed by Sharkjpg (pull request #4).
 - **A call of the CPU's experts costs less beside its bytes**: the workers asleep are woken by every thread of the
   call that finds it, not by the caller alone; a matrix goes in as many tasks as the call has threads; and a call
   allocates nothing. A reply on UD-Q5_K_M is written 3.2 to 5.3% faster, the GPU waiting less for the CPU's sums
   (the code reply 199.76 and 201.85 tok/s for 188.45 and 193.00); UD-IQ4_XS as before. No bit moves
-  (`results/qwen4-35b.md`, "A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated").
+  (`results/writing.md`, "A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated").
 - **UD-Q5_K_M's long reads, and UD-Q4_K_M's**: the GPU lays Q6_K experts out from RAM (`KEYHOLE_SCRATCH_Q6K=0`: not),
   so these files get the balance of a long piece's experts between the GPU and the CPU, priced by their experts'
   bytes (`KEYHOLE_BALANCE_BYTES=0`); the scratch is laid out from RAM while VRAM holds under half of the experts on
   the K-quant files with experts larger than UD-IQ4_XS's (`KEYHOLE_SCRATCH_SHARE`); and RAM's slots the GPU has read
   are freed as each piece of its work ends (`KEYHOLE_SCRATCH_EARLY=0`). A session-shaped read of 50,000 tokens at
   262,144: UD-Q5_K_M 1,124.1 tok/s for 1,068.3, UD-Q4_K_M 1,329.7 for 1,268.8; this repository's text as before
-  (`results/qwen-read.md`, "UD-Q5_K_M's long read: the scratch from RAM and the balance").
+  (`results/reading.md`, "UD-Q5_K_M's long read: the scratch from RAM and the balance").
 - **A long piece's moves packed on the copy engine's thread** (`KEYHOLE_MOVES_PACKER=0`: on the main thread), for the
   K-quant files: 3.8 to 5.3% more read on every file and both texts tried (UD-Q5_K_M's session-shaped 50,000 tokens
   1,154.48 and 1,162.71 tok/s for 1,101.10 and 1,108.48); a shorter piece packs its moves on the main thread, as before
-  (`results/qwen-read.md`, "A long piece's moves packed on the copy engine's thread"). With the changes above, that read
+  (`results/reading.md`, "A long piece's moves packed on the copy engine's thread"). With the changes above, that read
   on UD-Q5_K_M goes at 1,167.7 tok/s for 0.1.10's 1,035.4, and the 100,000-token prompt at 1,307 to 1,469 tok/s on the
-  files of the README's table (`results/vs-llamacpp.md`, "Keyhole 0.1.11").
+  files of the README's table (`results/archive/vs-llamacpp-history.md`, "Keyhole 0.1.11").
 - **`KEYHOLE_WARM_SHARE`**: the CPU's share of the picks from which `KEYHOLE_WARM=share` gives a written run the cache
   warm-up (a fifth, as before). Measured: in every run it wrote no faster (`docs/negative-results.md`).
 - **`kbench calls`** and **`kbench dmashare`**: the CPU experts' call in a written pass's shapes, and the copy engine
@@ -1142,9 +1142,9 @@ The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
 - `docs/negative-results.md`: a learned guess of a token's misses (pull request #4), and a run that finds every block
   in the cache stopping its slots' choice there, measured as too small (pull request #5); both by Sharkjpg.
 - What a written token reads from RAM on UD-Q5_K_M, priced: the KVRAM cache's size, the processor's level-3 cache,
-  buffers grown with the context, under 3% each (`results/kv-ram.md`, `results/qwen4-35b.md`); the GPU computing a
+  buffers grown with the context, under 3% each (`results/long-context.md`, `results/writing.md`); the GPU computing a
   share of a written pass's RAM experts, priced at 4.6%, built, and no faster on the same text (`docs/negative-results.md`).
-- The drafting head past 262,144 on an RX 9070 XT (`results/kv-ram.md`; pull request #6 by Sharkjpg).
+- The drafting head past 262,144 on an RX 9070 XT (`results/long-context.md`; pull request #6 by Sharkjpg).
 
 ## 0.1.10 (2026-12-12)
 
@@ -1170,9 +1170,9 @@ they may part from 0.1.9's at a near tie.
 
 ### Records
 
-- `results/qwen-read.md`: the three reads' sections; the matrix units' products measured (limbs made once save some 2%
+- `results/reading.md`: the three reads' sections; the matrix units' products measured (limbs made once save some 2%
   of a read at most: not built).
-- `results/client.md`: the calls' guard. `docs/benchmarks.md`: the GPU's clocks while the engine writes.
+- `results/clients.md`: the calls' guard. `docs/benchmarks.md`: the GPU's clocks while the engine writes.
 - `docs/negative-results.md`: the night's measured losses; `docs/prior-art.md`: MFlashKV, and four searches for exact
   speed, priced.
 
@@ -1240,17 +1240,17 @@ gates print the hashes they printed, and the code reply is written at 250.93 tok
   pieces of 150 to 300 went 20 to 57% faster on UD-IQ4_XS, 27 to 35% on UD-Q4_K_XL and 28 to 33% on UD-Q6_K_XL. On
   the 4-bit-experts and 8-bit files gate and up go that way, with the step's own arithmetic, and down stays by
   position: 4 to 11%. Under 64 positions a piece goes by position, which is faster there. `KEYHOLE_BY_EXPERT_FROM=N`
-  sets the threshold (0: by position as before) (`results/qwen-read.md`, `results/vs-llamacpp.md`).
+  sets the threshold (0: by position as before) (`results/reading.md`, `results/vs-llamacpp.md`).
 - **The drafting head's drafts kept by rejection sampling** where a reply's text is drawn (`KEYHOLE_REJECT=1`): each
   draft is drawn from the head's ten most likely tokens and kept with probability min(1, p/q), else the token written
   is drawn from what the model's distribution has above the head's. Every token is still a draw from the model's
   own distribution; a seed now gives another text than without the head. Some 2.5% more written on the same passes;
-  in a scripted session with tool calls, 80 replies well formed (`results/qwen4-35b.md`). Off in the engine unless
+  in a scripted session with tool calls, 80 replies well formed (`results/writing.md`). Off in the engine unless
   set.
 - **A server's first requests no longer pay for its checkpoints' memory**: the eight checkpoints are made before the
   first request (530 MB of RAM on Qwen4-35B-A3B, 945 MB on Flash-Next, 34 to 84 ms at the start), where each of the
   first eight reads paid 8 to 17 ms. With `KEYHOLE_TIMES` a served request prints its parts outside its read and its
-  reply, and `lab/logreads.py --sizes` turns a session's log into reads by size (`results/client.md`).
+  reply, and `lab/logreads.py --sizes` turns a session's log into reads by size (`results/clients.md`).
 
 ### The app (`app/`)
 
@@ -1267,11 +1267,11 @@ gates print the hashes they printed, and the code reply is written at 250.93 tok
   model's own replies with it: requests, the model's answers from a served engine, the model's distribution at every
   position, distillation through the head's 4-bit grid, and the head's file written again. A first head trained so
   kept a point more drafts on held-out replies but wrote no faster; the app keeps the stock head
-  (`results/qwen4-35b.md`, "The drafting head trained on the model's own replies").
+  (`results/archive/drafting-history.md`, "The drafting head trained on the model's own replies").
 - **RDNA4 cards.** On an RX 9070 XT's driver, a kernel's arrays indexed by a loop's counter came out wrong,
   and five unit tests failed there. At start the engine now runs one kernel against the CPU and, only where it
   comes out wrong, compiles kernels with those loops written out; a card that passes, as the RX 7900 GRE does,
-  compiles the same kernels as before (`engine/src/unroll.rs`, `KEYHOLE_UNROLL`; `results/rx9070xt.md`).
+  compiles the same kernels as before (`engine/src/unroll.rs`, `KEYHOLE_UNROLL`; `results/cards.md`).
   Contributed by Sharkjpg (pull request #1).
 - **A CPU without AVX-512.** `kbench`'s plain read has an AVX2 form, so `kbench ram`, `pcie` and `kq` run on
   such a CPU (pull request #1), and the K-quant unit tests check the AVX2 path alone there instead of failing.
@@ -1281,7 +1281,7 @@ gates print the hashes they printed, and the code reply is written at 250.93 tok
   logits: 3 to 4% more written on a Ryzen 9 5900X, 0.3 to 0.8% on the reference PC's Ryzen 7 7800X3D, the same
   bits. Each part has a switch (`KEYHOLE_REAP`, `KEYHOLE_CHAIN_AHEAD`, `KEYHOLE_ONE_SUBMIT`,
   `KEYHOLE_BEHIND_AHEAD`); `KEYHOLE_POOL_PIN=1` pins the CPU's pool a worker a core, off by default
-  (`results/rx9070xt-host.md`). Contributed by Sharkjpg (pull request #2).
+  (`results/writing.md`). Contributed by Sharkjpg (pull request #2).
 
 ### The app (`app/`)
 
@@ -1291,7 +1291,7 @@ gates print the hashes they printed, and the code reply is written at 250.93 tok
 
 - **A long context's keys and values in RAM in every exact mode of Qwen4-35B-A3B** past a context of 131,072, where
   0.1.6 had it on the 4-bit-experts file alone: on UD-Q6_K_XL a session wrote 127 to 130 tok/s from 132,000 to
-  255,000 tokens (`results/kv-ram.md`). The never-waiting mode has it only where `KEYHOLE_KVRAM=1` is set.
+  255,000 tokens (`results/long-context.md`). The never-waiting mode has it only where `KEYHOLE_KVRAM=1` is set.
 
 - **Replies read better.** Headings larger with room above them, more air between blocks, tables the column's
   width with a shaded head and round corners, a quote as a callout, and code blocks under a bar with the language
@@ -1351,7 +1351,7 @@ engine in a new panel.
   cache does not hold sit in RAM, and the GPU fetches a run's misses inside the layer. Exact: every gate prints its
   hash with caches small enough to miss. Until the context passes the cache it costs nothing. On the 4-bit-experts
   file at a context of 262,144, a reply at 230,000 positions was written about 10% faster for the same prompt speed,
-  even at 128,000 and about 2% slower at 96,000 (`results/kv-ram.md`, "Ported"); a whole session in the app wrote
+  even at 128,000 and about 2% slower at 96,000 (`results/long-context.md`, "Ported"); a whole session in the app wrote
   168 to 175 tok/s from 132,000 to 255,000 tokens. A served request's record ends with the cache's counts, and
   `kbench kvcache` times its kernels.
 - A line after each request's record, `written by kind: thinking N in S s, answers N in S s, calls N in S s`: each
@@ -1362,7 +1362,7 @@ engine in a new panel.
 
 Qwen4-35B-A3B writes and reads faster. On the README's code prompt UD-IQ4_XS writes 244 tok/s, where 0.1.4 wrote 214,
 and reads a 100,000-token prompt at 1,219 tok/s, where 0.1.4 read 830 (the 4-bit-experts file 1,308 for 987;
-`results/vs-llamacpp.md`, "Keyhole 0.1.5"). Short runs and K-quant rows take kernels of their own, a pass's draft
+`results/archive/vs-llamacpp-history.md`, "Keyhole 0.1.5"). Short runs and K-quant rows take kernels of their own, a pass's draft
 steps run in a chain on the GPU, the head drafts deeper where it is sure and from a confidence of 0.5 where a reply
 thinks, the recurrent state is kept in two copies where it took nine (VRAM for some 215 experts more), and a long
 prompt's products run on the card's matrix units with exact integer sums. A rare fault that could part a reply from
@@ -1376,10 +1376,10 @@ pick of the reference at the same KL, its last bits its own.
   CPU load the GPU could see the event before the last of the sum arrived, and a reply could part from its exact
   text: the going-back check parted in 6 of 113 trials with 12 busy loops on the CPU. The CPU now reads the last word
   back before it sets the event (`KEYHOLE_JOIN_READ=0`: as before): none of 68 such trials parted, at the same written
-  speed. `back --trials` and `kbench barrace` diagnose such a fault (`results/qwen.md`, "The going-back gate's rare
+  speed. `back --trials` and `kbench barrace` diagnose such a fault (`results/long-context.md`, "The going-back gate's rare
   failure").
 - **A long prompt read faster deep in a context.** UD-IQ4_XS at a full context's load reads 100,000 tokens of this
-  repository's text at 1,059.98 tok/s where 0.1.4's engine read 838.37 (`results/qwen-read.md`, "A long read deep in a
+  repository's text at 1,059.98 tok/s where 0.1.4's engine read 838.37 (`results/archive/reading-history.md`, "A long read deep in a
   context"): a piece's indexer scores in a kernel of their own, the same words in a fifth of the time at 261,000
   positions (`KEYHOLE_LONG_SCORES`); UD-IQ4_XS's experts of a piece a thread a row (`KEYHOLE_KQ_ROWS`); the scratch
   balanced against the CPU by counts (`KEYHOLE_BALANCE`), the K-quant files' scratch laid out by the GPU, and the CPU
@@ -1394,12 +1394,12 @@ pick of the reference at the same KL, its last bits its own.
   kernel), with each block's activations as int8 limbs and exact int32 sums, so a position's bits do not depend on how
   many positions it is computed with. 50,000 tokens at a full context's load, off and on: the 4-bit-experts file
   1,116.23 to 1,317.58 tok/s, UD-IQ4_XS 1,089.09 to 1,232.75, UD-Q4_K_M 912.57 to 1,133.84, UD-Q5_K_M 898.54 to
-  1,100.67. Every pick holds against the reference, and two runs give the same bytes (`results/qwen-read.md`). The app
+  1,100.67. Every pick holds against the reference, and two runs give the same bytes (`results/reading.md`). The app
   and the launchers keep them off for Flash-Next (`KEYHOLE_MMA=0`), whose code prompt they read no faster.
 - Qwen4-35B-A3B's UD-IQ4_XS writes 3.9 to 4.1% faster (210.69, 209.50, 211.42 and 210.35 tok/s to 218.09, 219.34,
   220.06 and 218.34 on the code prompt, the same tokens): a short run's positions that picked one expert ask for its
   rows together (`KEYHOLE_TOGETHER=0`: as before), and K-quant products of rows of fewer than 32 units take 8 threads
-  a row, where 32 left 24 idle (`KEYHOLE_NARROW=0`). The same bits (`results/qwen-kernels.md`, "The twenty-second
+  a row, where 32 left 24 idle (`KEYHOLE_NARROW=0`). The same bits (`results/archive/writing-history.md`, "The twenty-second
   pass").
 - A pass's further draft steps run on the GPU behind its first, with no word from the CPU between two of them
   (`KEYHOLE_CHAIN=0`: as before): drafting 1.27 ms a pass of four for 1.44 to 1.46, 0.5% more written.
@@ -1417,7 +1417,7 @@ pick of the reference at the same KL, its last bits its own.
 - Qwen4-35B-A3B's recurrent state is held in two copies where it was held in one a position a pass may check: a pass
   writes its last position's state, and a refused draft's kept positions are walked again (`KEYHOLE_REPLAY=0`: as
   before). UD-IQ4_XS holds 6,512 experts in VRAM for 6,297 and wrote the code reply at 206.64 tok/s for 203.46, at a
-  full context's load 133.48 for 127.29. The same bits (`results/qwen-kernels.md`, "The twenty-second pass").
+  full context's load 133.48 for 127.29. The same bits (`results/archive/writing-history.md`, "The twenty-second pass").
 - Only the logits a pick needs go into RAM after a pass (`KEYHOLE_FEW`, set by the app and the launchers for the 4- and
   5-bit Qwen4-35B-A3B files): drawn text 2.5% faster and the most likely token 1%, the same tokens (`KEYHOLE_FEW=check`
   compares: 0 of 4,542 positions differed).
@@ -1426,25 +1426,25 @@ pick of the reference at the same KL, its last bits its own.
   ms, and 0.8% more written.
 - The drafting head's indexer keeps its raw keys in a ring, as the model's layers do (`KEYHOLE_HEAD_RING`): 134 MB back
   at a context of 262,144, 76 more experts in VRAM at a full context. `KEYHOLE_VRAM_WATCH` prints the load's VRAM
-  beside the experts by part (`results/qwen-vram.md`, section 8).
+  beside the experts by part (`results/placement.md`, section 8).
 - As the app starts UD-IQ4_XS, the README's code reply is written at 242.73 tok/s (one run), where 0.1.4 wrote 214.4.
 
 ## 0.1.4 (2026-12-08)
 
 Qwen4-35B-A3B drafts with unsloth's new drafting head, whose drafts are kept more often: on the README's code prompt
 UD-IQ4_XS writes 214 tok/s, where 0.1.3 wrote 177.5 with the head before it and 209 with the new one
-(`results/vs-llamacpp.md`, "Keyhole 0.1.4"). The engine makes at its load the VRAM a session takes later, so the
+(`results/archive/vs-llamacpp-history.md`, "Keyhole 0.1.4"). The engine makes at its load the VRAM a session takes later, so the
 0.6 GB it now leaves to other programs stays free and its load holds some 190 experts more; its written passes are 2
 to 4% faster; unsloth's K-quant files read up to 11.5% faster at a full context; a picture no longer ends the engine
 when VRAM is full; and the app's downloads come at the network's pace, where Node's fetch had held them to 0.8 MB/s.
 Every gate prints the hash it printed; the going-back gate failed once in 23 runs on the merged build, and not in any
-run since (`results/now.md`).
+run since (`docs/benchmarks.md`).
 
 ### The engine (`engine/`)
 
 - Qwen4-35B-A3B's written passes spend 5% less in their layers up to their picks: 0.30 ms less a pass of one position at
   the word's load, where the reply is written 1.9 to 4.2% faster; at a full context's load, where the CPU's experts set
-  the pass, as fast as before (the 4-bit-experts file, one kept reply followed by both builds; `results/qwen4-35b.md`,
+  the pass, as fast as before (the 4-bit-experts file, one kept reply followed by both builds; `results/writing.md`,
   "Weights read into the card's cache beside the kernels that wait"). A small kernel that writes nothing a kernel reads
   reads five products' weights into the card's cache beside kernels that wait more than they read (`KEYHOLE_FETCH=0`
   turns it off), and a layer's mixer and the rest up to its picks go in one compute pass (`KEYHOLE_ONE_PASS=0`). No
@@ -1461,18 +1461,18 @@ run since (`results/now.md`).
   positions take a delta-rule kernel that puts aside 192 bytes a thread for 688 (the same bits), and the load makes
   what is left (263 MB) before it sizes the experts: the session grows by 43 MB. The load holds 4,821 experts in VRAM
   where it said 4,970; with a spare of 0.62 GB the session ends in the VRAM it ended in before, with 5,149
-  (`results/qwen-vram.md`, section 6). `KEYHOLE_VRAM_WATCH=MB` prints each change of the engine's VRAM use and
+  (`results/placement.md`, section 6). `KEYHOLE_VRAM_WATCH=MB` prints each change of the engine's VRAM use and
   where it came.
 - The launchers and the app leave 0.6 GB of VRAM to other programs, for 1.2: what the 1.2 GB left once a session's
   first reply had grown the engine, from the start. The load holds 5,161 experts of the 4-bit-experts file in VRAM
   where it held 4,970, and 2,478 of Flash-Next's 4-bit file for 2,356, whose code reply is then written 1.5% faster
-  (`results/qwen-vram.md`, section 7). The app's "Room left on the GPU for other programs" keeps 1.2 GB for a
+  (`results/placement.md`, section 7). The app's "Room left on the GPU for other programs" keeps 1.2 GB for a
   program that wants it, a browser with a video page among them.
 - unsloth's K-quant and IQ4_XS files: the CPU computes an expert's gate and up for five positions or more over tiles
   of its columns that stay in a core's first-level cache, six positions a decode, as the 4-bit-experts file's kernel
   does; and IQ4_XS's block factors (and every packing's on the AVX2 path) are made in one vector. Where a full
   context leaves VRAM few experts, a prompt is read 9.5 to 11.5% faster on UD-Q4_K_XL and 1.4 to 2.2% faster on
-  UD-IQ4_XS, whose reply is written 1.2 to 2.2% faster; the same bits (`results/quants.md`, "The CPU's K-quant
+  UD-IQ4_XS, whose reply is written 1.2 to 2.2% faster; the same bits (`results/reading.md`, "The CPU's K-quant
   experts over their columns in tiles"). `KEYHOLE_TILES=0` takes the kernel as before.
 
 ### The app (`app/`)
@@ -1488,7 +1488,7 @@ run since (`results/now.md`).
   there, as curl's 15.0.
 - Qwen4-35B-A3B's drafting head is unsloth's release of 7 December, whose drafts are kept more often: replies drawn as
   the app draws them are written 7 to 14% faster; a session of tool calls at temperature 0 was no faster
-  (`results/qwen4-35b.md`). The app reads the head on this PC once to know its release by its SHA-256; where it is the
+  (`results/writing.md`). The app reads the head on this PC once to know its release by its SHA-256; where it is the
   earlier one, the Start page and the Models screen offer the new one (2.0 GB, downloaded over it while no engine
   runs), and the head's 4-bit copy is made again from it after. The model files are unchanged for the engine: none
   needs downloading again.
@@ -1497,7 +1497,7 @@ run since (`results/now.md`).
 
 Qwen4-35B-A3B writes 10.6% faster deep in a long context and 3.6% faster otherwise, and reads a tool's result 28 to 35%
 faster at a long context's load; the 4-bit-experts file, one kept reply followed by both builds in one sitting
-(`results/qwen4-35b.md`, "A fourth round on reading and writing"). Every gate prints the hash it printed. A stopped
+(`results/archive/writing-history.md`, "A fourth round on reading and writing"). Every gate prints the hash it printed. A stopped
 request no longer holds the next one, and a reply thinks as long as the model's makers let it. The app's preview runs
 a page made for a build tool through the project's own dev server, and the engine's panel graphs reading's speed
 beside writing's.
@@ -1523,7 +1523,7 @@ beside writing's.
   tokens at low to 16,384 at max, 2,048 at the default medium) closed the thinking of a tenth of the replies of a long
   session, where the makers set none. The effort is the template's instruction to the model (on Qwen4-35B-A3B low,
   high or xhigh; medium is high), and a reply thinks up to half of its room, the rest left to act. The sampling was
-  already the makers' (temperature 1.0, top_p 0.95, top_k 20, from the model files) (`results/client.md`, "The
+  already the makers' (temperature 1.0, top_p 0.95, top_k 20, from the model files) (`results/clients.md`, "The
   effort's caps taken out").
 - **A conversation with many pictures no longer stops the engine's answers.** Every request sends all of its
   pictures: one with 36 screenshots was 34.4 MB, past the server's limit of 32 MB, and the refusal reached the app as
@@ -1563,11 +1563,11 @@ beside writing's.
 
 Qwen4-35B-A3B reads and writes faster on the same PC. Its 4-bit-experts file, one kept reply followed by both
 builds in one sitting: a prompt of 10,000 tokens read at 1,029 tok/s for 768 with 0.1.1's engine, the reply
-written at 110 tok/s for 102 (`results/qwen4-35b.md`, "A round on reading and writing" and "A second round on
+written at 110 tok/s for 102 (`results/archive/writing-history.md`, "A round on reading and writing" and "A second round on
 reading and writing"). Every change keeps the model's sums and their order: with experts held still each gate
 prints the hash it printed; with experts moving, a move now arrives a run later, so where an expert is computed,
 and with it the last bits, can differ, every pick and the KL as before (those gates' new hashes are in
-`results/README.md` and `results/quants.md`).
+`results/README.md` and `results/files.md`).
 
 ### The engine (`engine/`)
 
@@ -1606,7 +1606,7 @@ The app is as in 0.1.1, with this engine.
   from their sources: the drafting head's 4-bit copy (`head-q4`), Qwen4-35B-A3B's file with its experts in IQ4_NL
   (`experts-iq4nl`) and the uncensored copy's (`uncensored-iq4nl`, OpenUncensored's BF16 tensors written as the
   stock file has them in the same pass). Each is the same file, byte for byte, as llama.cpp's `llama-quantize`
-  (b12977) made on the project's PC (`results/made-files.md`): Q4_0 and IQ4_NL rounded as ggml's own code rounds,
+  (b12977) made on the project's PC (`results/files.md`): Q4_0 and IQ4_NL rounded as ggml's own code rounds,
   the file laid out as llama-quantize lays it out. No existing command changed.
 
 ### The app (`app/`)
@@ -1662,14 +1662,14 @@ The first release: an engine and one reference setup, measured on one PC
   whose RAM experts go through the GPU's scratch, which gives the same picks.
 - The model's 8-bit file (Q8_0 experts, from the same repository), computed exactly: all 2,208 picks
   of the gate the same as the reference on that file, KL 1.0e-9. Memory holds about half as many of
-  its experts, and exact mode on it writes at about half the 4-bit file's speed (`results/qwen-q8.md`).
+  its experts, and exact mode on it writes at about half the 4-bit file's speed (`results/files.md`).
 - `KEYHOLE_FIXED8`: the 4-bit file with the 100 small tensors every token uses read in 8 bits, from a
   file of 0.38 GB taken once from the 8-bit file, with a gate of its own against the reference of the
-  same mix; off unless set (`results/qwen-mixed.md`).
+  same mix; off unless set (`results/files.md`).
 - `KEYHOLE_LORA`: one LoRA adapter in llama.cpp's GGUF format, merged at the load into the tensors it
   names, each put back into its own packing (Q8_0 rounded as ggml rounds), so that the engine runs at
   its own speed; the gate against the lab's reference with the same merge, all 2,208 picks; a line for
-  each adapter it refuses; the app's setting "LoRA adapter". Off unless set (`results/qwen-lora.md`).
+  each adapter it refuses; the app's setting "LoRA adapter". Off unless set (`results/files.md`).
   An adapter that names the two halves of a tensor the model's file holds as one (`attn_qkv` and
   `attn_gate` for `attn_qkv_gate`, and the converter's three other such pairs) is merged into each
   half's rows; the merge runs on every core, the same f32 steps for each weight (an adapter of rank
@@ -1682,7 +1682,7 @@ The first release: an engine and one reference setup, measured on one PC
   the same text, and a quarter fewer reads behind a token that never waits; the code reply 37.5
   to 39.8 tok/s for 41.4 to 42.9 at a context of 32,768 and 36.9 to 37.1 for 39.9 at 131,072, the
   scripted session 30.9 for 33.6 at 32,768 (`KEYHOLE_BACK=0` reads them from the drive again;
-  `results/qwen-kernels.md`, the fifth pass).
+  `results/writing.md`, the fifth pass).
 - Kernels for ggml's K-quants Q4_K and Q6_K, the packings of the Ornith-1.5 files (`qwen35moe`), on
   the CPU (AVX-512) and the GPU, built on one skeleton with the format's decode step substituted:
   a dense matrix and an expert's three, for one position and for a batch, each weight ggml's f32
@@ -1690,7 +1690,7 @@ The first release: an engine and one reference setup, measured on one PC
   batch a step's on both). A matrix takes in VRAM the bytes it takes in the file. On the CPU an
   expert takes what a plain read of its bytes from RAM takes (86 µs for Ornith-1.5-122B's 5.3 MB);
   on the GPU a layer's 8 experts in VRAM read 467 to 485 GB/s for a step on the 122B and 353 to 357
-  on the 35B-A3B (`results/kernels-kq.md`; the lab's numpy reference is `lab/kquants.py`).
+  on the 35B-A3B (`results/writing.md`; the lab's numpy reference is `lab/kquants.py`).
 - Ornith-1.5-35B-A3B (`qwen35moe`) runs exactly, on Qwen3.8-Flash-Next's step, batch, tiers and
   checkpoints (`engine/src/qwen35.rs` loads it): all 2,160 picks of the lab's check file and a KL of
   −3.6e-10, a step and a batch to the bit, going back to a checkpoint as a read from zero. All its
@@ -1749,7 +1749,7 @@ The first release: an engine and one reference setup, measured on one PC
   short run of 2 to 8 positions has products of its own shapes, where it computed 8 positions
   whatever its length (a pass of 2 positions 13.4 to 10.2 ms, of 4 15.9 to 13.2); and down, the VRAM
   experts' second kernel, reads its slots before its loop and takes 8 threads to a Q6_K row of 512.
-  A step's kernels run at their memory's rate plus some 2 µs a dispatch (`results/kernels-kq.md`,
+  A step's kernels run at their memory's rate plus some 2 µs a dispatch (`results/archive/writing-history.md`,
   "The second pass").
 - Ornith-1.5-122B (`qwen35moe`) runs exactly on the same path, its experts in three tiers: VRAM and
   RAM hold some 5,650 of its 12,288 and the rest are read from the drive when a token picks them.
@@ -1763,15 +1763,15 @@ The first release: an engine and one reference setup, measured on one PC
   GPU expert by expert. With `KEYHOLE_LEND=N` (off unless set, and set by no launcher word) pieces of
   up to N positions, whose rows lend their room to experts while no long piece runs: a 1,354-token
   prompt read in 10.2 to 11.2 s for 14.2 to 15.9, but the reply after it slower than replies differ
-  among themselves, 3.7 to 6.0% in exact mode (`results/qwen-read.md`).
+  among themselves, 3.7 to 6.0% in exact mode (`results/reading.md`).
 - Two long pieces of a prompt go through the layers together, the GPU running one piece's layer
   while the CPU computes the other's experts, and the drive reading a layer's experts once for
   both: a 12,500-token prompt in 69.5 to 71.8 s for 91.6 to 94.4 (`KEYHOLE_PAIRS=0` reads them one
-  after the other; `results/qwen-read.md`, "Two pieces a layer at a time").
+  after the other; `results/reading.md`, "Two pieces a layer at a time").
 - Qwen4-35B-A3B (`qwen4exp`, unsloth's Q8_0 GGUF) on the same engine, exact and never waiting, with
   its drafting head, from the launcher words `qwen4-35b` and `qwen4-35b-exact`: the lab's picks on
   the gate's prompt, and 78 to 80 tok/s on the code reply in exact mode with the head
-  (`docs/qwen4-35b.md`, `results/qwen4-35b.md`); 67.4 and 75.5 tok/s in two sessions in the app, in
+  (`docs/qwen4-35b.md`, `results/writing.md`); 67.4 and 75.5 tok/s in two sessions in the app, in
   exact mode. It sees
   pictures through its F16 vision part, its rows the lab's to 2.1e-5 (`docs/qwen4-vision.md`, section
   14), in the app and the launchers' served words.
@@ -1785,7 +1785,7 @@ The first release: an engine and one reference setup, measured on one PC
   kernels, on the CPU and the GPU), some fixed weights and the output in K-quants, the embedding in
   Q5_K, the n-gram table in IQ4_NL or Q5_1. The lab's picks and a KL of about 1e-9 on each file; on
   the code reply 138, 135 and 140 tok/s with the 4-bit word's settings; UD-Q5_K_M half as far from
-  the 8-bit file as the 4-bit-experts file by the KL (`docs/quants.md`, `results/quants.md`). No
+  the 8-bit file as the 4-bit-experts file by the KL (`docs/quants.md`, `results/files.md`). No
   launcher word starts them yet. Then the XL files, UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL, exact
   too (the embedding in IQ4_NL, experts with Q6_K gate and up), each nearer to the 8-bit file than
   the file of its name without XL; like for like 19 to 21% slower than the 4-bit-experts file, the
@@ -1796,20 +1796,20 @@ The first release: an engine and one reference setup, measured on one PC
   are mostly of one input: what they lose is how many picks fall to the CPU (like for like 11 to 22%
   slower than the 4-bit-experts file, UD-IQ4_XS 1% faster). The same kernels on AVX2 with FMA and
   F16C for a CPU without AVX-512, the same bits; `KEYHOLE_SIMD=avx2` or `scalar` takes a lower path
-  than the CPU has, to check one (`results/quants.md`).
+  than the CPU has, to check one (`results/files.md`).
 - The 8-bit words of Qwen4-35B-A3B set `KEYHOLE_WARM=64` and `KEYHOLE_HEAD_LIST=65536`: 77.3 tok/s
   for 66.5 after a session-like prompt, the same model and mode.
 - Drafts copied from the context beside the head's, wherever a pass writes exactly
   (`KEYHOLE_LOOKUP=0` turns them off): up to 7 a pass, as far as a guard that counts how often such
   copies were kept lets them go. On Qwen4-35B-A3B's 4-bit file a file written again with a change
   ran at 239.8 tok/s for 125.4 and an edit's old text at 245.4 for 131.0 (7.4 and 7.5 tokens a
-  pass); the prompts of record as fast as before (`results/qwen.md`, "Drafts copied from the
+  pass); the prompts of record as fast as before (`results/drafting.md`, "Drafts copied from the
   context"). `engine tokens MODEL @FILE OUT.bin` makes a prompt file from a text.
-- The ninth kernel pass, at Qwen4-35B-A3B's shapes (`results/qwen-kernels.md`): the VRAM experts'
+- The ninth kernel pass, at Qwen4-35B-A3B's shapes (`results/writing.md`): the VRAM experts'
   gate and up ask for a thread's whole walk at once, runs of 2 ask ahead in their products, runs of
   5 and 6 take the 2-position products' kernel; the same bits. With copied drafts, the 4-bit word
   wrote the code reply at 129.9 tok/s (7.70 ms a token) and a scripted Claude Code session at 152.2
-  tok/s, where the engine of the evening before wrote 123.8 (`results/qwen4-35b.md`).
+  tok/s, where the engine of the evening before wrote 123.8 (`results/writing.md`).
 - The tenth kernel pass: a step's or short run's mixer in one kernel, the router's picks sorting as
   many places as there are experts, runs of 7 and 8 on the 4-position products' kernel (about 1.5%
   on Qwen4-35B-A3B's 4-bit word). A draft step's commands are encoded while the step before runs
@@ -1818,7 +1818,7 @@ The first release: an engine and one reference setup, measured on one PC
 - A prompt's read on Qwen4-35B-A3B's 4-bit word 483 → 669 tok/s, Flash-Next's code prompt 172 → 188:
   the VRAM experts of a piece by expert in blocks with the halving spread, a batch's products in
   rows of 4, the moves after a piece's layer no longer waiting for the GPU first, and the n-gram rows
-  taken just before their layer, a repeated row read once (`results/qwen-read.md`). The same bits.
+  taken just before their layer, a repeated row read once (`results/reading.md`). The same bits.
 - Between two passes: the next step's commands a checking run did not use are let go after the run's
   first submission, not before it (0.15 ms a pass); with `KEYHOLE_TABLE=1`, which the Qwen4-35B-A3B
   words set, exact mode keeps the embedding table in RAM as never waiting does, and a pass's rows
@@ -1833,7 +1833,7 @@ The first release: an engine and one reference setup, measured on one PC
   prompt reads no faster for it on this PC: the drive is busy 94% of the code prompt's read (56 GB
   at 3.39 GB/s) and takes the time back (86.0 → 87.0 tok/s; 10,000 tokens at 116.8 → 117.9).
   `KEYHOLE_TIMES` splits a piece's CPU lap into the drive's waits, computing and `settle`
-  (`results/qwen-kernels.md`, the seventh pass).
+  (`results/writing.md`, the seventh pass).
 - The model's sparse attention past 2,050 positions (its indexer), and contexts of up to 131,072
   positions whose room in VRAM is taken from the experts only as the context fills.
 - Checkpoints of the recurrent state (up to eight, in RAM), so that a prompt that differs from the
@@ -1843,7 +1843,7 @@ The first release: an engine and one reference setup, measured on one PC
 - The model's drafting head (`--head`): the same text as without it, shown at temperature 0 with
   the experts held still. Drawn as the server draws, exact mode gains 3 to 10% on two replies and 6%
   in a scripted session; the never-waiting mode loses 3% and 20% on a code reply and 23% in the
-  session, so only `qwen-exact` uses the head (`docs/qwen4-mtp.md`, section 14). `engine run` draws
+  session, so only `qwen-exact` uses the head (`results/drafting.md`, section 14). `engine run` draws
   as the server does with `--temperature`, `--top-p`, `--top-k` and `--seed`.
 - Pictures (`--vision`): the model's vision encoder, up to 1,024 tokens a picture; Windows' decoder
   takes PNG, JPEG, GIF, BMP and TIFF, and PNG and JPEG were tested.
@@ -1862,7 +1862,7 @@ The first release: an engine and one reference setup, measured on one PC
   seconds for a card that an engine which has just ended is still giving back. An engine asked to
   stop (by the file `KEYHOLE_STOP` names) ends between its GPU submissions: ended in the middle of
   them, a writing engine made Windows reset the GPU's engine 2 times in 4, asked first 0 times in 10
-  (`results/qwen-vram.md`).
+  (`results/placement.md`).
 - Switches that only record, for studies: `KEYHOLE_SCORES` (the router's best experts, a file) and
   `KEYHOLE_BUDGET` (VRAM's budget and use, a line a second).
 - gpt-oss-120b and gpt-oss-20b, exact and never waiting, kept working under their gates.
@@ -1876,8 +1876,8 @@ The first release: an engine and one reference setup, measured on one PC
   FMA and F16C where the processor has no AVX-512, with the AVX-512 kernels' bits (the same 16 lanes
   as two vectors of 8, added in the same order); `KEYHOLE_SIMD=avx2` or `scalar` forces a lower path.
   On the reference PC, forced, the gates kept their hashes and the 4-bit Qwen4-35B-A3B wrote 134 to
-  136 tok/s for 142, Flash-Next's default mode 61.8 for 63.7 (`results/avx2.md`).
-- The eleventh to fifteenth kernel passes (`results/qwen-kernels.md`), each with the same bits: the
+  136 tok/s for 142, Flash-Next's default mode 61.8 for 63.7 (`results/cards.md`).
+- The eleventh to fifteenth kernel passes (`results/writing.md`), each with the same bits: the
   head's first draft step runs behind a pass's output, on the token a greedy pass would write next
   (`KEYHOLE_GUESS=0` and `KEYHOLE_BEHIND=0` turn them off); a run's delta rule is held in registers
   and its write-backs are asked for at once; the router's picks find their best by ranks in blocks
@@ -1886,14 +1886,14 @@ The first release: an engine and one reference setup, measured on one PC
   fifteenth 137.1 for 135.1 and 117.3 for 116.5, each against the engine before it, in one sitting.
 - Qwen4-35B-A3B's uncensored copy (OpenUncensored's 8-bit file) runs in the 4-bit-experts layout,
   exact, with the stock model's drafting head and vision part: 138.5 and 139.9 tok/s on the code
-  reply (`qwen4-35b-unc`; `results/qwen4-35b.md`, "An uncensored copy").
+  reply (`qwen4-35b-unc`; `results/files.md`, "An uncensored copy").
 - The launchers and the app's starts take unsloth's files and the uncensored copy by words of
   `chat.sh` (`qwen4-35b-iq4xs`, `-q4km`, `-q4kxl`, `-q5km`, `-q5kxl`, `-q6kxl`, `qwen4-35b-unc`,
   `qwen4-35b-unc-q8`), each exact to its file with the drafting head.
 - Past 131,072 positions of context the 35B's keys and values are held in 16 bits
   (`KEYHOLE_KV16=1`, set by `chat.sh` there), which moves exact mode's output: at 120,000 positions
   the same most likely token at 95.2% of positions, KL 8.3e-3; the experts a full context's keys push
-  out of VRAM are counted in the RAM a start locks (`results/qwen4-35b.md`).
+  out of VRAM are counted in the RAM a start locks (`results/writing.md`).
 - The shed of stale steps (`KEYHOLE_SHED`) is off by default, in `code.sh` and in the app (2026-12-05):
   making room this way lowered the quality.
 - A negative result: keeping a long context's old keys and values in RAM, exact, shortens a pass by
@@ -1925,7 +1925,7 @@ The first release: an engine and one reference setup, measured on one PC
   text in full then. A long argument of a short step shows as `…`, and the note that says what it
   stands for heads the call's result; a call the model writes with `…` as a line or with one of the
   server's notes is never sent, and the model writes on after a short answer of the server's (the
-  model had copied the note into 5 of 23 calls of a real session: `results/client.md`, "The
+  model had copied the note into 5 of 23 calls of a real session: `results/clients.md`, "The
   server's note in a new call").
 - Tool calls that the model writes in other shapes than its template's (JSON in the wrapper, a
   parameter's tag as the opener, a call without its wrapper, and more) are read,
@@ -2001,7 +2001,7 @@ The first release: an engine and one reference setup, measured on one PC
   longest context in 32-bit keys, reckoned once (at the first run they become the settings: every field shows a
   number, a default one dimmer; the RAM's row offers the figure where the RAM set leaves a chosen file's experts on
   the drive; the RAM counts the experts a full context's keys push out of VRAM), a mark on each file ("fits this PC", or "reads N GB from the drive") and two
-  tags among the files that fit: "fastest" (the like-for-like times of results/quants.md) and "nearest the 8-bit file" (the
+  tags among the files that fit: "fastest" (the like-for-like times of results/files.md) and "nearest the 8-bit file" (the
   lowest KL). unsloth's UD-Q4_K_XL, UD-Q5_K_XL and UD-Q6_K_XL, exact (`qwen4-35b-q4kxl`, `-q5kxl`, `-q6kxl`; 16, 17 and 17 GB). A shard two files share is fetched once and hard-linked;
   the Models screen checks a file by its SHA-256 and deletes one.
 - The GPU's resets in the app: at each start of the engine, for the time since its last look, and when
@@ -2016,7 +2016,7 @@ The first release: an engine and one reference setup, measured on one PC
   folder and file dialogs for the page (no PowerShell 7 needed for them), opens a reply's links in the
   default browser, runs once at a time, and when it is closed lets the host stop the engine and end.
   WebView2 draws without the GPU and runs no extension, as the Edge window did; it takes fewer
-  processes and less memory than the Edge window (`results/client.md`, "What the app's window and host
+  processes and less memory than the Edge window (`results/clients.md`, "What the app's window and host
   take"). `node app/main.mjs` still opens the Edge window, and `Keyhole.cmd` with it.
 - `code.sh` (Claude Code on the engine, started with `--bare`), `chat.sh`, `serve.sh`. Their words
   for Qwen3.8-Flash-Next: `qwen` (the default), `qwen-exact`, and, experimental, `qwen-lean`,
@@ -2057,17 +2057,17 @@ The first release: an engine and one reference setup, measured on one PC
   drive stood idle within each part of a run.
 - Documents: setup, architecture, modes, benchmarks, limits, negative results, prior art, and the
   records of every measurement (`results/`), among them studies whose answer was no: reading experts
-  ahead by the router's runners-up (`results/qwen-ahead.md`), the drafting head in the
-  never-waiting mode (`docs/qwen4-mtp.md`, section 14), and reading an expert's neighbours in the
+  ahead by the router's runners-up (`results/archive/placement-history.md`), the drafting head in the
+  never-waiting mode (`results/drafting.md`, section 14), and reading an expert's neighbours in the
   file together, which halves the drive's rate on Flash-Next's file as it lies on the drive, where
-  a fresh copy of it reads twice as fast (`results/qwen-read.md`, "The drive by read size").
+  a fresh copy of it reads twice as fast (`results/placement.md`, "The drive by read size").
 - Setup: the model's large file written anew in order after its download (`docs/setup.md`, step 4).
   On the project's drive a prompt then reads at 145 to 147 tok/s where it read at 85 to 93, a
   never-waiting reply writes at 48 tok/s for 43 to 46 and an exact one at 31 for 21 (40 with its
-  drafting head, for 25), with the same bytes (`results/qwen-read.md`, "The file written anew": 137
+  drafting head, for 25), with the same bytes (`results/placement.md`, "The file written anew": 137
   and 47.6 two hours later; gpt-oss-120b's file gained as much, the 8-bit file did not need it).
   A prompt's piece of 1,024 positions is still the drive's after it: busy 95% of the piece at 5.7
-  GB/s, so a faster GPU or CPU could give it 5% at most (`results/qwen-kernels.md`, the eighth pass).
+  GB/s, so a faster GPU or CPU could give it 5% at most (`results/writing.md`, the eighth pass).
   `refresh.sh WORD` does it in one command for each of a launcher word's files over 1 GB, safely: it
   holds the rig, refuses when space is short, compares the copy byte for byte before it takes the
   name, and keeps the old file as `.as-downloaded` unless told `--delete-old`. Every load says the

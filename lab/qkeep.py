@@ -32,7 +32,7 @@ E = 512
 VRAM, RAM = 2560, 8642  # experts at a context of 32,768; RAM's 24 GB (7,201 is 20 GB)
 LEAD, HALF = 2.0, 32  # tiers.rs: a trade needs this lead in uses, which fade to half in this many tokens
 TUNE, HELD = ("wiki", "rust", "doc"), ("python", "prose", "chat", "reply")
-BY_RANK = np.array([22.6, 14.8, 11.5, 9.7, 8.5, 7.6, 7.0, 6.5, 6.1, 5.8]) / 10  # a pick's weight by its place among the ten (results/qwen.md)
+BY_RANK = np.array([22.6, 14.8, 11.5, 9.7, 8.5, 7.6, 7.0, 6.5, 6.1, 5.8]) / 10  # a pick's weight by its place among the ten (results/drafting.md)
 
 
 def load(path):

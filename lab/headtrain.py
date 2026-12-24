@@ -1,6 +1,6 @@
 """Training Qwen4-35B-A3B's drafting head on the model's own replies, by distillation from the model itself.
 
-The head (docs/qwen4-mtp.md) is one more layer of the model. A draft step at position q reads the token at q and the
+The head (results/drafting.md) is one more layer of the model. A draft step at position q reads the token at q and the
 model's residual at q - 1 (a chain's first step) or the head's own residual of the step before (a further step), and
 gives logits for the token after q over the tokens it drafts from: the vocabulary's first 65,536 and the control tokens
 (KEYHOLE_HEAD_LIST, the app's setting). Here it learns to make those nearer the model's own distribution on replies the

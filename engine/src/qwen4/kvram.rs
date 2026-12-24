@@ -1,4 +1,4 @@
-//! Old positions' keys and values in RAM (results/kv-ram.md), with KEYHOLE_KVRAM=1 in the environment
+//! Old positions' keys and values in RAM (results/long-context.md), with KEYHOLE_KVRAM=1 in the environment
 //! (off unless set).
 //!
 //! Each sparse-attention layer keeps a cache of KEYHOLE_KVRAM_SLOTS slots (20,480 unless set) of a
@@ -40,7 +40,7 @@ use super::*;
 
 /// A layer's cache's slots unless KEYHOLE_KVRAM_SLOTS says otherwise: 81,920 positions. At 230,000
 /// positions of Qwen4-35B-A3B's 4-bit-experts file a cache of 10,496 slots read the prompt 7.1%
-/// slower than the keys in VRAM, one of 20,480 as fast (results/kv-ram.md, "Ported").
+/// slower than the keys in VRAM, one of 20,480 as fast (results/long-context.md, "Ported").
 pub(super) const SLOTS: usize = 20_480;
 
 /// The context past which the switch is on unless KEYHOLE_KVRAM=0 (module documentation):

@@ -181,7 +181,7 @@ impl Qwen4 {
 
     /// Makes the memory of every checkpoint the engine will keep (CHECKPOINTS), so that no read
     /// pays for it: a server made its first eight as reads ended, 7 to 12 ms of each such read
-    /// (results/client.md, "What a served request costs outside its read and its reply"). Returns
+    /// (results/reading.md, "What a served request costs outside its read and its reply"). Returns
     /// the bytes of RAM they take. Their size is a checkpoint's as the model is now, the head
     /// included; `keep` makes another where it differs.
     pub fn checkpoints_ahead(&mut self) -> u64 {

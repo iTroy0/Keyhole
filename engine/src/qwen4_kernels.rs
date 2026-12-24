@@ -172,7 +172,7 @@ pub fn spread(source: String) -> String {
 /// R rows or the T positions a workgroup takes; `tiles` of rows, its PERIOD classes), so that the
 /// workgroups the card runs at once read a block's weights and inputs over again from its L2
 /// cache, where in the grid's own order (positions first) each tile of rows reads every
-/// position's input once more from beyond it (results/kernels-kq.md).
+/// position's input once more from beyond it (results/writing.md).
 /// The grid is the one it had; each workgroup computes what it computed there, in another order.
 const BLOCKED: &str = r#"
     let nx = groups.x;
@@ -325,7 +325,7 @@ pub fn top10_live() -> (String, usize) {
 /// a barrier each, where ten turns of a tree over 256 threads took a hundred barriers: a draft
 /// step's two rounds 0.0131 + 0.0057 ms for 0.0253 + 0.0184 in kbench, where alone it did not
 /// move the written speed (docs/negative-results.md, "A pass's first draft step"); taken once a
-/// pass's draft steps ran one after another on the GPU (results/qwen4-35b.md, "A pass's draft
+/// pass's draft steps ran one after another on the GPU (results/drafting.md, "A pass's draft
 /// steps in a chain on the GPU").
 /// Dispatch (PARTS, 1) and (1, 1).
 const TOP10: &str = r#"

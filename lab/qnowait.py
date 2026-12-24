@@ -16,7 +16,7 @@ from collections import OrderedDict
 import numpy as np
 
 E = 512
-VRAM, RAM = 2700, 7201  # experts beside batches of up to 1,354 at a context of 32,768 (results/qwen.md)
+VRAM, RAM = 2700, 7201  # experts beside batches of up to 1,354 at a context of 32,768 (results/drafting.md)
 
 
 def replay(picks, weights, prompt, wait_top=0):

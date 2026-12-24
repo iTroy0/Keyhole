@@ -2,7 +2,7 @@
 
 Status: the engine no longer runs gpt-oss (gpt-oss-20b, gpt-oss-120b) since 2026-12-04; this record stays as the project's history, and its commands name code and files that are gone.
 
-**Status:** The simulator for gpt-oss-120b's tiers (2026-11-25): what it predicts, where it was right and where it was wrong. Its limits are in section 5, and a simulated number is a plan, not a result (section 7). Numbers of the day: [now.md](../now.md).
+**Status:** The simulator for gpt-oss-120b's tiers (2026-11-25): what it predicts, where it was right and where it was wrong. Its limits are in section 5, and a simulated number is a plan, not a result (section 7). Numbers of the day: [../../docs/benchmarks.md](../../docs/benchmarks.md).
 
 `lab/sim.py` (2026-11-25) replays a recorded run of the engine through a
 copy of the engine's tier rules and a clock, to try a change of policy without the model

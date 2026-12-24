@@ -1,4 +1,9 @@
-# The engine on an NVIDIA card: an RTX 4070 with a Ryzen 7 9800X3D
+# Other cards and PCs, and Linux: history
+
+Records that later ones replaced, of what was taken out or did not pay, and of older releases, as they were written; only their links
+follow the pages. What holds now is in [cards.md](../cards.md).
+
+## The engine on an NVIDIA card: an RTX 4070 with a Ryzen 7 9800X3D
 
 **Status:** measured on 2026-12-13, one run at a time with nothing else on the GPU but the desktop, on a PC other than
 `rig.json`'s (below). This is the first time the engine has run on an NVIDIA card. Release 0.1.12's engine (the zip's
@@ -15,9 +20,9 @@ rule's rewrites differ (below, "The checks run").
 | Drive | NVMe; the model's file read at 1.59 GB/s at the load (the engine's own line) | 5 to 6.6 GB/s |
 | OS | Windows 11 | Windows 11 |
 
-## The commands
+### The commands
 
-Variables as in [README.md](README.md) and [docs/benchmarks.md](../docs/benchmarks.md), with the app's settings for
+Variables as in [README.md](../README.md) and [docs/benchmarks.md](../../docs/benchmarks.md), with the app's settings for
 the file, exactly those of `docs/benchmarks.md`'s 0.1.12 table:
 
 ```
@@ -35,7 +40,7 @@ article of WikiText-2's test set (`wikitext-2-raw-v1`, "Robert Boulter"). `p100k
 went through `$E tokens $MUX @TEXT OUT`. They may not be the same bytes as the lab's, so the two reads compare only
 roughly.
 
-## The speeds
+### The speeds
 
 Qwen4-35B-A3B's UD-IQ4_XS, release 0.1.12's engine, one run each unless a row says more. `rig.json`'s column is
 `docs/benchmarks.md`'s row for the same release:
@@ -55,10 +60,10 @@ The code prompt's reads moved with the load. The drive gave 1.59 GB/s, and in th
 still waited for experts on their way from the SSD (`SSD 6.1` ms a token in its line). The writing did not: 0.0% of
 its picks were read from the SSD.
 
-## Where a written token's time goes
+### Where a written token's time goes
 
 The code reply with `KEYHOLE_TIMES=1` (104.69 tok/s), set beside the RX 9070 XT's 600-token run of
-[rx9070xt-host.md](rx9070xt-host.md) (106.90 tok/s at `f5f837d`), the other card that writes about as fast:
+[../writing.md](../writing.md#host-time-behind-a-written-token-on-an-rx-9070-xt-and-a-ryzen-9-5900x) (106.90 tok/s at `f5f837d`), the other card that writes about as fast:
 
 | ms a token, on the GPU's clock | RTX 4070 | RX 9070 XT |
 |---|---:|---:|
@@ -80,7 +85,7 @@ the CPU does not touch:
 The engine also said at each load that a prompt's pieces do not keep the GPU busy while they wait for the CPU,
 because the card has no `VK_AMD_device_coherent_memory`. That is an AMD extension, and the reads above ran without it.
 
-## The checks run
+### The checks run
 
 | Check | Result |
 |---|---|
@@ -98,10 +103,10 @@ to 60% of the state's words. The one rewrite that gives `DELTA`'s bits is "the s
 
 The line counts words that differ, not by how much, so this record cannot tell rounding from a fault. Two things point
 to rounding: every rewrite agrees with every other, and the head keeps as many drafts a pass as on `rig.json`'s PC
-(4.21 to 4.22 for 4.22). On this card the gates' hashes would then not be `rig.json`'s, as [limits.md](../docs/limits.md)
+(4.21 to 4.22 for 4.22). On this card the gates' hashes would then not be `rig.json`'s, as [limits.md](../../docs/limits.md)
 already allows for other cards. The model gates' check files were not on this PC, so no gate was run.
 
-## Not checked
+### Not checked
 
 - The other files (UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K_XL, the 8-bit and 4-bit-experts files), Qwen3.8-Flash-Next, and
   llama.cpp on this card.
@@ -109,3 +114,47 @@ already allows for other cards. The model gates' check files were not on this PC
 - A served session in the app (the app ran on this card before the runs, and its log shows a request written at
   83.3 tok/s at a context of 98,304, with thinking, but that is not a benchmark).
 - A second run of the reads.
+
+## A second PC: RX 9070 XT (RDNA4) and Ryzen 9 5900X (no AVX-512)
+
+### Tried here and not kept
+
+- **The CPU's threads** (`KEYHOLE_THREADS`, a switch built for this and taken out): with the pool on
+  20 threads (24 less FREE), 16, 12, 10 and 8 in one job, the code reply 120.23 and 120.71, 120.88,
+  121.37 and 121.17, 118.60 and 117.16 tok/s; 12 threads 0.8 tok/s faster, about the runs' spread, and
+  the CPU's experts 37 us a call and 57 an expert for 41 and 53. Not a lever on this CPU.
+- **UD-IQ4_XS's experts by expert on the matrix units** (`KEYHOLE_KQ_ROWS=0`, which leaves the row
+  kernel and so lets `open.rs` give them the units), the 17,814-token read, two of each in turn: read
+  at 778.13 and 750.42 tok/s for the row kernel's 774.17 and 766.93. As on the RX 7900 GRE
+  (`docs/negative-results.md`): the row kernel here took 0.59 to 0.66 us a pair in pieces of 2,048.
+- **The scratch from RAM at the default load** (a share for `scratch_copied`'s third, built and taken
+  out): the GPU took the store's 13.9 GB in 6.27 s and the scratch was laid out from RAM from position
+  4,096, but no expert went through it ("for the scratch: reads 0.0") and the read was 759.71 and
+  772.05 tok/s for 781.97 and 768.56: at this load the scratch has no slots in VRAM. A read here waits
+  for the CPU (a piece-layer of 2,048: the CPU's experts 54 to 60 ms, the GPU's part 26), so putting
+  RAM's experts through the GPU would need the scratch's room taken from VRAM's experts. Tried since:
+  [../reading.md](../reading.md#a-long-read-on-the-rx-9070-xt-the-balances-prices-and-the-scratchs-room-2026-12-13) (the room costs more than it gives; the balance's
+  prices for this PC read 31% faster, by no longer lending the CPU VRAM's experts).
+- `$K kq` stopped with an illegal instruction on this CPU: its plain read of the experts (`sum`) was
+  AVX-512 code only. It now has an AVX2 form; see "kbench on this PC" above.
+
+## The CPU's kernels with AVX2: the same bits, 3 to 5% slower on the reference PC
+
+### Tried and dropped: a decode by shifts
+
+A decode with fewer shuffles: the block's 16 bytes in both halves of a register, one byte shuffle
+placing each weight's code at byte 4m + p (the code of weight m + 8p), the nibbles masked, one
+lookup of the 32 levels, then each vector of 8 out of the 32-bit lanes by two shifts and a
+conversion. It gives the same bits (`kbench kernel` held them), and is slower on this processor
+(`KEYHOLE_SIMD=avx2 kbench kernel`, the same build with either decode): in the cache 2.124 and 2.189
+ns a block for 1.680 and 1.737; from RAM 49.1 us an expert on 8 threads for 42.7, 63.2 on 6 for
+50.8. Why was not looked into; on another processor the two may rank otherwise. Taken out.
+
+### What was not checked
+
+- A processor without AVX-512. Its cores may run the AVX2 kernel faster or slower against their
+  RAM than this one does, so the ratio above may not hold there; what holds is the bits (the unit
+  test runs on any processor with AVX2).
+- The plain-code path's speed (it is the old fallback, unchanged), and `KEYHOLE_SIMD=scalar` beyond the
+  unit tests' scalar references.
+- Taking 8 vectors at once on the AVX2 path against 4.

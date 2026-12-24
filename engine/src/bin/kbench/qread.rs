@@ -1,4 +1,4 @@
-//! kbench's side of Qwen3.8-Flash-Next's reading of a prompt (results/qwen-kernels.md, the seventh
+//! kbench's side of Qwen3.8-Flash-Next's reading of a prompt (results/writing.md, the seventh
 //! pass): a piece's dense products in the file's shapes and formats (Q8_0, the 4-bit file's
 //! IQ4_NL, the routers' and the indexer's bf16), random weights in qwen4.rs's layouts, the batch
 //! kernel as built against the same kernel with its halving spread over its threads

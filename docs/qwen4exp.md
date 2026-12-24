@@ -3,8 +3,8 @@
 This page is the reference for Qwen3.8-Flash-Next's text model: what it computes for a token, written
 so that an engine can be built from it without reading llama.cpp. It is a record of the model and of how
 the lab's reference and the engine were checked against it (2026-11-25); it does not change when the
-engine's speed does. For current speeds see [results/now.md](../results/now.md); the head and the vision
-encoder have their own pages ([qwen4-mtp.md](qwen4-mtp.md), [qwen4-vision.md](qwen4-vision.md)).
+engine's speed does. For current speeds see [docs/benchmarks.md](benchmarks.md); the head and the vision
+encoder have their own pages ([../results/drafting.md](../results/drafting.md#qwen38-flash-nexts-multi-token-prediction-head), [qwen4-vision.md](qwen4-vision.md)).
 
 ## What holds today
 
@@ -34,7 +34,7 @@ checked on 2026-11-25; the table after this section gives each one's standing. T
 - **The sparse attention** ([section 7](#7-the-sparse-attention-layer-and-its-indexer); `qwen4_kernels/attention.rs`,
   `indexer.rs`): a query reads the positions of the indexer's 512 best blocks of four and the tail of its own; below
   2,051 positions it reads every block, dense and causal. Past 2,050 the engine attends as the model does
-  ([results/qwen.md](../results/qwen.md), "The indexer").
+  ([results/exactness.md](../results/exactness.md#the-indexer-past-2050-positions-the-engine-attends-as-the-model-does), "The indexer").
 - **The n-gram layer** ([section 8](#8-the-n-gram-lookup-layer-1-only)): at layer 1 only, 16 rows of a hashed table (8
   heads on the last two tokens, 8 on the last three), gated a stream and convolved with dilation 3. The CPU hashes the
   tokens and reads the rows from the drive for every token (`qwen4/rows.rs`, `rows_ask`); the GPU computes the update
@@ -52,7 +52,7 @@ checked on 2026-11-25; the table after this section gives each one's standing. T
   keep the embedding table in RAM, `KEYHOLE_TABLE=1`); the experts held in locked RAM (`engine/src/cpu.rs`, with
   AVX-512 or AVX2, `simd.rs`); and the reads from the drive of the experts neither holds (`store.rs`). On Flash-Next
   exact mode waits for them and the default mode stands in for them; Qwen4-35B-A3B's files in 4 to 6 bits fit VRAM
-  and RAM, and no token reads the drive ([results/now.md](../results/now.md)).
+  and RAM, and no token reads the drive ([docs/benchmarks.md](benchmarks.md)).
 - **Keys and values** are kept in 32 bits ([section 11](#11-state)); past a context of 131,072 Qwen4-35B-A3B's words
   keep them in 16 bits (`KEYHOLE_KV16`), and its exact words keep the old positions' in RAM, which the GPU reads over
   the card's link (`KEYHOLE_KVRAM`, `engine/src/qwen4/kvram.rs`).
@@ -72,9 +72,9 @@ checked on 2026-11-25; the table after this section gives each one's standing. T
 | [7. The sparse-attention layer and its indexer](#7-the-sparse-attention-layer-and-its-indexer) | holds (`qwen4_kernels/attention.rs`, `indexer.rs`) |
 | [8. The n-gram lookup (layer 1 only)](#8-the-n-gram-lookup-layer-1-only) | holds (`qwen4_kernels/ple.rs`, `qwen4/rows.rs`) |
 | [9. The MoE (every layer)](#9-the-moe-every-layer) | holds (`qwen4_kernels/router.rs`, `experts.rs`, `cpu.rs`) |
-| [10. Where the code left me unsure, and where the two implementations differ](#10-where-the-code-left-me-unsure-and-where-the-two-implementations-differ) | history of 2026-11-25; positions past 2,050 were checked since ([results/qwen.md](../results/qwen.md), "The indexer") |
+| [10. Where the code left me unsure, and where the two implementations differ](#10-where-the-code-left-me-unsure-and-where-the-two-implementations-differ) | history of 2026-11-25; positions past 2,050 were checked since ([results/exactness.md](../results/exactness.md#the-indexer-past-2050-positions-the-engine-attends-as-the-model-does), "The indexer") |
 | [11. State](#11-state) | holds as sizes; 16-bit keys and values and old ones in RAM past 131,072 on Qwen4-35B-A3B (above) |
-| [12. What a token costs here](#12-what-a-token-costs-here) | holds as Flash-Next's bytes; its times are estimates of 2026-11-25, today's are in [results/now.md](../results/now.md) |
+| [12. What a token costs here](#12-what-a-token-costs-here) | holds as Flash-Next's bytes; its times are estimates of 2026-11-25, today's are in [docs/benchmarks.md](benchmarks.md) |
 | [13. For the engine: what to watch](#13-for-the-engine-what-to-watch) | holds: the traps the engine was built around |
 | [14. How this was checked (2026-11-25)](#14-how-this-was-checked-2026-11-25) | holds as the gate's first record; the gates and hashes of today are in [CONTRIBUTING.md](../CONTRIBUTING.md), "The gates" |
 
@@ -476,11 +476,11 @@ in the report.)
   experts (1.3 GB) but not this. The engine's Q8_0 kernel reads 540 GB/s from VRAM
   (`results/archive/engine.md`, `engine kernels`), so the fixed weights alone take 8.5 ms a token
   on this card: no token can be faster. From RAM, at the 46 to 58 GB/s the engine's CPU
-  experts reached then (61 to 63 GB/s since: [results/now.md](../results/now.md)), it would be 80 to 100 ms, so all of it belongs in VRAM. 4.61 GB of fixed
+  experts reached then (61 to 63 GB/s since: [docs/benchmarks.md](benchmarks.md)), it would be 80 to 100 ms, so all of it belongs in VRAM. 4.61 GB of fixed
   weights plus about 1 GB of state and buffers at 32K positions leaves about 10 GB of
   VRAM for experts: about 3,600 of the 24,576 (15%). A computed estimate, not a
   measurement. (Measured since: 2,307 to 2,775 at the loads of 2026-12-04, with the drafting head;
-  [results/qwen.md](../results/qwen.md), "What holds today".)
+  [results/archive/writing-history.md](../results/archive/writing-history.md#what-holds-today-1), "What holds today".)
 - **The experts are small:** 2.76 MB each, 480 a token. One read from the SSD is 2.76 MB;
   gpt-oss-120b's was 13.25 MB.
 - **On the CPU:** the n-gram hash (integer arithmetic on three token ids), the table rows

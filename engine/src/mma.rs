@@ -1135,7 +1135,7 @@ pub struct Units {
 pub const AMD: Units = Units { wave: WAVE, held: HELD, inner: 16, at_once: false, signed: false };
 
 /// Units whose int8 products are of 16 x 16 x 32, in subgroups of 32 threads holding 8 components:
-/// NVIDIA's, as an RTX 3090 and an RTX 3070 Laptop list them (results/rtx3090.md). Their products are of
+/// NVIDIA's, as an RTX 3090 and an RTX 3070 Laptop list them (results/cards.md). Their products are of
 /// int8 by int8 alone, which every list of theirs has (the laptop's driver 616.92 lists no int8 by uint8).
 pub const WIDE: Units = Units { wave: 32, held: 8, inner: 32, at_once: true, signed: true };
 
@@ -1148,7 +1148,7 @@ pub const WIDE_ON_AMD: Units = Units { at_once: true, signed: true, ..AMD };
 /// by expert. By the shape searches (`kbench mma shapes` on UD-IQ4_XS's products) of two cards: 64 x 64 with tiles of 2 x 1,
 /// an RTX 3090's choice, where tiles of 2 x 2 took 20 to 23% longer from 512 positions on; on an RTX 3070 Laptop GPU, whose
 /// choice was 2 x 2, it takes 0.4 to 1.7% longer. 128 x 32 with tiles of 2 x 2 for the experts, both cards' choice
-/// (results/rtx3090.md, "The matrix units on the RTX 3090").
+/// (results/cards.md, "The matrix units on the RTX 3090").
 pub const WIDE_SHAPE: Shape = Shape { rt: 64, pt: 64, tr: 2, tp: 1 };
 pub const WIDE_MANY: Shape = Shape { rt: 128, pt: 32, tr: 2, tp: 2 };
 
@@ -1216,7 +1216,7 @@ pub fn choose(units: Units) -> Way {
 
 /// Whether a long piece's experts by expert take the units also where the experts' row kernel would read them
 /// (qwen4/open.rs): with KEYHOLE_MMA=all, yes; with KEYHOLE_MMA=dense, never (`experts`); else on `WIDE` units as
-/// WIDE_OVER_ROWS says, and not on AMD's (UD-IQ4_XS's read was no faster there, results/qwen-read.md).
+/// WIDE_OVER_ROWS says, and not on AMD's (UD-IQ4_XS's read was no faster there, results/reading.md).
 pub fn over_rows() -> bool {
     match std::env::var("KEYHOLE_MMA").ok().as_deref() {
         Some("all") => true,
@@ -1775,7 +1775,7 @@ pub fn limbs_grid(blocks: usize) -> (usize, u32) {
 /// block, and the workgroup copies them in; without, it makes them itself from x, the arithmetic of
 /// `block_limbs`, once for each tile of rows. The engine takes the kernels without: made ahead, the
 /// largest products of Q8_0, Q4_K and Q5_K were 10 to 13% faster but those of Q6_K and IQ4_XS not,
-/// some 2% of a read at most (results/qwen-read.md, "A long piece's products on the matrix units:
+/// some 2% of a read at most (results/archive/reading-history.md, "A long piece's products on the matrix units:
 /// where the time goes").
 ///
 /// This is AMD's units' kernel (`AMD`); `product_on` writes it for other units.

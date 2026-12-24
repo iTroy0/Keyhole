@@ -10,7 +10,7 @@ import { WINDOWS, fold } from "../common.mjs";
 // call had no path) with no content, or with the same, writes it. A call for another file, such as an empty file that
 // is meant to be empty, does not.
 let kept = null;
-// The refusal names the call to answer with: left to its habit, the model sends the content again (results/client.md).
+// The refusal names the call to answer with: left to its habit, the model sends the content again (results/clients.md).
 // `over`: the content starts as the file does, so it is the whole file again and not a next part: the call named replaces.
 const confirm = (given, over) => {
     const [append, replace] = [`add it to the file's end`, `replace the file with it`];
@@ -138,7 +138,7 @@ export function writable(given) {
  *  member inside which the reply's limit cut the call off (the server ended the call there and names the member,
  *  server.rs). Inside the path or the mode, nothing is written. Inside the content, what came is written up to
  *  its last whole line, and the answer says which line is unfinished and where it stops. That line is held back
- *  (`tail`) because the model goes on in one of two ways (both seen, results/client.md): from where its text
+ *  (`tail`) because the model goes on in one of two ways (both seen, results/clients.md): from where its text
  *  stopped, and then what was held back is put before the next part; or with that line written again, whole.
  *  `chat`: the conversation the call is of, whose alone the kept content and the held back line are. A file that is
  *  not UTF-8 is not appended to (`utf8`). Says what the file then holds. */
@@ -184,13 +184,13 @@ export function write(given, content, mode = "create", cut = "", known = null, c
     const same = first(content) !== "" && first(content) === first(held); // it starts as the file does: the whole file again, not a next part
     // A call that named no mode, for the file the last call wrote: that file's next part, unless the content starts as
     // the file does. The model left the mode out in 6 of 22 calls of one session, each the next part of the file it
-    // was writing (results/client.md). A file from before that exists is asked about, as a create over it is: content
+    // was writing (results/clients.md). A file from before that exists is asked about, as a create over it is: content
     // added by mistake to a file from before would have to be written again.
     const next = unsaid && last === fold(target) && there && !same;
     if (next) mode = "append";
     // A file that a write of this process made is the model's to write anew, by "create" as by "replace": refused, it
     // wrote the same text under another name (twice in one session, and the kept text was asked for in neither case:
-    // results/client.md). In the records a next part with the wrong mode came with no mode at all (8 of 8), and a
+    // results/clients.md). In the records a next part with the wrong mode came with no mode at all (8 of 8), and a
     // "create" over a file that exists held the whole file (3 of 3). So a mode has to be named, or the content has to
     // start as the file does: a call with no mode and another start, for a file that the last call did not write, is
     // asked about as before, since it may be a next part.

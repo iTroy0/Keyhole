@@ -1,4 +1,4 @@
-"""Whether the 4-bit experts of Qwen3.8-Flash-Next could be held smaller without a new rounding (results/qwen-lossy.md,
+"""Whether the 4-bit experts of Qwen3.8-Flash-Next could be held smaller without a new rounding (results/archive/files-history.md,
 "What no rounding gives").
 
     python -I lab/qshrink.py entropy MODEL-IQ4_NL                  # packed without loss: what an entropy code could save

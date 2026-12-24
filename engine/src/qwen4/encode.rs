@@ -123,7 +123,7 @@ pub(super) struct Made {
 /// records after; wgpu keeps every encoder it made, for the next command buffers, whichever they are.
 /// So an encoder that once made a run's 40 layers in one (some ten blocks) kept them however little it
 /// made after, and in a short session (a read of 3,404 tokens and a reply of 1,500) the engine's VRAM
-/// grew by 327 MB over the reply, 100 MB with three layers a command buffer (results/qwen-vram.md,
+/// grew by 327 MB over the reply, 100 MB with three layers a command buffer (results/placement.md,
 /// "The VRAM a session takes after the load"). wgpu makes two of Vulkan's command buffers a compute
 /// pass and one for what follows it: a layer of a step or a short run makes 8 of them, 11 with the
 /// cache warm-up (`warm`), so that 3 layers, or 2 with the warm-up, and the one wgpu adds at the
@@ -140,7 +140,7 @@ fn tail_apart() -> bool {
 }
 
 /// Whether a pass's CPU work between its run's last layer and the next run's first submission
-/// goes as results/qwen4-35b.md, "A pass's CPU side between two runs", has it: a run in one piece
+/// goes as results/writing.md, "A pass's CPU side between two runs", has it: a run in one piece
 /// leaves its logits in RAM under an event (`Qwen4::logits_ram`), and the next run's n-gram rows
 /// are read while the CPU waits for a draft step (`Qwen4::drafts`). KEYHOLE_BETWEEN=0: the
 /// logits through the staging buffer and wgpu's mapping, and the rows asked for at the run's
@@ -185,7 +185,7 @@ fn one_pass() -> bool {
 /// waits for an event the CPU sets, and where another program's memory has amdgpu evict one of the engine's buffers
 /// meanwhile, the eviction holds the engine's VM lock until that work ends, the submission waits for the lock, the
 /// event is never set, and the GPU is reset after 10 s. Under a burst of 3 GB beside the engine: 4 resets in 10 runs
-/// made as they go, 0 in 11 made ahead; and 1.8% more written (results/linux-gpu-reset.md).
+/// made as they go, 0 in 11 made ahead; and 1.8% more written (results/cards.md).
 fn made_runs() -> usize {
     static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     let default = if cfg!(target_os = "linux") { 8 } else { 3 };

@@ -414,7 +414,7 @@ products over thousands of rows, where the engine so far has mostly matrix-vecto
 **Context, and the text model's own work, cost far more than the encoder.** A screenshot is
 2,042 positions of context: every one of them runs through all 48 layers of the text model as
 a prompt token (it reads experts like any token). At the 15 tok/s the engine read prompts
-then, that is 136 s (Flash-Next's code prompt reads at 190.36 tok/s since, [results/now.md](../results/now.md)); at the 77 tok/s that gpt-oss-120b's prompt batches reached (a model the engine no longer runs), 27 s
+then, that is 136 s (Flash-Next's code prompt reads at 190.36 tok/s since, [docs/benchmarks.md](benchmarks.md)); at the 77 tok/s that gpt-oss-120b's prompt batches reached (a model the engine no longer runs), 27 s
 (computed, not measured). Against a context of 16,384 to 32,768 tokens, one screenshot is 6% to
 12% of it, and a phone photo at the model's own limit (11,846) most of it: **the server should
 cap an image's tokens** (llama.cpp's 4,096, or lower) and say so.
@@ -588,7 +588,7 @@ What the rest of this section says, as it was written before the join was built:
   Decoding costs milliseconds (a screenshot's PNG is a few MB of DEFLATE); the resize to the
   token grid is two passes of a 4- to 9-tap filter, under 0.2 s for a 12 MP photo on one core.
 - **Limits.** Cap an image's tokens (llama.cpp's 4,096 or lower: the context is 16K to 32K)
-  and refuse what does not fit, in the API's words, as for text (`results/client.md`).
+  and refuse what does not fit, in the API's words, as for text (`results/clients.md`).
 
 ## 11. How this was checked (2026-11-25)
 
@@ -711,7 +711,7 @@ the bridge and the server's own count agree (`pass` asserts it).
 This section is a record of a model the engine no longer runs; its launcher words and fixtures are gone with it. What the encoder does today is in "What holds today" at the top of this page and in section 14.
 
 Ornith-1.5's two files (architecture `qwen35moe`; the engine no longer runs them since 2026-12-04, `results/archive/ornith.md`) come each with a vision part
-(`results/models.md`): `mmproj-Ornith-1.5-35B-BF16.gguf` (902,822,240 bytes) beside
+(`results/files.md`): `mmproj-Ornith-1.5-35B-BF16.gguf` (902,822,240 bytes) beside
 Ornith-1.5-35B-A3B and `mmproj-Ornith-1.5-122B-BF16.gguf` (912,263,200 bytes) beside Ornith-1.5-122B.
 This section is here and not in a document of its own because they are this document's encoder:
 sections 2 to 6 hold for them as written, with their width for 2,560. Measured on the PC of

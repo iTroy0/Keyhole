@@ -1,4 +1,4 @@
-"""The MTP head's check file (docs/qwen4-mtp.md section 11): its layout, and what can be read from it alone.
+"""The MTP head's check file (results/drafting.md section 11): its layout, and what can be read from it alone.
 
 numpy only, no torch and no model file, so it runs outside the rig. lab/qwen4_mtp.py writes the file
 from the lab's exact pass and the lab's head; an engine that runs the head on the file's inputs and
@@ -9,7 +9,7 @@ writes its own outputs in the same layout is compared with `compare`.
     python -I lab/qwen4_mtp_check.py compare REFERENCE.bin OTHER.bin        # two implementations of the head
     python -I lab/qwen4_mtp_check.py calibrate CHECK.bin... [--llama RUN]...  # acceptance against the head's own confidence
     python -I lab/qwen4_mtp_check.py accept CHECK.bin --rule 0.7            # the rule for how many to draft
-    python -I lab/qwen4_mtp_check.py speed PROSE.bin CODE.bin [HANDOFF_MS]  # docs/qwen4-mtp.md section 8's last table
+    python -I lab/qwen4_mtp_check.py speed PROSE.bin CODE.bin [HANDOFF_MS]  # results/drafting.md section 8's last table
     python -I lab/qwen4_mtp_check.py selfcheck
 
 Layout, little-endian, blocks in this order (T positions, S draft steps, H = 4 streams, D = 2560,
@@ -252,8 +252,8 @@ def calibrate(*args):
 
 
 def speed(prose_path, code_path, handoff=0):
-    """docs/qwen4-mtp.md section 8's last table: tok/s by mode for drafts of k and for the rule of
-    section 12, from main's parts of a written token (results/qwen.md, 24 GB of RAM: GPU 21 ms of which
+    """results/drafting.md section 8's last table: tok/s by mode for drafts of k and for the rule of
+    section 12, from main's parts of a written token (results/drafting.md, 24 GB of RAM: GPU 21 ms of which
     12.0 without experts, CPU experts 9, SSD 17 exact or 1 never waiting) and HANDOFF ms a batch call."""
     m = {1: 1.0, 2: 1.649, 3: 2.192, 4: 2.686}  # distinct experts of w consecutive positions (section 8)
     E = {"prose": [1.0, 1.766, 2.226, 2.547], "code": [1.0, 2.000, 2.957, 3.825]}  # section 7's alpha

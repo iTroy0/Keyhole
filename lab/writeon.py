@@ -22,7 +22,7 @@ import time
 import urllib.request
 
 PORT = 8097
-DOCUMENTS = ("docs/architecture.md", "docs/negative-results.md", "results/qwen4-35b.md", "docs/setup.md", "results/qwen-read.md")
+DOCUMENTS = ("docs/architecture.md", "docs/negative-results.md", "results/writing.md", "docs/setup.md", "results/reading.md")
 WRITE = "Write a complete browser game in one file, breakout with levels, power-ups, a score board kept in localStorage and touch controls. Call the tool Write once with the whole file as game.html. No explanation before it."
 AGAIN = "Now add a pause screen, a second ball power-up and sound by the Web Audio API. Call Write once with the whole new file."
 TOOLS = [{"type": "function", "function": {"name": name, "description": what, "parameters": {

@@ -8,7 +8,7 @@ the stored matrix, that holds when (a) each of the exact 20 is a candidate and (
 score reaches the 20th exact score. Both follow from one rule if a 4-bit score is never off by more than
 E: take every token whose 4-bit score is within E of the 20th best exact score found so far.
 
-Over the exact passes results/qwen-lossy.md kept (their last residuals, OUT/exact/state.pt, and logits,
+Over the exact passes results/quality.md kept (their last residuals, OUT/exact/state.pt, and logits,
 OUT/exact/logits.npy), per text and pooled, this prints: the 4-bit scores' error (largest, and against the
 size of the output's input h); the fewest candidates by 4-bit rank that give (a) and (b); and how many rows
 the rule takes for several E. Writes nothing.

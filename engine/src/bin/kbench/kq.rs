@@ -1,4 +1,4 @@
-//! kbench's K-quant side (results/kernels-kq.md): a qwen35moe file's experts in Q4_K and Q6_K
+//! kbench's K-quant side (results/writing.md): a qwen35moe file's experts in Q4_K and Q6_K
 //! (Ornith-1.5-122B, Ornith-1.5-35B-A3B) on the CPU from RAM, against what a plain read of the
 //! same bytes takes, and on the GPU from VRAM; and the GPU's products of the file's dense
 //! tensors. Every size comes from the file's header, every byte from its tensors.
@@ -14,7 +14,7 @@
 //!                                            positions, 256 positions by expert; the dense products of
 //!                                            every shape and packing of the file's matrices
 //!
-//! The second pass's (results/kernels-kq.md, "The second pass"), each candidate in alternation with
+//! The second pass's (results/archive/writing-history.md, "The second pass"), each candidate in alternation with
 //! the kernel as built and checked for its bits, the card warmed up before every timed run:
 //!
 //!   kbench kqstep MODEL [ROUNDS] [experts]   a step's VRAM experts and dense products in the shapes of

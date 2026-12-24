@@ -147,7 +147,7 @@
 //! The batch's rows lent (KEYHOLE_LEND=N in the environment, read where a command asks for
 //! pieces of LEND_FROM positions or more; off unless set). A batch's rows take some 0.6 MB of
 //! VRAM a position, so rows for long pieces take the room of experts for good, which every
-//! written token pays for, while a long prompt reads faster in long pieces (results/qwen-read.md).
+//! written token pays for, while a long prompt reads faster in long pieces (results/reading.md).
 //! Lent, the rows are made for N positions, all on one block of VRAM (`lay_out`), and the
 //! slots of the block that lie wholly in the rows' part for positions past LEND_FROM (its holes)
 //! hold experts: the block is one more home after the shared buffers, of whole layers whose
@@ -179,7 +179,7 @@
 //! next token's picks (`cpu_part`). RAM holds what it held with the read, so the text is the
 //! same; the drive, busy 96% of a written token, reads a quarter less (the code reply 37.5 to
 //! 39.8 tok/s for 41.4 to 42.9, waiting for reads 3.0 to 4.0 ms a token for 1.2 to 1.5;
-//! results/qwen-kernels.md, the fifth pass). An exact run with moves keeps the lab's picks, and its bits
+//! results/writing.md, the fifth pass). An exact run with moves keeps the lab's picks, and its bits
 //! follow where each expert is: the gates run `--still`. Followed token by token over the two
 //! replies of record with the hot set pinned (2,350 experts), 0 and 2 moves a token: the
 //! picks in VRAM 60.6 and 63.8% of all (code), 40.1 and 47.8% (prose), the GPU's and the
@@ -273,7 +273,7 @@
 //! their places altogether and the piece trades the others among themselves, for a lead of a 64th of its
 //! positions, a piece of fewer than 1,024 nothing (batch.rs `written_keep`, `picks_lead`; `TRADES_HELD`):
 //! ranked, a read's first piece after a reply put back the experts written most often over the ones the
-//! reply's own moves had brought in (results/qwen-read.md, "A session's reads after its replies"). A step's
+//! reply's own moves had brought in (results/reading.md, "A session's reads after its replies"). A step's
 //! moves are as they were. A warm-up
 //! recorded from written tokens alone (`run --learn-written`) can seed the counts at load
 //! (`written_from`, `--warm-written`), for a session's first reply. KEYHOLE_WRITTEN=0 in the
@@ -297,7 +297,7 @@
 //! steps' moves that follow (`recent`). The reply after the tail finds as much there: the
 //! same session in exact mode with 8 moves a token, where the text is the same either way,
 //! has 46.4% of that reply's picks in VRAM for 46.9% (149 tokens), and 56.7% for 56.8% after
-//! a read's last piece of 59 (results/qwen-kernels.md, "A prompt's tail and a long read").
+//! a read's last piece of 59 (results/placement.md, "A prompt's tail and a long read").
 //! A piece of TRADES positions or more trades as before.
 //!
 //! A long piece (`long` positions or more: --long N, 512) computes its experts on the GPU by
@@ -363,7 +363,7 @@
 //! tokens, with the head, with the indexer choosing). A piece through the scratch adds its
 //! sums in an order that follows what RAM holds, so two reads of it differ in their last
 //! bits, from zero as after going back, and part where the model has a tie (the 2,743-token
-//! text's at position 1,845: results/qwen.md). Never waiting, what is kept was computed with
+//! text's at position 1,845: results/drafting.md). Never waiting, what is kept was computed with
 //! stand-ins and stays as it was computed, the tokens read again are routed exactly, and what
 //! is then written depends, as always in that mode, on what VRAM and RAM hold by then; the
 //! same calls give the same bits.
@@ -391,7 +391,7 @@
 //! (qwen4_kernels.rs IDX_*, ATTEND). With `open_with`'s budget (`--top-k N`, as lab/qwen4.py's)
 //! a short prompt goes past it.
 //!
-//! The head that drafts further tokens (docs/qwen4-mtp.md; `Head`, `head_run`): a 49th layer in
+//! The head that drafts further tokens (results/drafting.md; `Head`, `head_run`): a 49th layer in
 //! a file of its own, loaded when `open_with` is given that file. It is a sparse-attention layer
 //! of the model's kernels on Q4_0 weights (k::q4, k::q4_0: IQ4_NL's kernels with another table of
 //! levels), with an input of its own (k::head_in, and eh_proj as two products: the embedding's
@@ -414,7 +414,7 @@
 //! output alone, so a position the model has run costs the head only as far as that (`whole`
 //! false): filled so in runs, the cache has the bits the chains' first steps leave.
 //!
-//! Writing with the head (`write`, a pass of docs/qwen4-mtp.md section 12; `--head FILE` on
+//! Writing with the head (`write`, a pass of results/drafting.md section 12; `--head FILE` on
 //! `run` and `verify --steps`, off without it). The head drafts the tokens it expects after the
 //! last one written (`drafts`: at most `draft`, 3, while its confidence stays at `sure`), the
 //! model runs that token and the drafts as one short run with every position's output
@@ -601,7 +601,7 @@ const LONG: usize = 512;
 /// leaves a piece of `most` with no other to go with it as a pair, followed by a last piece shorter than
 /// `pairs` (the shortest piece that goes in a pair), those two are cut into two even ones instead, which
 /// go through the layers as a pair: 1,300 tokens in pieces of up to 1,024 go as 650 and 650, where 1,024
-/// alone and the last 276 the short way took a fifth longer (results/qwen-read.md, "Even pieces").
+/// alone and the last 276 the short way took a fifth longer (results/reading.md, "Even pieces").
 /// KEYHOLE_EVEN=0: as before.
 pub fn pieces<T>(items: &[T], most: usize, pairs: usize) -> Vec<&[T]> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -624,7 +624,7 @@ const SCRATCH_FROM: usize = 32;
 /// the experts that 24 to 31 positions picked for less than the CPU spends on them: at a full
 /// context's experts (1,899 of 10,240 in VRAM) the chat prompt read at 971.80 tok/s from 24
 /// positions, 894.17 from 32, 855.08 without the copy engine; but a piece's sums then follow another
-/// split between the GPU and the CPU, and a long read's last bits are other ones (results/qwen4-35b.md,
+/// split between the GPU and the CPU, and a long read's last bits are other ones (results/archive/reading-history.md,
 /// "The scratch's experts from RAM without the CPU's packing").
 const SCRATCH_FROM_COPIED: usize = 32;
 /// A batch's piece of fewer positions than this trades no experts between RAM and VRAM
@@ -635,7 +635,7 @@ const TRADES: usize = 256;
 /// out of VRAM costs the CPU's time for it, not a read from the drive, and once a session has written, a
 /// piece's trades put back the experts written tokens used most over the ones the reply before moved in
 /// (`standing`): a read of 330 tokens after a reply moved some 1,600 experts and took 531 ms, and 389 with
-/// none moved, the reply after it written as fast (results/qwen-read.md, "A session's reads after its replies").
+/// none moved, the reply after it written as fast (results/reading.md, "A session's reads after its replies").
 const TRADES_HELD: usize = 1024;
 
 /// The fewest positions of a piece that trades (`Qwen4::trades`): TRADES, or TRADES_HELD where RAM's `slots`
@@ -663,7 +663,7 @@ const MOVED: usize = 16;
 pub const BY_MODE: usize = usize::MAX;
 /// Writing with the head (`Qwen4::write`), a pass drafts on while the head's confidence in its
 /// drafts so far stays at this or above (the product of each draft's probability among the
-/// head's own ten most likely): writing exactly, and never waiting. From docs/qwen4-mtp.md
+/// head's own ten most likely): writing exactly, and never waiting. From results/drafting.md
 /// sections 12 and 13: a refused position costs an exact pass its reads from the SSD.
 const SURE: [f64; 2] = [0.7, 0.3];
 /// The same where the caller draws the tokens and what is written is thinking or an answer
@@ -678,15 +678,15 @@ const SURE: [f64; 2] = [0.7, 0.3];
 /// writes 3.7 to 3.9 tokens at either sampling: SURE. Both were set on Flash-Next, where a draft
 /// taken back costs reads from the drive; on the Qwen4-35B-A3B files VRAM and RAM hold, the app sets
 /// 0.5 for both (draft.rs `first_floors`: a reply that thinks 4% faster, the same text;
-/// results/qwen4-35b.md, "The head's floor on the files VRAM and RAM hold").
+/// results/drafting.md, "The head's floor on the files VRAM and RAM hold").
 const SAMPLED: [f64; 2] = [0.8, 0.3];
 /// `Qwen4::sure` until something sets it: SURE, by the mode the pass writes in, and DEEP past
 /// the third draft.
 pub const BY_RULE: f64 = f64::NAN;
 /// The most drafts a pass makes unless --draft says otherwise: what the head was measured to
-/// (docs/qwen4-mtp.md: three steps). Each one more is a copy of the recurrent layers' state
+/// (results/drafting.md: three steps). Each one more is a copy of the recurrent layers' state
 /// in VRAM (118 MB, some 43 experts). More drafts by default were measured and lost where it
-/// counts (results/qwen.md, "Deeper passes where the head is sure"): six with DEEP wrote the code
+/// counts (results/archive/drafting-history.md, "Deeper passes where the head is sure"): six with DEEP wrote the code
 /// reply 5% faster, but with the Swift adapter 2% slower, prose no faster, a scripted session
 /// no faster, and the 129 experts the copies took from VRAM stood in for 0.2 points more of the
 /// picks on the code reply of record.
@@ -697,7 +697,7 @@ const DRAFT: usize = 3;
 /// were measured with; drafting deeper while drawing was not measured). Never waiting, six drafts
 /// wrote the code reply again token for token at 66.8 and 69.7 tok/s on two texts with DEEP, at
 /// 67.2 and 68.6 with 0.5, and seven with no floor at all (--sure 0) at 51.0; against SURE's 0.3
-/// at every depth it was not settled (results/qwen.md).
+/// at every depth it was not settled (results/drafting.md).
 const DEEP: f64 = 0.7;
 const DEEP_FROM: usize = 3;
 /// With KEYHOLE_HALVES=share, a pass's checking run goes in halves while the CPU computes at least
@@ -715,7 +715,7 @@ fn warm_share_from() -> f64 {
 /// Checkpoints of a sequence (`Qwen4::keep`, `rewind`): at most this many, each 118 MB of RAM
 /// (43 experts' worth) and none of VRAM; and behind a written token one is kept once this many
 /// positions have passed since the last. Eight, by the counts of a session of Claude Code that
-/// reached 27,824 tokens (results/qwen.md): a prompt that differs in the context's last 3,000
+/// reached 27,824 tokens (results/drafting.md): a prompt that differs in the context's last 3,000
 /// tokens then reads at most 916 tokens more than it must, one that differs 6,000 to 20,000
 /// tokens back 39 to 56% more. The two a server pins (`Stay`) are among them.
 const CHECKPOINTS: usize = 8;
@@ -819,7 +819,7 @@ fn union(mut a: Vec<Job>, mut b: Vec<Job>) -> Vec<Job> {
 /// apart and k::TB positions, its workgroups in blocks and its halving spread over its threads
 /// where that is faster (k::batch). A short run with the batch's kernel computed eight
 /// positions for its two and had an eighth of a step's workgroups: its second position cost 7
-/// to 8 ms of the layers up to their picks (the kernel profile in results/qwen.md).
+/// to 8 ms of the layers up to their picks (the kernel profile in results/drafting.md).
 ///
 /// A run of 2 or of 3 and 4 has a short run's kernel of 2 and of 4 positions a workgroup
 /// (`pair`, `quad`): k::TB's computes 8 whatever the run, and on the small matrices that cost
@@ -1024,7 +1024,7 @@ fn bf16_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, 
 /// (k::ahead), as a run of 2's does: with few rows and long ones, each thread's walk is long and
 /// there are too few threads for one's wait to hide behind the others'. The same sums in the same
 /// order, so the same bits. Larger products keep the walk of one step at a time, which was faster
-/// there (results/qwen-kernels.md, the ninth pass). KEYHOLE_QUAD_AHEAD=0: none, as before.
+/// there (results/writing.md, the ninth pass). KEYHOLE_QUAD_AHEAD=0: none, as before.
 const AHEAD_ROWS: usize = 300;
 
 fn quad_ahead() -> bool {
@@ -1041,7 +1041,7 @@ fn quad_ahead() -> bool {
 /// mixer's input matrix's first FETCH_IN beside the mixer's up product before it (KEYHOLE_FETCH_IN=0: not). Read cold, a small product waits on
 /// the memory more than it reads: at Qwen4-35B-A3B's shapes kbench took the router's 40 runs 0.27 ms
 /// of a step in the step and 0.14 alone with their 42 MB in the cache, the indexer's 10 runs 0.15 and
-/// 0.06 (results/qwen-kernels.md, "The twenty-first pass"). A fetch writes nothing a kernel reads:
+/// 0.06 (results/archive/writing-history.md, "The twenty-first pass"). A fetch writes nothing a kernel reads:
 /// every bit is the same either way.
 fn fetches() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1070,7 +1070,7 @@ const FETCH_IN: usize = 2 << 20;
 /// 6.62 and 6.65 ms to 6.46 and 6.50 a step, from 7.07 and 7.10 to 6.97 and 7.01 a run of 2, and
 /// from 8.57 and 8.59 to 8.49 and 8.49 a run of 4. Of two positions a workgroup it was no faster
 /// than the three kernels it stands for (7.02 and 7.15, 8.61 and 8.61), and of four it gave other
-/// bits (`kbench rewrites mixer`; results/qwen-kernels.md, the tenth pass).
+/// bits (`kbench rewrites mixer`; results/writing.md, the tenth pass).
 fn mixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, format: &str, d: usize, low: usize, inject: usize) -> usize {
     let iq4 = matches!(format, "iq4" | "q4");
     // BF16's walk starts every row at word 0 (k::mixer_up_bf16); the others' start by row.

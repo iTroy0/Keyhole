@@ -48,7 +48,7 @@ One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same
 
 Every Keyhole number is exact output except Flash-Next's default mode ([Models](#models)). Commands, and other PCs such
 as an RX 7900 XTX with a Ryzen 9 7950X at 389.7 tok/s: [docs/benchmarks.md](docs/benchmarks.md). llama.cpp's runs:
-[results/vs-llamacpp.md](results/vs-llamacpp.md).
+[results/vs-llamacpp.md](results/vs-llamacpp.md#keyhole-and-llamacpp-on-the-same-pc-the-same-files-and-the-same-prompt-2026-12-05-and-2026-12-16-keyhole-also-2026-12-08-to-2026-12-23).
 
 ## The app
 
@@ -144,7 +144,7 @@ All of them: [docs/limits.md](docs/limits.md). What did not pay, with numbers:
 
 ## Docs
 
-[Every page](docs/README.md) · [where things stand](results/now.md) · [architecture](docs/architecture.md) ·
+[Every page](docs/README.md) · [where things stand](docs/benchmarks.md) · [architecture](docs/architecture.md) ·
 [modes](docs/modes.md) · [unsloth's files](docs/quants.md) · [the repository's map](AGENTS.md) ·
 [contributing and the gates](CONTRIBUTING.md)
 

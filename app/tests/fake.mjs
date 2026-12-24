@@ -91,7 +91,7 @@ export async function engine(at = 0) {
 
 /** FAKE_DEMO, for the page's pictures (app/tests/preview.mjs): a session's history in the log, as the engine writes it
  *  (24 requests, with their writing by kind, the head's passes and the tiers of their picks), and one task's replies, which read a file, edit
- *  another and run a command in the working folder. The figures are made up, near the records' (results/now.md);
+ *  another and run a command in the working folder. The figures are made up, near the records' (docs/benchmarks.md);
  *  with FAKE_LOG the history is that log's and none is made up. */
 function demo(api) {
     const lines = [];
