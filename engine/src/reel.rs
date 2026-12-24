@@ -20,9 +20,11 @@
 //!
 //! wgpu knows nothing of what a reel runs. A reel begins and ends with a barrier over all memory, and within it a
 //! kernel or copy waits for those before it only where it reads or writes what one of them wrote, or writes what one
-//! read, by buffer and place (`Reeling::orders`). Every buffer must have been used through wgpu before a reel uses
-//! it: one that wgpu has not seen used it would clear at its first use. And what a reel runs on must live as long as
-//! the reel: it keeps the bind groups, which keep their buffers; the pipelines are the caller's to keep.
+//! read, by buffer and place (`Reeling::orders`), and the barrier names the places that were written: at one over all
+//! memory AMD's driver also writes the second-level cache back and empties it, some 550 times a run. Every buffer must
+//! have been used through wgpu before a reel uses it: one that wgpu has not seen used it would clear at its first use.
+//! And what a reel runs on must live as long as the reel: it keeps the bind groups, which keep their buffers; the
+//! pipelines are the caller's to keep.
 
 use crate::gpu::Gpu;
 use ash::vk;
@@ -314,6 +316,8 @@ pub enum Act {
 #[derive(Clone, Copy)]
 enum Raw {
     Barrier((vk::PipelineStageFlags, vk::AccessFlags), (vk::PipelineStageFlags, vk::AccessFlags)),
+    /// A barrier for these of the reel's places alone (`Reel::places`), what was written since the last one.
+    Over((vk::PipelineStageFlags, vk::AccessFlags), (vk::PipelineStageFlags, vk::AccessFlags), usize, usize),
     Pipeline(vk::Pipeline),
     Set(vk::PipelineLayout, vk::DescriptorSet),
     Dispatch([u32; 3]),
@@ -328,11 +332,16 @@ enum Raw {
 
 /// Records a reel's list into a command buffer.
 /// Safety: the handles are the device's own and live as long as the reel; the command buffer is being recorded, by this thread alone.
-unsafe fn give(raw: &ash::Device, commands: vk::CommandBuffer, list: &[Raw]) {
+unsafe fn give(raw: &ash::Device, commands: vk::CommandBuffer, list: &[Raw], places: &[Place]) {
     let (none, point) = (vk::DependencyFlags::empty(), vk::PipelineBindPoint::COMPUTE);
     for one in list {
         match *one {
             Raw::Barrier(from, to) => raw.cmd_pipeline_barrier(commands, from.0, to.0, none, &[vk::MemoryBarrier::default().src_access_mask(from.1).dst_access_mask(to.1)], &[], &[]),
+            Raw::Over(from, to, a, b) => {
+                let size = |p: &Place| if p.to == u64::MAX { vk::WHOLE_SIZE } else { p.to - p.from };
+                let one = |p: &Place| vk::BufferMemoryBarrier::default().src_access_mask(from.1).dst_access_mask(to.1).src_queue_family_index(vk::QUEUE_FAMILY_IGNORED).dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED).buffer(p.buffer).offset(p.from).size(size(p));
+                raw.cmd_pipeline_barrier(commands, from.0, to.0, none, &[], &places[a..b].iter().map(one).collect::<Vec<_>>(), &[]);
+            }
             Raw::Pipeline(pipeline) => raw.cmd_bind_pipeline(commands, point, pipeline),
             Raw::Set(layout, set) => raw.cmd_bind_descriptor_sets(commands, point, layout, 0, &[set], &[]),
             Raw::Dispatch([x, y, z]) => raw.cmd_dispatch(commands, x, y, z),
@@ -358,6 +367,7 @@ unsafe fn give(raw: &ash::Device, commands: vk::CommandBuffer, list: &[Raw]) {
 /// A run's commands, which may be played any number of times (`Gpu::play`).
 pub struct Reel {
     list: Vec<Raw>,
+    places: Vec<Place>,
     /// Its kernels and copies, and the barriers before them.
     pub counts: [usize; 2],
     _kept: Vec<wgpu::BindGroup>,
@@ -370,11 +380,13 @@ const COPIES: vk::PipelineStageFlags = vk::PipelineStageFlags::TRANSFER;
 /// A reel as it is recorded: what the kernels and copies since the last barrier read and wrote, and by which stages.
 struct Reeling {
     list: Vec<Raw>,
+    places: Vec<Place>,
     read: Vec<Place>,
     written: Vec<Place>,
     stages: vk::PipelineStageFlags,
     after: bool, // the next one waits (`Act::After`)
     every: bool, // a barrier before every one, to compare (KEYHOLE_RAW_BARRIERS=every)
+    whole: bool, // each barrier over all memory, as before (KEYHOLE_RAW_BARRIERS=all)
     counts: [usize; 2],
 }
 
@@ -389,10 +401,16 @@ impl Reeling {
         self.stages = vk::PipelineStageFlags::empty();
     }
 
-    /// The next kernel's workgroups are words of a buffer: the last barrier, behind the kernel that wrote them (`orders`), is
-    /// also one for the stage that reads them.
-    fn told(&mut self) {
-        if let Some(Raw::Barrier(_, to)) = self.list.iter_mut().rev().find(|c| matches!(c, Raw::Barrier(..))) {
+    /// The next kernel's workgroups are `words` of a buffer: the last barrier for them, behind the kernel that wrote them
+    /// (`orders`), is also one for the stage that reads them. It may lie before others, which are not for these words.
+    fn told(&mut self, words: &Place) {
+        let places = &self.places;
+        let for_them = |c: &&mut Raw| match **c {
+            Raw::Barrier(..) => true,
+            Raw::Over(.., a, b) => places[a..b].iter().any(|p| p.meets(words)),
+            _ => false,
+        };
+        if let Some(Raw::Barrier(_, to) | Raw::Over(_, to, ..)) = self.list.iter_mut().rev().find(for_them) {
             *to = (to.0 | vk::PipelineStageFlags::DRAW_INDIRECT, to.1 | vk::AccessFlags::INDIRECT_COMMAND_READ);
         }
     }
@@ -409,7 +427,13 @@ impl Reeling {
             let to = KERNELS | COPIES; // what comes after the next one is ordered by this barrier too
             let wrote = access(self.stages, vk::AccessFlags::SHADER_WRITE, vk::AccessFlags::TRANSFER_WRITE);
             let sees = access(to, vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::UNIFORM_READ, vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE);
-            self.barrier((self.stages, wrote), (to, sees));
+            if self.whole {
+                self.barrier((self.stages, wrote), (to, sees));
+            } else {
+                let at = self.places.len();
+                self.places.extend(&self.written);
+                self.list.push(Raw::Over((self.stages, wrote), (to, sees), at, self.places.len()));
+            }
             self.counts[1] += 1;
             self.since();
         }
@@ -464,8 +488,9 @@ impl Gpu {
         assert_eq!((tape.ran.len(), tape.copied.len(), tape.cleared.len()), given, "the tape has every kernel, copy and clear");
         let all = (vk::PipelineStageFlags::ALL_COMMANDS, vk::AccessFlags::MEMORY_WRITE);
         let sees = (vk::PipelineStageFlags::ALL_COMMANDS, vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE);
-        let every = std::env::var_os("KEYHOLE_RAW_BARRIERS").is_some_and(|v| v == "every");
-        let mut r = Reeling { list: vec![], read: vec![], written: vec![], stages: vk::PipelineStageFlags::empty(), after: false, every, counts: [0; 2] };
+        let way = |name: &str| std::env::var_os("KEYHOLE_RAW_BARRIERS").is_some_and(|v| v == name);
+        let (every, whole) = (way("every"), way("all"));
+        let mut r = Reeling { list: vec![], places: vec![], read: vec![], written: vec![], stages: vk::PipelineStageFlags::empty(), after: false, every, whole, counts: [0; 2] };
         r.barrier(all, sees);
         let (copied, told) = tape.copied.split_at(copies);
         let (mut ran, mut copied, mut told, mut cleared) = (tape.ran.iter(), copied.iter(), told.iter(), tape.cleared.iter());
@@ -484,10 +509,11 @@ impl Gpu {
                             }
                         });
                         let words = matches!(act, Act::Told(..)).then(|| told.next().expect("counted above"));
-                        read.extend(words.map(|c| Place { buffer: c.from, from: c.region.src_offset, to: c.region.src_offset + c.region.size }));
+                        let words_at = words.map(|c| Place { buffer: c.from, from: c.region.src_offset, to: c.region.src_offset + c.region.size });
+                        read.extend(words_at);
                         r.orders(KERNELS, &read, &written);
-                        if words.is_some() {
-                            r.told();
+                        if let Some(at) = &words_at {
+                            r.told(at);
                         }
                         if now.0 != k.pipeline {
                             r.list.push(Raw::Pipeline(k.pipeline));
@@ -532,7 +558,7 @@ impl Gpu {
             }
         }
         r.barrier(all, sees);
-        let (counts, list) = (r.counts, r.list);
+        let (counts, list, places) = (r.counts, r.list, r.places);
         let (mut kept, mut held) = (vec![], vec![]);
         for act in acts {
             match act {
@@ -543,13 +569,13 @@ impl Gpu {
                 _ => {}
             }
         }
-        Some(Reel { list, counts, _kept: kept, _copied: held })
+        Some(Reel { list, places, counts, _kept: kept, _copied: held })
     }
 
     /// At this point of `encoder` the GPU runs `reel`, its commands recorded here anew.
     pub fn play(&self, encoder: &mut wgpu::CommandEncoder, reel: &Reel) {
         // Safety: the reel keeps what its commands name, and the encoder is this thread's.
-        self.record(encoder, |raw, commands| unsafe { give(raw, commands, &reel.list) });
+        self.record(encoder, |raw, commands| unsafe { give(raw, commands, &reel.list, &reel.places) });
     }
 }
 

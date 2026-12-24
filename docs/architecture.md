@@ -103,7 +103,8 @@ gives it (`engine/src/qwen4/step.rs`, `step_inner`). Without the head a pass is 
   read from buffers. So the engine keeps them as a list of the driver's own commands, made at the second run of a length, and
   a thread records the list anew into one of wgpu's command buffers while the run before it is computed (`engine/src/reel.rs`,
   `qwen4/reels.rs`): some 0.2 ms for the 3 ms that wgpu's checks of every kernel took. A run is one submission whatever its
-  length. The engine's own barriers also let kernels run beside each other that need nothing of each other: a layer's shared
+  length. The engine's own barriers name the buffers they are for, so that the card's second-level cache keeps what the last
+  kernel wrote, and let kernels run beside each other that need nothing of each other: a layer's shared
   expert beside its picks and its VRAM experts. From 8 positions on such a run computes its VRAM experts by expert, each one's
   weights read once for all the positions that picked it (`qwen4/run_experts.rs`, on AMD's cards for the K-quant files; below
   that, and through wgpu, a (position, pick) at a time): a kernel lists which picks share an expert and writes how many

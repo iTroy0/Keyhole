@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### The engine (`engine/`)
+
+- **Replies are written a little faster on AMD's cards** (0.65% ±0.10% on an RX 7900 GRE, the same bits). Between two steps of a pass the driver
+  no longer empties the card's second-level cache: the engine now names the memory each step has to wait for, where it had named all of it
+  ([results/writing.md](results/writing.md#a-runs-barriers-name-the-buffers-they-are-for-2026-12-24), "A run's barriers name the buffers they are for").
+
 ## 0.1.26 (2026-12-24)
 
 ### The engine (`engine/`)

@@ -363,7 +363,7 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | The cache warm-up behind the VRAM experts in every run, with recorded commands | measured | lost; beside them it is kept, since 2026-12-24 in every run and by each layer's own wait | 170.47 and 170.35 tok/s for 171.42 and 171.95; beside them 173.64 and 172.97 for 171.74 and 172.44 | 2026-12-22 |
 | A recorded run's kernels put in another order, those that need nothing of each other under one barrier | measured | too small; the shared expert beside the picks and the VRAM experts, one barrier for the hand-off and what follows, is kept since 2026-12-24 | 621 barriers for 632, 5.86 ms up to the picks for 5.89; 561 and 0.94% (±0.07) | 2026-12-22, 2026-12-24 |
 | A read of the first layer's weights behind the draft steps; a made run's first piece in a submission of its own; a read of the next layer's weights only from two or four lacking picks on | measured | no gain | each inside ±0.1% | 2026-12-24 |
-| A recorded run's barriers for the next stage alone | measured | no gain | 5.86 ms for 5.86 | 2026-12-22 |
+| A recorded run's barriers for the next stage alone | measured | no gain, each still over all memory; naming the buffers instead gained 0.65% and is kept since 2026-12-24 | 5.86 ms for 5.86 | 2026-12-22 |
 
 ### A picture's encoder
 
@@ -2688,7 +2688,8 @@ each build against main in turn in one rig job (`results/archive/writing-history
   cache, and behind the hand-off they made the experts' part 3.41 ms for 3.29. The kernels go in the order they are
   given.
 - **A recorded run's barriers for the next stage alone** (measured, 2026-12-22). A barrier for kernels where a kernel
-  follows, and for copies where a copy does, in place of one for both: 5.86 ms for 5.86. What a barrier costs is the
+  follows, and for copies where a copy does, in place of one for both: 5.86 ms for 5.86. (Each was still over all memory, at which
+  AMD's driver empties the second-level cache whatever stage it is for: [results/writing.md](../results/writing.md#a-runs-barriers-name-the-buffers-they-are-for-2026-12-24).) What a barrier costs is the
   wait: one before every kernel, 824 for 621, took 6.15 ms up to the picks for 5.86 and 3.46 for 3.30 in the experts,
   some 2.2 us a barrier.
 - **Small changes to a written run's commands and experts** (measured or priced, 2026-12-24, UD-IQ4_XS on an RX 7900 GRE, each

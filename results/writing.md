@@ -10,6 +10,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - RAM gives the CPU 63 GB/s from two threads on, and that sets the pace of the experts VRAM does not hold ([RAM's rate](#the-rams-rate-63-gbs-whatever-reads-it)). They are few in a short reply and more in a long chat.
 - Deep in a chat of 113,000 tokens UD-IQ4_XS writes 301.4 and 300.1 tok/s for release 0.1.24's 289.4: a long run's commands are made by a thread of their own, and moves are packed while the CPU has nothing else to do ([how](#a-long-runs-commands-the-moves-gaps-and-a-draft-step-without-its-checks-2026-12-22)).
 - A pass's commands go to the driver past wgpu's recording, recorded anew for every pass, kernels that need nothing of each other run beside each other, and the layers that wait for the CPU read the next one's weights into the card's cache: together some 4% a pass ([how](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)). Recorded once and played again the commands had the GPU reset in long chats ([the resets](#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22)).
+- A run's barriers name the buffers they are for: over all memory, each had AMD's driver empty the card's second-level cache, 0.65% of a pass ([how](#a-runs-barriers-name-the-buffers-they-are-for-2026-12-24)).
 - A pass copies up to 15 tokens out of the context, and from 8 positions on computes VRAM's experts by expert: a file is written again at 563 tok/s for release 0.1.25's 437 ([passes of up to 16](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24)).
 - The kernels take shapes by the card's maker, every shape with the same bits ([a step's](#a-written-tokens-kernels-in-shapes-of-their-own-2026-12-18), [the experts'](#a-steps-vram-experts)).
 - Another number of experts in VRAM is another text, so compare speeds on the same text or at the same passes ([why](#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22)).
@@ -1416,6 +1417,40 @@ again from one recording had it reset after 400 to 4,702 passes at that depth.
   `engine tune` chooses no shape for runs of 9 to 16.
 - Linux, the 8-bit files' and Flash-Next's speeds; a file whose experts are in Q8_0 or IQ4_NL keeps them by position.
 - What else waits in a pass of 16: the GPU is idle for 2.9 ms of its 26.5, the CPU computing the eight picks a layer that VRAM lacks.
+
+### A run's barriers name the buffers they are for (2026-12-24)
+
+**Status:** On for every card. The same bits; 0.65% (±0.10%) more written on an RX 7900 GRE.
+
+A written run is some 900 kernels and copies with some 550 barriers between them ([above](#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24), change 1).
+Each of those was one over all memory, a `VkMemoryBarrier`. AMD's Radeon GPU Profiler (2.7.1, 1,600 kernels of a written reply captured with the
+suite's `RadeonDeveloperPanelCLI`, driver 32.0.32031.5009) showed what the driver makes of such a barrier: it writes the card's second-level
+cache back and empties it, beside the smaller caches that every barrier empties. So every kernel read its descriptors, its few numbers and what
+the kernel before it had just written from behind that cache. wgpu's barriers name their buffers, and the second-level cache stays.
+
+A barrier now names the places that were written since the last one (`engine/src/reel.rs`, `Raw::Over`), which the engine knows by buffer and byte,
+and a kernel whose number of workgroups a buffer holds has the barrier that covers those words serve the stage that reads them too.
+`KEYHOLE_RAW_BARRIERS=all`: over all memory, as before.
+
+| of the captured writing | over all memory | by buffer |
+|---|---:|---:|
+| barriers | 928 | 862 |
+| that emptied the second-level cache | 784 | 180 |
+| that wrote it back | 826 | 222 |
+
+What is left are the hand-offs to the CPU, which has to see what the kernels wrote, and the first and the last barrier of a run.
+
+**What it is worth.** Both ways in turn, every 16 passes inside the same replies (a measuring build; four drawn replies of 1,500 tokens in a chat of 17,649 to
+19,199, UD-IQ4_XS as the app starts it at a context of 262,144, 5,868 experts in VRAM, once with the one way first and once with the other), the same pass
+of the same text held against itself: 1,009 pairs, 88 µs (±13) less a pass of 13.58 ms. Up to the picks 94 µs less, the experts 24; by the
+run's length 79, 80, 53, 75 and 256 µs for 1, 2 to 3, 4 to 5, 6 to 8 and 16 positions.
+
+A capture is not a speed: it slows the engine, and the card runs at other clocks meanwhile. The speeds here are the engine's own.
+
+**The bits.** A barrier computes nothing. `node check.mjs engine` prints its hashes, and every gate (`node check.mjs gates`).
+
+**Not checked:** another card; Linux, whose driver may treat the two alike. A prompt's pieces go through wgpu but for a few barriers of the engine's own, and
+barriers are 0.12% of a long read's time (a capture of 40,960 tokens read), so nothing was changed there.
 
 ## The GPU's part of a written token, kernel by kernel
 
