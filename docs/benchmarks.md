@@ -169,8 +169,8 @@ processor's cores were set to Linux's `performance` governor, the same PC wrote 
 
 The Radeon 740M is the smallest GPU in the table: by AMD's specifications 4 compute units, where the 890M has 16 and the RX 7900 GRE 80.
 It wrote a pass in some 470 ms, and the GPU's work took 90% of a written token's time. Its tokens a pass do not compare with the other rows': 8.72 is more than the 8 that a pass of the
-drafting head's own drafts writes at most, so part of that reply was copied out of its own context. The same PC without a drafting head
-wrote 5.5 tokens a second with a file of its owner's ([issue #36](https://github.com/iTroy0/Keyhole/issues/36)).
+drafting head's own drafts writes at most, so part of that reply was copied out of its own context. With a file of its owner's the same PC
+wrote 5.5 tokens a second without a drafting head and 15.1 with one ([issue #36](https://github.com/iTroy0/Keyhole/issues/36), whose text now has the second run).
 
 On Linux, an RX 9070 XT beside a Ryzen 9 5900X (Zen 3, DDR4-3200, PCIe 3.0) wrote as fast as the reference PC on 0.1.19
 (274.1 tokens a second for 274.42), read the code prompt 3% slower and the pieces of 300 19% faster, with 181 more experts in VRAM. On
