@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.26 (2026-12-24)
 
 ### The engine (`engine/`)
 
@@ -11,12 +11,12 @@
   freezes or resets on it: `KEYHOLE_RAW_RUNS=0`, in Settings, "Further switches");
   where a layer waits for the processor's experts the GPU reads the next layer's weights into its cache, on any card whose
   cache is worth it; and a pass copies up to 15 tokens that the chat already holds, where 7 were the most.
-- **Prompts are read faster, a chat's reads some 8% in a context of 262,144 tokens and some 4% in one of up to 131,072** ([results/reading.md](results/reading.md#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24), "A
+- **Long prompts are read faster, and in a context of 262,144 tokens a chat's reads too, some 8%** ([results/reading.md](results/reading.md#a-weight-decoded-once-for-64-positions-a-pieces-experts-in-the-submission-before-them-and-small-rests-as-written-runs-2026-12-24), "A
   weight decoded once for 64 positions"). On UD-IQ4_XS and an RX 7900 GRE as the app starts the engine, in the larger context: 40,000 tokens in 17.5 s
-  for 19.0 with 0.1.25, 100,000 in 44 s for 47, and what a chat reads between replies, 43 to 3,000 tokens, 5 to 9% sooner. The same
-  bits. The graphics card unpacks each weight of a long prompt once for 64 tokens, where it did for every 16, on the RX 7700 XT
-  to the RX 7900 XTX; it is given its work in fewer portions, on every card; it no longer stands still while a long prompt's numbers cross to the
-  processor, which every card gains from; and a read's last few tokens go the way written ones do. Past 131,072 tokens of context, where the
+  for 19.0 with 0.1.25, 100,000 in 44 s for 47, and what a chat reads between replies, 43 to 3,000 tokens, 5 to 9% sooner. In a context of up to 131,072 the gain is a long prompt's: 100,000 tokens some 4% sooner, while
+  16,384 tokens and pieces of 300 took as long as with 0.1.25. The same bits. The graphics card unpacks each weight of a long prompt once for 64 tokens, where it did for every 16, on the RX 7700 XT
+  to the RX 7900 XTX. Every card, measured on the RX 7900 GRE alone, is given its work in fewer portions, no longer stands still while a
+  long prompt's numbers cross to the processor, and reads a prompt's last few tokens the way it writes. Past 131,072 tokens of context, where the
   model's memory of a chat is held in 16 bits, a long read's attention takes half its time on the RX 7700 XT to the RX 7900 XTX on
   Windows ([how](results/reading.md#a-long-reads-attention-with-keys-in-16-bits-2026-12-24)).
   An RX 9000 card takes the first with `KEYHOLE_SHARED=1` (Settings, "Further switches"), unmeasured.

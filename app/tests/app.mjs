@@ -95,9 +95,16 @@ try {
     // The stream itself: on Linux a blank line follows what the page is told, a moment later (host/tell.mjs: its window
     // holds an event's end back until more comes), and web/state.js passes over it; on Windows there are events alone.
     const told = await new Promise((done, failed) => http.get(host.url + "/api/events", { headers: { authorization: `Bearer ${host.token}` } }, res => {
+        // 300 ms from the first whole line on, however long a busy PC takes to send it.
         let said = "";
-        res.setEncoding("utf8").on("data", piece => (said += piece));
-        setTimeout(() => { res.destroy(); done(said.split("\n").slice(0, -1)); }, 300);
+        const waits = setTimeout(() => failed(new Error("no event in 30 s")), 30000);
+        res.setEncoding("utf8").on("data", piece => {
+            const first = !said.includes("\n");
+            said += piece;
+            if (!first || !said.includes("\n")) return;
+            clearTimeout(waits);
+            setTimeout(() => { res.destroy(); done(said.split("\n").slice(0, -1)); }, 300);
+        });
     }).on("error", failed));
     assert.deepStrictEqual([JSON.parse(told[0]).type, told.includes("")], ["state", !WINDOWS]);
 

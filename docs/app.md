@@ -264,7 +264,7 @@ start. A measurement stopped (its Stop, the window closed, a restart) asks its e
 app's own engine is asked, and ends it 3 s later only if it is still there; if the host itself is gone, the engine does
 not run on and the rig is freed at once (`app/engine/watch.mjs`). About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
 seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
-says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.25's, the README's:
+says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.26's, the README's:
 [benchmarks.md](benchmarks.md), "Other PCs"), with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this

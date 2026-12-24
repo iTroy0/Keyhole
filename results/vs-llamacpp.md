@@ -6,7 +6,7 @@ Keyhole and llama.cpp on the same PC, files and prompts, and each release's own 
 
 Where a section further down says otherwise, this list is the later word. What was replaced or did not pay is in the [history](archive/vs-llamacpp-history.md).
 
-- On UD-IQ4_XS release 0.1.25 writes 296.45 tok/s where llama.cpp b13358's best placement writes 54.98, 5.4 times as fast, and reads 100,000 tokens 11.2 times as fast ([each release](#each-release-on-its-day), [llama.cpp](#llamacpp-b13358-2026-12-16)).
+- On UD-IQ4_XS release 0.1.26 writes 308.86 tok/s where llama.cpp b13358's best placement writes 54.98, 5.6 times as fast, and reads 100,000 tokens 11.6 times as fast ([each release](#each-release-on-its-day), [llama.cpp](#llamacpp-b13358-2026-12-16)).
 - llama.cpp's own drafting wrote slower there than none ([its drafts](#llamacpp-b13358-2026-12-16)).
 - Compare releases in one sitting, in both orders: two runs of one engine differ by 1 to 7%.
 
@@ -22,6 +22,11 @@ pass, the experts in VRAM and the prompt are the faster writing run's. The rows 
 
 | Release | Date | File | Written | Tokens a pass | Experts in VRAM | The code prompt | Pieces of 150 | Pieces of 300 | 16,384 tokens | 100,000 tokens |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.1.26 | 2026-12-24 | UD-IQ4_XS | 308.86, 305.90 | 4.22 | 6,577 | 983.40 | 1,215.67 | 1,407.73, 1,510.93 | 2,033.46, 2,082.90 | 2,276.36 |
+| 0.1.26 | 2026-12-24 | UD-Q4_K_XL | 315.68, 317.99 | 5.62 | 5,200 | 929.21 | 1,084.89 | 1,282.61 | 2,123.79 | 2,084.03 |
+| 0.1.26 | 2026-12-24 | UD-Q5_K_M | 272.19, 270.34 | 6.73 | 4,736 | 808.13 | 1,095.77 | 1,345.80 | 1,993.62 | 1,987.08 |
+| 0.1.26 | 2026-12-24 | UD-Q6_K_XL | 223.71, 224.88 | 5.96 | 4,152 | 780.66 | 953.35 | 1,170.04 | 2,002.93 | 1,910.09 |
+| 0.1.25, beside 0.1.26 | 2026-12-24 | UD-IQ4_XS | 293.45, 293.11 | 4.21 | 6,415 | 1,000.16 | – | 1,465.51, 1,463.76 | 2,074.17, 2,090.77 | – |
 | 0.1.25 | 2026-12-23 | UD-IQ4_XS | 296.26, 296.45 | 4.22 | 6,554 | 881.09 | 1,267.94, 1,233.73 | 1,527.63, 1,527.41 | 2,034.34, 1,964.23 | 2,166.06, 2,195.43 |
 | 0.1.25 | 2026-12-23 | UD-Q4_K_XL | 279.26, 281.78 | 4.69 | 5,188 | 1,093.71 | 1,054.86 | 1,254.38 | 2,107.97, 2,102.21 | 2,000.05 |
 | 0.1.25 | 2026-12-23 | UD-Q5_K_M | 249.54, 249.16 | 5.57 | 4,725 | 850.80 | 1,075.39 | 1,322.42 | 1,921.15, 1,911.18 | 1,895.07 |

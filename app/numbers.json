@@ -2,13 +2,13 @@
     "about": "The reference PC's numbers: app/release/measure.mjs writes them at a release, docs/numbers.mjs puts them into the README and the documents, and the app compares with them (app/bench.mjs). Tokens a second; writing: the code reply; prompt: its 1,354 tokens; p150 and tool: 1,200 tokens in pieces of 150 and 300; long: 16,384 tokens; deep: 100,000; vram and longVram: the experts in VRAM at the writing and at the long read.",
     "pc": "Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5, Windows 11",
     "keyhole": {
-        "version": "0.1.25",
-        "date": "2026-12-23",
+        "version": "0.1.26",
+        "date": "2026-12-24",
         "files": {
-            "qwen4-35b-iq4xs": { "name": "UD-IQ4_XS", "writing": 296.45, "pass": 4.22, "prompt": 881.09, "vram": 6554, "p150": 1267.94, "tool": 1527.63, "long": 2034.34, "longVram": 6337, "deep": 2195.43 },
-            "qwen4-35b-q4kxl": { "name": "UD-Q4_K_XL", "writing": 281.78, "pass": 4.69, "prompt": 1093.71, "vram": 5188, "p150": 1054.86, "tool": 1254.38, "long": 2107.97, "longVram": 5030, "deep": 2000.05 },
-            "qwen4-35b-q5km": { "name": "UD-Q5_K_M", "writing": 249.54, "pass": 5.57, "prompt": 850.8, "vram": 4725, "p150": 1075.39, "tool": 1322.42, "long": 1921.15, "longVram": 4579, "deep": 1895.07 },
-            "qwen4-35b-q6kxl": { "name": "UD-Q6_K_XL", "writing": 215.53, "pass": 5.2, "prompt": 866.46, "vram": 4163, "p150": 950.84, "tool": 1202.83, "long": 1950.22, "longVram": 4033, "deep": 1831.3 }
+            "qwen4-35b-iq4xs": { "name": "UD-IQ4_XS", "writing": 308.86, "pass": 4.22, "prompt": 983.4, "vram": 6577, "p150": 1215.67, "tool": 1510.93, "long": 2082.9, "longVram": 6360, "deep": 2276.36 },
+            "qwen4-35b-q4kxl": { "name": "UD-Q4_K_XL", "writing": 317.99, "pass": 5.62, "prompt": 929.21, "vram": 5200, "p150": 1084.89, "tool": 1282.61, "long": 2123.79, "longVram": 5051, "deep": 2084.03 },
+            "qwen4-35b-q5km": { "name": "UD-Q5_K_M", "writing": 272.19, "pass": 6.73, "prompt": 808.13, "vram": 4736, "p150": 1095.77, "tool": 1345.8, "long": 1993.62, "longVram": 4591, "deep": 1987.08 },
+            "qwen4-35b-q6kxl": { "name": "UD-Q6_K_XL", "writing": 224.88, "pass": 5.96, "prompt": 780.66, "vram": 4152, "p150": 953.35, "tool": 1170.04, "long": 2002.93, "longVram": 4021, "deep": 1910.09 }
         }
     },
     "llamacpp": {

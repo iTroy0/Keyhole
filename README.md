@@ -20,8 +20,8 @@
 </div>
 
 Keyhole is an inference engine, written from scratch in Rust, for mixture-of-experts models bigger than the GPU. On a
-16 GB Radeon with 32 GB of RAM it writes **296 tok/s** on Qwen4-35B-A3B and runs the 125-billion-weight
-Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.4 and 9.7 times llama.cpp's writing speed on the same PC. Its
+16 GB Radeon with 32 GB of RAM it writes **309 tok/s** on Qwen4-35B-A3B and runs the 125-billion-weight
+Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.6 and 9.7 times llama.cpp's writing speed on the same PC. Its
 app downloads the model, starts the engine and lets the model work in your folder.
 
 - **Exact.** In the gates every expert pick matches a 32-bit reference of the model, at a KL of about 1e-9; drafting
@@ -31,17 +31,17 @@ app downloads the model, starts the engine and lets the model work in your folde
 
 ## Benchmarks
 
-One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same files: Keyhole 0.1.25 answering a
+One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same files: Keyhole 0.1.26 answering a
 1,354-token code prompt (Flash-Next: 0.1.15), against llama.cpp b13358 on Vulkan at its best placement. Tokens a second:
 
 | | Keyhole | llama.cpp | |
 |---|---:|---:|---:|
-| **Qwen4-35B-A3B**, writing: UD-IQ4_XS (32 GB) | **296.5** | 55.0 | **5.4x** |
-| UD-Q4_K_XL (36 GB) | **281.8** | 43.9 | **6.4x** |
-| UD-Q5_K_M (42 GB) | **249.5** | 36.8 | **6.8x** |
-| UD-Q6_K_XL (52 GB) | **215.5** | 34.3 | **6.3x** |
-| Reading a 100,000-token prompt, UD-IQ4_XS | **2,195** | 196.8 | **11.2x** |
-| Reading a tool's result, 150 to 300 tokens at a time, the four files | **951 to 1,528** | 139 to 442 | **2.8 to 7.2x** |
+| **Qwen4-35B-A3B**, writing: UD-IQ4_XS (32 GB) | **308.9** | 55.0 | **5.6x** |
+| UD-Q4_K_XL (36 GB) | **318.0** | 43.9 | **7.2x** |
+| UD-Q5_K_M (42 GB) | **272.2** | 36.8 | **7.4x** |
+| UD-Q6_K_XL (52 GB) | **224.9** | 34.3 | **6.5x** |
+| Reading a 100,000-token prompt, UD-IQ4_XS | **2,276** | 196.8 | **11.6x** |
+| Reading a tool's result, 150 to 300 tokens at a time, the four files | **953 to 1,511** | 139 to 442 | **2.9 to 7.0x** |
 | **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **52.3** | 5.4 | **9.7x** |
 | Writing, exact mode | **29.6** | 5.4 | **5.5x** |
 | Reading the prompt | **196 to 198** | 17.6 | **11x** |
@@ -106,7 +106,7 @@ Qwen4-35B-A3B uses 8 of 256 in each of its 40 layers. Keyhole keeps the ones use
 
 ![One layer, two compute paths: the Rust host loads the GGUF files and schedules the work; the GPU computes the experts in VRAM, the CPU those in locked RAM, and the CPU returns its sum to the GPU before the next layer](assets/diagrams/architecture.svg)
 
-- **Each expert where it pays.** VRAM holds the 6,554 most used of the 10,240 experts in the benchmark above, locked
+- **Each expert where it pays.** VRAM holds the 6,577 most used of the 10,240 experts in the benchmark above, locked
   RAM the rest, so no token waits for an expert from the drive. Experts trade places as the conversation moves on.
 - **GPU and CPU at once.** The CPU computes RAM's experts in place, with AVX-512 or AVX2, while the GPU computes its
   own.
