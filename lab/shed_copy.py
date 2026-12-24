@@ -258,7 +258,7 @@ def main(engine, model, warm, *flags):
             # The server's line for a turn whose call it held back (engine/src/server/generate.rs): the trial's
             # request is the server's msg_N (a count is not numbered).
             time.sleep(0.2)
-            turns = [line for line in log if line.startswith(f"msg_{trials}: ") and "held the server's mark" in line]
+            turns = [line for line in log if re.match(rf"msg_(?:\d{{5}}0*)?{trials}: ", line) and "held the server's mark" in line]
             held += len(turns)
             print(f"  trial {trials}: {stop}, {usage.get('output_tokens')} tokens ({thinking} characters of thinking) in {time.time() - t:.1f} s; {said}"
                   + "".join(f"; the server held back a turn: {line.split(': ', 1)[1]}" for line in turns), flush=True)

@@ -53,7 +53,8 @@
 //! kept (`msg_N: the system text and the tools end at token T, ...`). It is one of the engine's eight, and
 //! the edge's (below) another.
 //!
-//! The log (what `serve` writes to stderr) has one line of record a request, `msg_N: ... prompt tokens, ...
+//! The log (what `serve` writes to stderr) names each request by the id its answer has (`request_id`: N's last five digits
+//! count the requests since the start) and has one line of record a request, `msg_N: ... prompt tokens, ...
 //! kept, ... run in ... s; ... written in ... s; finish_reason ...`, and while a request is served lines that
 //! begin with `now`: what is read (`now msg_N: reading R of P prompt tokens`, then `read D of R in S s` after
 //! each piece of the prompt) and how far the reply is (`written W in S s`, about once a second). Counts and
@@ -133,8 +134,9 @@
 //! with the vision part (`MOST_PICTURES`), each of which would be decoded; the refusal says so.
 //!
 //! Choices of this server: tool_choice "none" declares no tools to the model (llama.cpp declares them and
-//! drops the calls the model then makes), and a call the model writes all the same ends the reply;
-//! "required" and a named function are taken as "auto". Temperature, top_p and top_k not given are the
+//! drops the calls the model then makes), and a call the model writes all the same ends the reply; with
+//! "required" or a named function the server writes the call's opening in the model's place, once its thinking is over
+//! (`request::opening`). The texts of `stop` end the answer (stops.rs). Temperature, top_p and top_k not given are the
 //! model file's (`general.sampling.*`: Qwen3.8-Flash-Next's 1, 0.95 and 20), and with KEYHOLE_SAMPLING=model they are
 //! the model file's whatever a request gives (`request::model_sampling`: a client that asks for nearly the most likely
 //! token makes a thinking model repeat itself),
@@ -149,8 +151,10 @@
 //! conversation of the context could hold is refused as the parser reaches the bound (`request::most_values`), and a
 //! conversation of more text than a prompt of the context could hold before it is tokenized (`Tokenizer::bound`). A call
 //! whose arguments are not a JSON object is a call with no parameters (`qwen::template`, `parameters`). An error of the
-//! engine in the middle of a reply ends it in the API's words, and the context is forgotten (`Server::failed`). Not
-//! understood: `n`, `stop`, `response_format`, `logprobs`, parts of content that are neither text nor pictures, and a
+//! engine in the middle of a reply ends it in the API's words, and the context is forgotten (`Server::failed`). An answer
+//! wanted as JSON is asked of the model in the system text, and not enforced (`request::ask_for_json`); what the engine
+//! cannot give is refused by its field's name (`request::cannot`), and what a request is answered without is named in the
+//! log (`request::left_out`). Not understood: parts of content that are neither text nor pictures, and a
 //! conversation that ends with an assistant message (llama.cpp continues that message; here it is a finished message
 //! like any other).
 //!
@@ -211,13 +215,15 @@
 
 use crate::gguf::Gguf;
 use crate::json::{object, Json};
-use crate::qwen4::Qwen4;
+#[cfg(not(test))]
+use crate::qwen4::Qwen4 as Model;
 use crate::tokenizer::Tokenizer;
-use std::io::{self, Write};
-use std::net::TcpStream;
+use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod ahead;
 pub mod conversation;
 mod door;
 mod format;
@@ -229,9 +235,13 @@ mod pictures;
 mod repeats;
 mod request;
 mod saved;
+#[cfg(test)]
+mod scripted;
 mod shed;
+mod stops;
 #[cfg(test)]
 mod tests;
+mod wire;
 
 pub use door::Door;
 pub use format::{not_served, Format};
@@ -239,15 +249,18 @@ pub use pictures::{picture_costs, PICTURE_TOKENS};
 pub use request::{model_sampling, prompt, prompt_seen, sampling, Own};
 pub use shed::{Cut, Rendered, Shed, WHOLE, WHOLE_TOKENS};
 use door::{Next, To};
-use http::{error, event, reply};
+use http::reply;
 use pictures::{Eyes, Look};
 use repeats::Turn;
 use request::{request, Render, Request};
 use shed::Edge;
+use wire::{Client, Refusal};
+#[cfg(test)]
+use scripted::Model; // a model that writes what a test says, in the place of the engine's
 
 pub struct Server {
-    m: Qwen4,
-    tok: Tokenizer,
+    m: Model,
+    tok: Arc<Tokenizer>, // the door's too, for the requests that wait (`Reads`)
     format: Format,
     sampling: (f64, f64, Option<usize>), // temperature, top_p and top_k when a request gives none: the file's
     model_sampling: bool, // KEYHOLE_SAMPLING=model: the file's whatever a request gives (`request::model_sampling`)
@@ -285,6 +298,19 @@ fn drawn() -> u32 {
     h.finish() as u32
 }
 
+/// The id of the `served`-th request since the engine's start, by `api`, the same in its answer and in the log: `msg_N` or
+/// `chatcmpl-N`, where the last five digits of N count the requests and those before them are of `start`, the number drawn
+/// at the engine's start. They were the count alone, which begins again at 1 with every start: a program that knows a
+/// reply by its id takes the first reply after a start for the first of the conversation, and Claude Code puts two replies
+/// of one id together as one (results/clients.md).
+pub(super) fn request_id(api: Api, start: u32, served: usize) -> String {
+    let kind = match api {
+        Api::Chat => "chatcmpl-",
+        Api::Messages => "msg_",
+    };
+    format!("{kind}{}", (10_000 + start as u64 % 90_000) * 100_000 + served as u64)
+}
+
 /// The id of the `k`-th call of the reply to the `served`-th request, by `api`: `call_...` as OpenAI's API names a call,
 /// `toolu_...` as Anthropic's does, with `start`, the number drawn at the engine's start. The requests are counted from 1
 /// at every start, and before the number the ids began again with them: a conversation that went on after a start held
@@ -296,26 +322,6 @@ pub(super) fn call_id(api: Api, start: u32, served: usize, k: usize) -> String {
         Api::Messages => "toolu",
     };
     format!("{kind}_{start:08x}_{served}_{k}")
-}
-
-/// The end of a reply that failed (`Server::failed`), with `message`, in the words of `api`: a stream gets an error event
-/// and its end (chat completions: `data: {"error": ...}` and `data: [DONE]`; the Messages API: `event: error`, as that
-/// API ends a stream that fails), and a request that does not stream a 500 with the error.
-pub(super) fn failure(s: &TcpStream, api: Api, stream: bool, message: &str) -> io::Result<()> {
-    let anthropic = || object([("type", "error".into()), ("error", object([("type", "api_error".into()), ("message", message.into())]))]);
-    match (api, stream) {
-        (Api::Chat, true) => {
-            event(s, &error(message, "server_error", None))?;
-            event(s, "[DONE]")?;
-            (&mut &*s).write_all(b"0\r\n\r\n")
-        }
-        (Api::Chat, false) => reply(s, 500, &error(message, "server_error", None)),
-        (Api::Messages, true) => {
-            messages::send(s, &anthropic())?;
-            (&mut &*s).write_all(b"0\r\n\r\n")
-        }
-        (Api::Messages, false) => reply(s, 500, &anthropic().to_string()),
-    }
 }
 
 /// A request's moments, for the line of its parts that the server prints with KEYHOLE_TIMES after its stream's
@@ -355,24 +361,23 @@ impl Moments {
 }
 
 impl Server {
-    pub fn new(m: Qwen4, g: &Gguf, format: Format, name: String) -> Server {
+    pub fn new(m: Model, g: &Gguf, format: Format, name: String) -> Server {
         // A render tokenizes no more text than a prompt of the context could hold (`Tokenizer::bound`).
         let mut tok = Tokenizer::new(g);
         tok.bound(m.ctx);
-        Server { m, tok, format, sampling: sampling(g), model_sampling: model_sampling(), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, start: drawn(), moments: Moments::default(), parked: vec![], live: None, shelf: None, shelves: None, files: vec![] }
+        Server { m, tok: Arc::new(tok), format, sampling: sampling(g), model_sampling: model_sampling(), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, start: drawn(), moments: Moments::default(), parked: vec![], live: None, shelf: None, shelves: None, files: vec![] }
     }
 
-    /// The engine failed while it wrote the reply to `id`, of `api`, streamed or not (a read of the drive, the GPU, a
-    /// parked conversation taken back: `Server::generate`'s errors). The client is told so in its API's words (`failure`),
-    /// and the server forgets what its context holds, which the failure may have left otherwise than the server counts
+    /// The engine failed while it wrote the reply to `id` (a read of the drive, the GPU, a parked conversation taken back:
+    /// `Server::generate`'s errors). The client is told so in its API's words (`Client::refuse`), and the server forgets what its context holds, which the failure may have left otherwise than the server counts
     /// it: the next request is read whole. Before, the error ended the request where it stood: a stream stopped in the
     /// middle of its events with no end, and a request that does not stream had no answer at all, so a client saw a
     /// broken connection, and some sent the same request again into the same error.
-    pub(super) fn failed(&mut self, s: &TcpStream, id: &str, api: Api, stream: bool, e: io::Error) -> io::Result<()> {
+    fn failed(&mut self, client: &Client, id: &str, e: io::Error) -> io::Result<()> {
         eprintln!("{id}: the engine failed while it wrote the reply ({e}); the client is told so, and the context is forgotten: the next request is read whole");
         (self.held.clear(), self.pictured.clear(), self.turns.clear());
         self.claim(None);
-        failure(s, api, stream, &format!("the engine failed while it wrote the reply: {e}"))
+        client.refuse(&Refusal::new(500, format!("the engine failed while it wrote the reply: {e}")))
     }
 
     /// What /v1/models says, under `keyhole`, of the files the model came from (serve.rs): the model's, the n-gram
@@ -383,7 +388,7 @@ impl Server {
 
     /// A request read under the server's rule for shedding and what it remembers of the conversation it holds
     /// (`request`, `rendered`); the model's own turns are those the context holds.
-    fn read(&self, body: &Json, prompt: Render) -> Result<Request, String> {
+    fn read(&self, body: &Json, prompt: Render) -> Result<Request, Refusal> {
         request(&self.tok, self.format, self.sampling, self.model_sampling, self.m.vocab, body, prompt, &mut |before, m| self.own_turn(before, m), (self.shed, self.edge))
     }
 
@@ -420,6 +425,7 @@ impl Server {
             eprintln!("  other devices of the network: the same under this PC's address there, port {}, with the key of KEYHOLE_LAN_KEY as the API key", door.at.port());
         }
         self.park_said();
+        door.reads(ahead::Reads { tok: self.tok.clone(), format: self.format, sampling: self.sampling, model_sampling: self.model_sampling, vocab: self.m.vocab, ctx: self.m.ctx, sheds: self.shed.is_some() });
         door.loaded(self.models(), self.m.tune.word());
         let mut idle = false; // the context's chat was saved, or found saved, since the last request
         loop {
@@ -427,7 +433,7 @@ impl Server {
             let asked = match self.shelf.is_some() {
                 false => door.next(),
                 true => match door.next_within((!idle).then_some(saved::IDLE)) {
-                    Next::Asked(asked) => Some(asked),
+                    Next::Asked(asked) => asked,
                     Next::Idle => {
                         let said = self.save(&|| door.waits());
                         idle = !door.waits();
@@ -440,17 +446,16 @@ impl Server {
                         std::thread::sleep(Duration::from_secs(60)); // the watcher ends the process
                         return Ok(());
                     }
-                    Next::Closed => None,
                 },
             };
-            let Some(asked) = asked else { break };
             idle = false;
             self.moments.accepted = Some(self.moments.ended.map_or(asked.taken, |ended| ended.max(asked.taken)));
             self.moments.handled = Some(Instant::now());
+            let client = asked.client();
             let answered = match asked.to {
-                To::Chat => self.chat(&asked.s, &asked.body),
-                To::Messages => self.messages(&asked.s, &asked.body),
-                To::Count => self.count_tokens(&asked.s, &asked.body),
+                To::Chat => self.chat(&client, &asked.body),
+                To::Messages => self.messages(&client, &asked.body),
+                To::Count => self.count_tokens(&client, &asked.body),
                 To::Forget => {
                     let (status, said) = self.forget(&asked.body);
                     reply(&asked.s, status, &said)
@@ -466,7 +471,6 @@ impl Server {
             drop(asked);
             self.moments.ended = Some(Instant::now());
         }
-        Ok(())
     }
 
     /// The answer to GET /v1/models, the same for as long as the model is served.
@@ -486,11 +490,16 @@ impl Server {
             ("object", "model".into()),
             ("created", 0usize.into()),
             ("owned_by", "keyhole".into()),
+            // The same as Anthropic's API names them.
+            ("type", "model".into()),
+            ("display_name", self.name.as_str().into()),
+            ("created_at", "1970-01-01T00:00:00Z".into()),
             ("context_length", ctx.into()),
             ("context_window", ctx.into()),
             ("max_model_len", ctx.into()),
             ("keyhole", own),
         ]);
-        object([("object", "list".into()), ("data", Json::Array(vec![model]))]).to_string()
+        let (first, last) = (self.name.as_str().into(), self.name.as_str().into());
+        object([("object", "list".into()), ("data", Json::Array(vec![model])), ("has_more", Json::Bool(false)), ("first_id", first), ("last_id", last)]).to_string()
     }
 }

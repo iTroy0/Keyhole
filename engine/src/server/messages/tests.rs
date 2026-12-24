@@ -60,6 +60,7 @@ fn the_log_holds_no_text_of_a_refused_request() {
     assert_eq!(Refused::Context { prompt: 9000, asked: Some(4000), ctx: 8192 }.line(), "its prompt of 9000 tokens and the 4000 it asks for do not fit a context of 8192");
     assert_eq!(Refused::Context { prompt: 9000, asked: None, ctx: 8192 }.line(), "its prompt of 9000 tokens does not fit a context of 8192");
     assert_eq!(Refused::Pictures { pictures: 2 }.line(), "its 2 pictures could not be seen");
+    assert_eq!(Refused::Field { name: "logprobs" }.line(), "its field logprobs asks for what the engine does not take");
 }
 
 /// A call whose arguments are no JSON object: a call the reply's limit cut (the server's own finish_reason "length"),
@@ -147,6 +148,14 @@ fn a_picture_does_not_end_the_session() {
     let text = String::from_utf8_lossy(&crate::gguf::bytes(&vocab, &ids)).into_owned();
     assert_eq!(text.matches("an attachment was here that this engine cannot read").count(), 2, "{text}");
     assert!(text.contains("Sum it up.") && !text.contains("redacted"), "{text}");
+    // One that holds its text is that text under its title: a document of text, one of blocks, and a search's result.
+    let held = Json::parse(r#"{"messages": [{"role": "user", "content": "Find it."}, {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Find", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [{"type": "search_result", "source": "https://a.example", "title": "Lamps", "content": [{"type": "text", "text": "Lit at dusk."}]}]},
+                                     {"type": "document", "title": "Notes", "source": {"type": "text", "media_type": "text/plain", "data": "The tide was high."}},
+                                     {"type": "document", "source": {"type": "content", "content": [{"type": "text", "text": "One."}, {"type": "text", "text": "Two."}]}}]}]}"#).unwrap();
+    let (ids, _) = prompt(&tok, Format::Qwen, &held, &mut |_: &[u32], _: &Message| None).unwrap();
+    let text = String::from_utf8_lossy(&crate::gguf::bytes(&vocab, &ids)).into_owned();
+    assert!(text.contains("Lamps\nLit at dusk.") && text.contains("Notes\nThe tide was high.\nOne.\nTwo.") && !text.contains("an attachment was here"), "{text}");
     // Nor does a message of role system among the messages end a session: an empty one is left out.
     let noted = Json::parse(r#"{"messages": [{"role": "user", "content": "Hello."}, {"role": "system", "content": []}, {"role": "assistant", "content": "Hi."}, {"role": "user", "content": "Still there?"}]}"#).unwrap();
     let (ids, _) = prompt(&tok, Format::Qwen, &noted, &mut |_: &[u32], _: &Message| None).unwrap();
@@ -225,7 +234,7 @@ fn blocks_errors_and_choices() {
     let refused = |text: &str| conversation(&Json::parse(text).unwrap()).err().expect("refused");
     assert!(refused(r#"{"messages": [{"role": "tool", "content": "x"}]}"#).contains("role"));
     assert!(effort(&Json::parse(r#"{"output_config": {"effort": "huge"}}"#).unwrap()).is_err());
-    assert_eq!(refusal("no"), r#"{"type":"error","error":{"type":"invalid_request_error","message":"no"}}"#);
+    assert_eq!(Refusal::new(400, "no").body(Api::Messages).to_string(), r#"{"type":"error","error":{"type":"invalid_request_error","message":"no"}}"#);
 }
 
 #[test]
@@ -284,7 +293,7 @@ fn what_does_not_fit_is_refused_in_the_apis_words() {
 /// sampling temperature 1, top_p 0.95 and top_k 20; `fields` are added to a request of one message.
 fn read_with(tok: &Tokenizer, fields: &str) -> Result<super::super::request::Request, String> {
     let body = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "hi"}}]{fields}}}"#)).unwrap();
-    super::super::request::request(tok, Format::Qwen, (1.0, 0.95, Some(20)), false, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default()))
+    super::super::request::request(tok, Format::Qwen, (1.0, 0.95, Some(20)), false, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default())).map_err(|why| why.message)
 }
 
 /// KEYHOLE_SAMPLING=model: a request is drawn at the model's temperature, top_p and top_k whatever it asks, and what it
@@ -381,17 +390,8 @@ fn reply_whole() {
 
 /// A tokenizer without a model: a token for every byte, and Qwen's special tokens.
 fn bytes_and_tags() -> (Tokenizer, Vec<String>) {
-    bytes_and(&["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<think>", "</think>", "<tool_call>", "</tool_call>", "<|vision_start|>", "<|image_pad|>", "<|vision_end|>"], "qwen35")
-}
-
-/// A tokenizer without a model: a token for every byte and the `special` ones, text cut as `pre` cuts it.
-fn bytes_and(special: &[&str], pre: &str) -> (Tokenizer, Vec<String>) {
-    let mut tokens: Vec<String> = (0..=0x143).map(|c| char::from_u32(c).unwrap().to_string()).collect(); // every character a byte is stored as
-    tokens.extend(special.iter().map(|s| s.to_string()));
-    let token_types = tokens.iter().map(|t| if special.contains(&t.as_str()) { 3 } else { 1 }).collect();
-    let strings = [("tokenizer.ggml.pre".to_string(), pre.to_string())].into();
-    let g = crate::gguf::Gguf { ints: Default::default(), floats: Default::default(), strings, arrays: Default::default(), tokens: tokens.clone(), merges: vec!["a b".into()], token_types, tensors: Default::default(), taken: Default::default(), lora: None, promoted: Default::default(), converted: Default::default() };
-    (Tokenizer::new(&g), tokens)
+    let g = super::super::scripted::head(&super::super::scripted::SPECIAL, "qwen35");
+    (Tokenizer::new(&g), g.tokens.clone())
 }
 
 /// `ids` written, through `reader` into what the reply says (`said`), as `Server::generate` reads them; `end` ends the turn.

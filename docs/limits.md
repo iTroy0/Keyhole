@@ -116,7 +116,8 @@ of this page.
 ## The server
 
 - **One request at a time**, one engine at a time on the PC (`engine/src/server.rs`; the lock of `chat.sh`). The others
-  wait, but for what needs no model: whether the server is up and which model it serves (`engine/src/server/door.rs`). So
+  wait, but for what needs no model: whether the server is up, which model it serves, and what is wrong with a request
+  (`engine/src/server/door.rs`; [other-tools.md](other-tools.md), "One conversation at a time"). So
   a write of a reply that waits 60 s for a client that does not read ends the reply as if the client had gone: it could
   otherwise hold every other one back. A request's head must come within 10 s of its connection and its body within 60 s
   after that (`engine/src/server/http.rs`, `WRITE_WAIT` and `WAITS`).
@@ -139,8 +140,12 @@ of this page.
   at the size the encoder takes until the prompt's pictures are encoded, so a request with more is refused with a
   message that says so (`engine/src/server/pictures.rs`, `MOST_PICTURES`). A context of 262,144 tokens holds 255
   pictures at the cap of 1,024 tokens; smaller pictures could be more.
-- **Not understood:** `n`, `stop`, `response_format`, `logprobs`, and parts of a message that are neither text nor
-  pictures (`engine/src/server.rs`). A conversation that ends with an assistant's message is taken as finished, not
+- **JSON is asked for, not enforced.** A request's `response_format` or `output_config.format` reaches the model as an
+  instruction with the schema; nothing keeps its answer to it, `strict` or not (`engine/src/server/request.rs`,
+  `ask_for_json`).
+- **Not done:** several answers to a request (`n`) and the tokens' probabilities (`logprobs`), which are refused, and files
+  in a message that are neither text nor pictures, a PDF for one, which the model is told of in a line
+  ([other-tools.md](other-tools.md), "What a request may ask"). A conversation that ends with an assistant's message is taken as finished, not
   continued.
 - **One set of sampling values, with thinking on or off.** The model's makers recommend temperature 1.0, top-p 0.95
   and top-k 20 with thinking on, which is what the model file carries and the server uses, and temperature 0.7, top-p

@@ -13,6 +13,9 @@
 - **The RX 7600 and the Radeon 740M to 890M on Windows take the linear attention's delta rule in a form that fits their registers**, with the same bits. AMD's compiler
   kept part of it in memory there, at every token. How much faster it writes is not known, since nobody has measured it on such a card: `KEYHOLE_DELTA_FEW=0` is the form as it
   was, to compare ([results/cards.md](results/cards.md#the-delta-rule-for-chips-with-fewer-registers-2026-12-24), "The delta rule for chips with fewer registers").
+- **The engine started by hand on a K-quant file no longer fails at its first reply** with a drafting head and none of the launchers' switches
+  (`a product's kernel for every length of run`): a run checked in two halves had left out the kernels that serve short and long runs alike. The app
+  and the launch scripts check such a run in one piece (`KEYHOLE_HALVES=0`) and were never affected.
 
 ### The command line (`keyhole-cli`; [docs/other-tools.md](docs/other-tools.md#a-program-that-starts-the-engine-itself))
 
@@ -49,6 +52,37 @@
 - **The Tab key** completes commands, flags and models' names in bash and PowerShell, by the script of `keyhole-cli completion bash` or `powershell`.
 - **From any folder.** `keyhole-cli` works through a link in a folder of the PATH on Linux, and in Windows' cmd by a name in quotes from the PATH, as some
   programs start it; both ended in Node.js's own words.
+
+### For other programs (the engine's server)
+
+- **A program is told that a chat has outgrown the context in words it knows.** Through OpenAI's API the engine said so in a
+  sentence of its own, which Aider's library took for any other bad request. It is OpenAI's own sentence now, with its code
+  and its field, so a program that shortens a chat by itself on OpenAI's servers can do it here too.
+- **A program that waits for another's reply hears so.** The engine serves one request at a time, and one behind a long reply
+  heard nothing until that had ended. A streamed request gets a sign of life while it waits now, what is wrong with a request
+  is said at once, and a program that goes gives up its place, also one that sent more than its request before it went.
+- **The engine's address answers as programs expect one to**: the model by its id (`GET /v1/models/ID`), a HEAD request, and
+  a refusal in Anthropic's own shape where Anthropic's API was asked. A request with a header in another encoding than UTF-8
+  (a folder's or a person's name in it) is no longer refused, and a refused one is told so, where its connection broke off.
+- **A program's stop texts end an answer** (`stop`, `stop_sequences`): the answer went on past them. They are found wherever
+  they fall between the model's tokens, and the thinking is not searched for them.
+- **A program that asks for a tool call gets one** (`tool_choice` `required` or a tool's name, Anthropic's `any` and `tool`): the
+  model could answer in words, which VS Code's own requests of that kind take for a failure.
+- **A program that wants JSON has the model asked for it**, with its schema (`response_format`, `output_config.format`). The
+  model never saw the schema before. It is asked and not held to it: a program that needs valid JSON has to check it.
+- **What the engine cannot give is refused by name**, and not passed over: several answers (`n`), the tokens' probabilities
+  (`logprobs`), and functions in their old form (send `tools`). What a request is answered without is named in the engine's log.
+- **The usage of a stream comes as OpenAI sends it** where a program asks for it (`stream_options.include_usage`), and says how
+  many tokens the thinking took.
+- **One tool call at a time, where a program asks for it** (`parallel_tool_calls` false, `disable_parallel_tool_use`): the
+  reply ends with its first call. It was passed over, and a program that runs one call a reply got several.
+- **A chat of Claude Code's that goes on after the engine was started again keeps its replies apart.** The replies' ids began
+  at 1 with every start, and Claude Code puts two replies of one id together as one.
+- **The results of tools that ran side by side reach the model with their own calls**, also where a program sends them as they
+  came in: a result was read as that of the call in its place.
+- **A document that a program sends as text is read** (Anthropic's `document` and `search_result` blocks), under its title. The
+  model was told that something was there which the engine cannot read, as it still is of a PDF.
+- **No tool call where a program declared no tools**, and none half begun in the chat that goes on.
 
 ## 0.1.26 (2026-12-24)
 

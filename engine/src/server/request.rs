@@ -3,12 +3,15 @@
 
 use super::conversation::{Call, Message, Role, Tool};
 use super::format::Format;
-use super::pictures::{look, too_many, Eyes, Unlooked, GRID};
+use super::pictures::{look, member, too_many, Eyes, Unlooked, GRID};
 use super::shed::{after, rendered, shorten, Edge, Made, Rendered, Shed};
+use super::stops::Stops;
+use super::wire::Refusal;
+use super::{messages, Api, Model};
 use crate::gguf::{self, Gguf};
 use crate::json::Json;
 use crate::qwen;
-use crate::qwen4::{pieces, Picture, Qwen4, Stay};
+use crate::qwen4::{pieces, Picture, Stay};
 use crate::sampling::Sampler;
 use crate::tokenizer::Tokenizer;
 use std::io;
@@ -28,6 +31,21 @@ pub(super) const UNREAD: &str = "[a picture was here; it could not be read]";
 /// again with every request after, so one refusal ends the session.
 pub(super) const OTHER: &str = "[an attachment was here that this engine cannot read: a document or another kind of file]";
 
+/// The text of a part of a message that is neither text nor a picture, where it holds one: a document given as text or as
+/// parts of its own, and a search's result (both the Messages API's), under its title. A PDF or another file holds none
+/// that is read here.
+pub(super) fn attached(part: &Json) -> Option<String> {
+    let source = part.get("source");
+    let held = match (part.get("type").and_then(Json::str)?, source.and_then(|s| s.get("type")).and_then(Json::str)) {
+        ("document", Some("text")) => source?.get("data")?,
+        ("document", Some("content")) => source?.get("content")?,
+        ("search_result", _) => part.get("content")?,
+        _ => return None,
+    };
+    let held = text(Some(held), "\n").ok()?;
+    Some(part.get("title").and_then(Json::str).map_or(held.clone(), |title| format!("{title}\n{held}")))
+}
+
 /// The grid of tokens `look` wrote into a picture's part.
 pub(super) fn grid(part: &Json) -> Option<[usize; 2]> {
     match part.get(GRID) {
@@ -40,7 +58,8 @@ pub(super) fn grid(part: &Json) -> Option<[usize; 2]> {
 /// of a chat-completions message and writes one after the other; the Messages API's blocks are joined by a
 /// newline, `messages/convert.rs`), and the pictures the
 /// model is to see, those `look` gave a grid: where in the text each stands (nothing is joined to a picture,
-/// as the template writes it) and its grid. Any other picture is a line of text, `PICTURE` or `UNREAD`.
+/// as the template writes it) and its grid. Any other picture is a line of text, `PICTURE` or `UNREAD`; another part is
+/// the text it holds (`attached`), or `OTHER`.
 pub(super) fn content(v: Option<&Json>, sep: &str) -> Result<(String, Vec<(usize, [usize; 2])>), String> {
     match v {
         None | Some(Json::Null) => Ok(Default::default()),
@@ -48,6 +67,7 @@ pub(super) fn content(v: Option<&Json>, sep: &str) -> Result<(String, Vec<(usize
         Some(Json::Array(parts)) => {
             let (mut text, mut pictures, mut joins) = (String::new(), vec![], false); // joins: a text part is the last
             for p in parts {
+                let held;
                 let piece = match (p.get("type").and_then(Json::str), p.get("text").and_then(Json::str)) {
                     (Some("text"), Some(t)) => t,
                     (Some("image" | "image_url"), _) => match grid(p) {
@@ -59,7 +79,10 @@ pub(super) fn content(v: Option<&Json>, sep: &str) -> Result<(String, Vec<(usize
                             continue;
                         }
                     },
-                    _ => OTHER,
+                    _ => {
+                        held = attached(p);
+                        held.as_deref().unwrap_or(OTHER)
+                    }
                 };
                 text += if joins { sep } else { "" };
                 text += piece;
@@ -74,6 +97,67 @@ pub(super) fn content(v: Option<&Json>, sep: &str) -> Result<(String, Vec<(usize
 /// A content that holds no picture for the model (a system message, an assistant's): its text.
 pub(super) fn text(v: Option<&Json>, sep: &str) -> Result<String, String> {
     content(v, sep).map(|(text, _)| text)
+}
+
+/// A request that wants its answer as JSON (`response_format`; `output_config.format` in Anthropic's API, `output_format`
+/// before it) says so to the model at the end of the system text of `messages`, for either API: with the schema, where it
+/// gives one, and what its name and description say of it. The model is asked and not held to it, `strict` or not: its
+/// picks are not looked at. Nothing is said for `{"type": "text"}`.
+pub(super) fn ask_for_json(body: &Json, messages: &mut Vec<Message>) -> Result<(), String> {
+    let anthropic = || body.get("output_config").and_then(|c| c.get("format")).or_else(|| body.get("output_format"));
+    let Some(format) = body.get("response_format").or_else(anthropic).filter(|f| **f != Json::Null) else { return Ok(()) };
+    let asked = "Your answer to the user is JSON and nothing else: no words before or after it, and no code fence around it.";
+    let own = format.get("json_schema").unwrap_or(format); // OpenAI's puts the schema a level down
+    let schema = own.get("schema").filter(|s| s.truthy());
+    let asked = match (format.get("type").and_then(Json::str), schema) {
+        (Some("text"), _) => return Ok(()),
+        (Some("json_object"), None) => format!("{asked} It is one JSON object."),
+        (Some("json_object" | "json_schema"), schema) => {
+            let of = own.get("description").and_then(Json::str).map_or(String::new(), |d| format!(" ({d})"));
+            schema.map_or(asked.to_string(), |s| format!("{asked} It matches this JSON schema{of}:\n{}", s.spaced()))
+        }
+        _ => return Err("the answer's format is of type text, json_object or json_schema (response_format, output_config.format)".into()),
+    };
+    match messages.first_mut().filter(|m| matches!(m.role, Role::System | Role::Developer)) {
+        Some(system) => system.content += &format!("{}{asked}", if system.content.is_empty() { "" } else { "\n\n" }),
+        None => messages.insert(0, Message { role: Role::System, content: asked, reasoning: String::new(), calls: vec![], pictures: vec![] }),
+    }
+    Ok(())
+}
+
+/// What a request asks for that the engine cannot give and a program would miss in the answer, refused in words that say
+/// what to send instead: several answers, the tokens' probabilities, and functions as they were declared before `tools`.
+fn cannot(body: &Json) -> Result<(), Refusal> {
+    let above = |key: &str, most: f64| body.get(key).and_then(Json::number).is_some_and(|n| n > most);
+    let why = match () {
+        _ if above("n", 1.0) => ("n", "n must be 1: the engine writes one answer to a request"),
+        _ if body.get("logprobs") == Some(&Json::Bool(true)) => ("logprobs", "logprobs must be false: the engine does not give the tokens' probabilities"),
+        _ if above("top_logprobs", 0.0) => ("top_logprobs", "top_logprobs must be 0: the engine does not give the tokens' probabilities"),
+        _ if body.get("functions").is_some_and(Json::truthy) => ("functions", "functions are not taken: send them as tools ([{\"type\": \"function\", \"function\": {...}}])"),
+        _ if body.get("function_call").is_some_and(Json::truthy) => ("function_call", "function_call is not taken: send tools and tool_choice"),
+        _ if !matches!(body.get("stream"), None | Some(Json::Null | Json::Bool(_))) => ("stream", "stream must be true or false"),
+        _ => return Ok(()),
+    };
+    Err(Refusal::from(why.1.to_string()).of(why.0))
+}
+
+/// What a request asks for that it is answered without, in words of our own for the log's line (never the request's), so
+/// that whoever looks for a reason finds it: the tools that Anthropic's servers run or know the parameters of, of which the
+/// model is told the name alone; a `thread`, whose earlier messages are Anthropic's to keep; and settings of the draw that
+/// the engine does not have.
+pub(super) fn left_out(body: &Json) -> Vec<&'static str> {
+    const OWN: [&str; 10] = ["web_search", "web_fetch", "code_execution", "tool_search_tool", "mcp_toolset", "computer", "bash", "text_editor", "memory", "advisor"];
+    let mut out = vec![];
+    if let Some(Json::Array(tools)) = body.get("tools") {
+        let kinds = tools.iter().filter(|t| t.get("input_schema").is_none()).filter_map(|t| t.get("type").and_then(Json::str)).filter(|k| !matches!(*k, "function" | "custom"));
+        out.extend(kinds.map(|k| OWN.into_iter().find(|own| k.starts_with(own)).unwrap_or("a tool of a type of its own")));
+    }
+    let number = |key: &str| body.get(key).and_then(Json::number).is_some_and(|n| n != 0.0);
+    out.extend(["thread", "mcp_servers", "logit_bias"].into_iter().filter(|key| body.get(key).is_some_and(Json::truthy)));
+    out.extend(["frequency_penalty", "presence_penalty", "min_p"].into_iter().filter(|key| number(key)));
+    out.extend(body.get("thinking").and_then(|t| t.get("budget_tokens")).map(|_| "thinking.budget_tokens"));
+    out.dedup();
+    out
 }
 
 /// The request's messages and tools, as `qwen` takes them; text parts joined by nothing, as the template
@@ -112,6 +196,7 @@ fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), String> {
         let (content, pictures) = content(m.get("content"), sep)?;
         messages.push(Message { role, content, reasoning, calls, pictures });
     }
+    ask_for_json(body, &mut messages)?;
     let mut tools = vec![];
     match body.get("tools") {
         _ if body.get("tool_choice").and_then(Json::str) == Some("none") => {}
@@ -125,6 +210,10 @@ fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), String> {
             }
         }
         Some(_) => return Err("tools must be a list".into()),
+    }
+    // tool_choice {"type": "allowed_tools"}: those of the tools that it names, and no other.
+    if let Some(Json::Array(allowed)) = body.get("tool_choice").and_then(|c| c.get("allowed_tools")).and_then(|a| a.get("tools")) {
+        tools.retain(|t| allowed.iter().any(|a| a.get("function").and_then(|f| f.get("name")).and_then(Json::str) == Some(&t.name)));
     }
     Ok((messages, tools))
 }
@@ -170,7 +259,9 @@ pub(super) struct Request {
     pub(super) sampler: Sampler,
     pub(super) limit: usize, // tokens to write at most; usize::MAX: none given
     pub(super) stream: bool,
-    pub(super) no_tools: bool, // tool_choice "none" ({"type": "none"} in Anthropic's API)
+    pub(super) count: bool, // stream_options.include_usage: the usage in a chunk of its own
+    pub(super) calls: Calls,
+    pub(super) stops: Vec<String>, // the texts that end the answer (`Stops`)
     pub(super) restart: bool,  // keyhole_restart
     pub(super) chat: Option<String>, // keyhole_chat: the client's name for the conversation, by which it is kept on the drive (saved.rs)
     pub(super) edge: Edge,           // how far the conversation is shed in this prompt: the server's to remember once it serves the request
@@ -178,6 +269,53 @@ pub(super) struct Request {
     pub(super) made: Option<Made>,   // what this request shed
     pub(super) unseen: Vec<usize>,   // the request's pictures that the short form no longer shows (`Cut::unseen`)
     pub(super) asked: Option<(f64, f64, Option<usize>)>, // with KEYHOLE_SAMPLING=model, the temperature, top_p and top_k the request asked for where they differ from the model's
+}
+
+/// The calls a reply is to make: `tool_choice`, and `parallel_tool_calls` (`disable_parallel_tool_use` in Anthropic's API).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Calls {
+    pub(super) none: bool, // none: the reply ends where one would begin
+    pub(super) one: bool,  // one at most: the reply ends with it
+    pub(super) must: Option<Option<String>>, // the answer is a call: of any tool, or of this one (`opening`)
+}
+
+impl Calls {
+    /// As `body` asks, in either API's words, of the `tools` its prompt declares: where it declares none, there is none to
+    /// call, and none can be asked for.
+    fn of(body: &Json, tools: &[Tool]) -> Result<Calls, Refusal> {
+        let choice = body.get("tool_choice").filter(|c| **c != Json::Null);
+        let word = |c: Option<&Json>, key: &str| c.and_then(|c| c.get(key)).and_then(Json::str).map(str::to_string);
+        let kind = choice.and_then(Json::str).map(str::to_string).or_else(|| word(choice, "type"));
+        let refused = |why: String| Err(Refusal::from(why).of("tool_choice"));
+        let must = match kind.as_deref() {
+            Some("required" | "any") => Some(None),
+            Some("function" | "tool") => match word(choice.and_then(|c| c.get("function")), "name").or_else(|| word(choice, "name")) {
+                Some(name) if tools.iter().any(|t| t.name == name) => Some(Some(name)),
+                Some(name) => return refused(format!("tool_choice names the tool {name}, which is not among the request's tools")),
+                None => return refused("tool_choice names no tool".into()),
+            },
+            Some("allowed_tools") if word(choice.and_then(|c| c.get("allowed_tools")), "mode").as_deref() == Some("required") => Some(None),
+            _ => None,
+        };
+        if must.is_some() && tools.is_empty() {
+            return refused("tool_choice asks for a call, and the request declares no tools".into());
+        }
+        let apart = body.get("parallel_tool_calls") == Some(&Json::Bool(false));
+        let alone = choice.and_then(|c| c.get("disable_parallel_tool_use")) == Some(&Json::Bool(true));
+        Ok(Calls { none: tools.is_empty(), one: apart || alone || matches!(must, Some(Some(_))), must })
+    }
+}
+
+/// The tokens with which the server begins the answer of a reply that must be a call (`Calls::must`), once the thinking is
+/// over: the call's opening as the template writes it, up to where the model has something to choose. Of any tool that is
+/// the `<tool_call>` alone, behind which the model writes the opening's rest and its tool's name; of `name` all of it.
+/// `apart`: with the blank line the template writes before a call, where the text before does not end in one.
+pub(super) fn opening(tok: &Tokenizer, template: qwen::Template, name: Option<&str>, apart: bool) -> Vec<u32> {
+    let gap = if apart && template == qwen::Template::FlashNext { "\n\n" } else { "" };
+    let mut tokens = tok.encode_text(gap);
+    tokens.push(tok.special("<tool_call>"));
+    tokens.extend(name.map_or(vec![], |name| tok.encode_text(&format!("\n<function={name}>\n"))));
+    tokens
 }
 
 /// KEYHOLE_SAMPLING=model: every request is drawn at the model file's temperature, top_p and top_k, whatever it asks.
@@ -220,6 +358,7 @@ pub(super) enum Refused {
     Text { ctx: usize },
     Context { prompt: usize, asked: Option<usize>, ctx: usize },
     Pictures { pictures: usize },
+    Field { name: &'static str },
 }
 
 impl Refused {
@@ -233,6 +372,7 @@ impl Refused {
             Refused::Context { prompt, asked: None, ctx } => format!("its prompt of {prompt} tokens does not fit a context of {ctx}"),
             Refused::Context { prompt, asked: Some(asked), ctx } => format!("its prompt of {prompt} tokens and the {asked} it asks for do not fit a context of {ctx}"),
             Refused::Pictures { pictures } => format!("its {pictures} pictures could not be seen"),
+            Refused::Field { name } => format!("its field {name} asks for what the engine does not take"),
         }
     }
 }
@@ -246,17 +386,112 @@ pub(super) fn unrendered(message: &str, messages: usize, ctx: usize) -> Refused 
     }
 }
 
+/// The tokens that the text of a conversation holds at least, where a render refused it for its bytes (`qwen::TOO_LONG`)
+/// and counted no further; `longest`: the bytes of the vocabulary's longest token.
+fn at_least(message: &str, longest: usize) -> Option<usize> {
+    let bytes: usize = message.strip_prefix(qwen::TOO_LONG)?.split(' ').next()?.parse().ok()?;
+    Some(bytes.div_ceil(longest.max(1)))
+}
+
+/// A conversation of `tokens` tokens that a context of `ctx` does not hold with room for an answer, as chat completions
+/// says it: OpenAI's own sentence, its code and its field. Clients know the case by them, and shorten the conversation or
+/// say what to do: litellm, which Aider sends its requests through, looks for "this model's maximum context length is", and
+/// took the sentence of our own that stood here for any other bad request.
+fn overflows(tokens: impl std::fmt::Display, ctx: usize) -> Refusal {
+    Refusal::from(format!("This model's maximum context length is {ctx} tokens. However, your messages resulted in {tokens} tokens, which leaves no room for an answer. Please reduce the length of the messages, or give the engine a larger context.")).of("messages").code("context_length_exceeded")
+}
+
+/// Why a request of `api` could not be read, for `why` its render or its fields gave: the kind for the log, and the words
+/// for the client, which for a text of more bytes than the context holds are those of a conversation too long.
+pub(super) fn unread(api: Api, why: Refusal, body: &Json, tok: &Tokenizer, ctx: usize) -> (Refused, Refusal) {
+    let messages = match body.get("messages") {
+        Some(Json::Array(list)) => list.len(),
+        _ => 0,
+    };
+    let kind = why.param.map_or_else(|| unrendered(&why.message, messages, ctx), |name| Refused::Field { name });
+    let why = match (at_least(&why.message, tok.most_text().1), api) {
+        (None, _) => why,
+        (Some(tokens), Api::Chat) => overflows(format!("at least {tokens}"), ctx),
+        (Some(tokens), Api::Messages) => Refusal::from(messages::too_long(tokens, ctx) + ", by the bytes of its text alone"),
+    };
+    (kind, why)
+}
+
+/// A request of `api` as it was read, where its prompt fits a context of `ctx` tokens with room for an answer; else what it
+/// is refused with (`unread`). Through the Messages API the answer's `max_tokens` has to fit too (`messages::fits`).
+pub(super) fn judged(api: Api, read: Result<Request, Refusal>, body: &Json, tok: &Tokenizer, ctx: usize) -> Result<Request, (Refused, Refusal)> {
+    let r = read.map_err(|why| unread(api, why, body, tok, ctx))?;
+    let prompt = r.prompt.len();
+    match api {
+        Api::Chat if prompt >= ctx => Err((Refused::Context { prompt, asked: None, ctx }, overflows(prompt, ctx))),
+        Api::Chat => Ok(r),
+        Api::Messages => match messages::fits(prompt, r.limit, ctx) {
+            Ok(()) => Ok(r),
+            Err(why) => Err((Refused::Context { prompt, asked: (r.limit != usize::MAX).then_some(r.limit), ctx }, why.into())),
+        },
+    }
+}
+
+/// The tools' results of a request's conversation put in the order of the calls they answer, by the ids of either API. The
+/// models' chat format has no ids: a result answers the call of its place, so one sent where it came, by a client that runs
+/// a reply's calls side by side, was read as another call's. Results are put in order where each of those behind a reply
+/// names a call of it, and no two the same; else they stay as they were sent.
+fn in_order(body: &mut Json) {
+    let id = |v: &Json, key: &str| v.get(key).and_then(Json::str).map(str::to_string);
+    fn kind<'a>(v: &'a Json, key: &str) -> Option<&'a str> {
+        v.get(key).and_then(Json::str)
+    }
+    // The items at `places`, each with the place of its call among the reply's.
+    let order = |items: &mut [Json], places: &[usize], key: &str, calls: &[String]| {
+        let of: Option<Vec<usize>> = places.iter().map(|&p| id(&items[p], key).and_then(|id| calls.iter().position(|c| *c == id))).collect();
+        let Some(of) = of.filter(|of| !of.is_sorted()) else { return };
+        let mut taken: Vec<(usize, Json)> = of.into_iter().zip(places.iter().map(|&p| std::mem::replace(&mut items[p], Json::Null))).collect();
+        if taken.iter().enumerate().all(|(k, (at, _))| taken[..k].iter().all(|(other, _)| other != at)) {
+            taken.sort_by_key(|(at, _)| *at);
+        }
+        places.iter().zip(taken).for_each(|(&p, (_, item))| items[p] = item);
+    };
+    let Some(Json::Array(messages)) = member(body, "messages") else { return };
+    let (mut calls, mut i): (Vec<String>, usize) = (vec![], 0);
+    while i < messages.len() {
+        let run = messages[i..].iter().take_while(|m| kind(m, "role") == Some("tool")).count();
+        if run > 0 {
+            order(messages, &(i..i + run).collect::<Vec<_>>(), "tool_call_id", &calls);
+            i += run;
+            continue;
+        }
+        let assistant = kind(&messages[i], "role") == Some("assistant");
+        let made = match messages[i].get("tool_calls") {
+            Some(Json::Array(made)) if assistant => Some(made.iter().filter_map(|c| id(c, "id")).collect()),
+            _ => None,
+        };
+        if let Some(made) = made {
+            calls = made;
+        } else if let Some(Json::Array(blocks)) = member(&mut messages[i], "content") {
+            let of = |what: &str| -> Vec<usize> { (0..blocks.len()).filter(|&k| kind(&blocks[k], "type") == Some(what)).collect() };
+            let (uses, results) = (of("tool_use"), of("tool_result"));
+            match assistant {
+                true => calls = uses.into_iter().filter_map(|k| id(&blocks[k], "id")).collect(),
+                false => order(blocks, &results, "tool_use_id", &calls),
+            }
+        }
+        i += 1;
+    }
+}
+
 /// A request's body as JSON, for a context of `ctx` tokens; or the refusal's kind and its message. A body that holds
 /// more values than such a context's conversation could (`most_values`) is refused as the parser reaches the first
-/// value past the bound, before it holds the rest.
+/// value past the bound, before it holds the rest. Its tools' results are in their calls' order (`in_order`).
 pub(super) fn parse(body: &[u8], ctx: usize) -> Result<Json, (Refused, String)> {
     let bytes = body.len();
     let text = std::str::from_utf8(body).map_err(|_| (Refused::Body { bytes }, "the body is not UTF-8".to_string()))?;
     let most = most_values(ctx);
-    Json::parse_within(text, most).map_err(|e| match e {
+    let mut body = Json::parse_within(text, most).map_err(|e| match e {
         Some(e) => (Refused::Body { bytes }, format!("the body is not JSON: {e}")),
         None => (Refused::Values { bytes, most }, format!("the body holds more than {most} JSON values (strings, numbers, lists and objects), more than a conversation for a context of {ctx} tokens holds")),
-    })
+    })?;
+    in_order(&mut body);
+    Ok(body)
 }
 
 /// The request in `body`, its prompt rendered by `prompt` (the API's) with the model's turns `own` gives
@@ -265,19 +500,21 @@ pub(super) fn parse(body: &[u8], ctx: usize) -> Result<Json, (Refused, String)> 
 /// whatever it gives (what it gives is checked all the same). Whether the prompt fits the context is the
 /// caller's to check. `shed`: when stale parts of the history leave and how far the conversation the server
 /// holds is shed (`rendered`); None: never. `vocab`: the tokens the model's logits are of.
-pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Option<usize>), model_sampling: bool, vocab: usize, body: &Json, prompt: Render, own: Own, shed: (Option<Shed>, Edge)) -> Result<Request, String> {
+pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Option<usize>), model_sampling: bool, vocab: usize, body: &Json, prompt: Render, own: Own, shed: (Option<Shed>, Edge)) -> Result<Request, Refusal> {
+    cannot(body)?;
     let restart = body.get("keyhole_restart") == Some(&Json::Bool(true));
     let chat = body.get("keyhole_chat").and_then(Json::str).filter(|id| super::saved::named(id)).map(str::to_string);
     let none = &mut |_: &[u32], _: &Message| None;
     let own: Own = if restart { none } else { own };
     let ((prompt, tools, cut), edge, made) = rendered(shed.0, shed.1, &mut |short| prompt(tok, format, body, &mut *own, short))?;
-    let number = |key: &str| match body.get(key) {
+    let refused = |key: &'static str, why: String| Refusal::from(why).of(key);
+    let number = |key: &'static str| match body.get(key) {
         None | Some(Json::Null) => Ok(None),
-        Some(v) => v.number().map(Some).ok_or(format!("{key} must be a number")),
+        Some(v) => v.number().map(Some).ok_or_else(|| refused(key, format!("{key} must be a number"))),
     };
     // A number the request gives in its range, or a refusal that names the field and the range.
-    let within = |key: &str, v: Option<f64>, ok: fn(f64) -> bool, range: &str| match v {
-        Some(v) if !ok(v) => Err(format!("{key} must be {range}, not {v}")),
+    let within = |key: &'static str, v: Option<f64>, ok: fn(f64) -> bool, range: &str| match v {
+        Some(v) if !ok(v) => Err(refused(key, format!("{key} must be {range}, not {v}"))),
         v => Ok(v),
     };
     // Temperature at most 2, as OpenAI's API has it (Anthropic's has 1): above, a draw is all but even over the
@@ -298,6 +535,8 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
         (None, l) => within("max_tokens", l, |l| l >= 1.0, "at least 1")?,
     };
     let seed = number("seed")?.map_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64, |s| s as u64);
+    let calls = Calls::of(body, &tools)?;
+    let stops = Stops::of(body).map_err(|(key, why)| refused(key, why))?;
     Ok(Request {
         prompt,
         pictures: vec![],
@@ -306,7 +545,9 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
         sampler: Sampler::new(Some(temperature), Some(top_p), top_k, seed),
         limit: limit.map_or(usize::MAX, |l| (l as usize).min(usize::MAX - 1)), // a limit given, however large, is not "none given"
         stream: body.get("stream") == Some(&Json::Bool(true)),
-        no_tools: body.get("tool_choice").map(|c| c.get("type").unwrap_or(c)).and_then(Json::str) == Some("none"),
+        count: body.get("stream_options").and_then(|o| o.get("include_usage")) == Some(&Json::Bool(true)),
+        calls,
+        stops,
         restart,
         chat,
         edge,
@@ -325,7 +566,7 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
 /// what the server has shed, where its next shed will leave the context. Where `moment` says to stop (the client
 /// has gone), no piece runs after that one: the count is of the tokens run, and the logits are none, unless the
 /// last piece was the tokens' last; a place of `stays` that the pieces run reached is kept all the same.
-pub(super) fn feed(m: &mut Qwen4, tokens: &[u32], stays: [(usize, Stay); 4], moment: &mut dyn FnMut(usize) -> bool) -> io::Result<(usize, Vec<f32>)> {
+pub(super) fn feed(m: &mut Model, tokens: &[u32], stays: [(usize, Stay); 4], moment: &mut dyn FnMut(usize) -> bool) -> io::Result<(usize, Vec<f32>)> {
     assert!(!tokens.is_empty(), "at least the prompt's last token is run");
     let (per, most, pairs) = m.call_pieces(); // two pieces a call where they go in pairs (KEYHOLE_PAIRS)
     let mut cuts: Vec<(usize, Option<Stay>)> = stays.into_iter().filter(|&(at, _)| 0 < at && at < tokens.len()).map(|(at, stay)| (at, Some(stay))).collect();

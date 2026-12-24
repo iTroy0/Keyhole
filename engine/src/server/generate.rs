@@ -1,16 +1,18 @@
 //! A reply written, for every API (`Server::generate`), and the chat-completions API's handler.
 
 use super::conversation::{Call, Event};
-use super::http::{alive, error, event, gone, now, reply, Outbox, PING};
+use super::http::{gone, now, Outbox, PING};
 use super::repeats::{markup, Repeats, Turn, LOOP_REPLY, LOOP_THINKING};
-use super::request::{asked_at, closing, ending, feed, prompt, system_end, think_cap, unrendered, Refused, Request};
+use super::request::{asked_at, closing, ending, feed, judged, left_out, opening, prompt, system_end, think_cap, Refused, Request};
 use super::shed::{mark, noted, Made, HELD, HELD_LINE};
-use super::{call_id, Api, Server};
+use super::stops::Stops;
+use super::wire::{Client, Refusal};
+use super::{call_id, request_id, Api, Server};
 use crate::gguf;
 use crate::json::{object, Json};
 use crate::qwen;
 use crate::qwen4::Stay;
-use std::io::{self, Write};
+use std::io;
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
@@ -82,8 +84,10 @@ impl Guard {
 pub(super) struct Reply {
     pub(super) answer: Answer,
     pub(super) finish: &'static str, // "stop", "tool_calls", "length", or "gone" if the client went away
+    pub(super) stopped: Option<String>, // the stop text that ended it
     pub(super) kept: usize,          // the prompt's tokens the context held already
     pub(super) written: usize,       // the reply's tokens, but for the one that ended its turn
+    pub(super) thought: usize,       // and those of them that are thinking
 }
 
 impl Server {
@@ -101,7 +105,7 @@ impl Server {
     /// times; the client sees only what follows. Else, and after the last try, the reply ends without the call,
     /// with a line that says so (`HELD_LINE`).
     pub(super) fn generate(&mut self, s: &TcpStream, r: Request, id: &str, say: &mut dyn FnMut(Option<&Event>, usize) -> bool) -> io::Result<Reply> {
-        let Request { prompt, mut pictures, marks, tools, mut sampler, limit, no_tools, restart, at, made, edge: shed_edge, asked, chat, .. } = r;
+        let Request { prompt, mut pictures, marks, tools, mut sampler, limit, mut calls, stops: texts, restart, at, made, edge: shed_edge, asked, chat, .. } = r;
         // The request is served from here: the server remembers how far its conversation is shed. Not before: a request
         // refused for its pictures, or whose client went before its stream began, would else leave a shed remembered
         // that no reply reported (`keyhole_shed`), and the same request sent again would be rendered short without it.
@@ -206,7 +210,7 @@ impl Server {
                 run as f64 / read_s,
                 same + run
             );
-            return Ok(Reply { answer: Answer::default(), finish: "gone", kept: same, written: 0 });
+            return Ok(Reply { answer: Answer::default(), finish: "gone", stopped: None, kept: same, written: 0, thought: 0 });
         }
         if let Some(Made { steps, from, to }) = made {
             eprintln!("{id}: shed {steps} steps of the history: the prompt {from} tokens to {to}; it leaves the context at token {kept}, and {fresh} are read again from token {same} in {:.2} s", t0.elapsed().as_secs_f64());
@@ -215,6 +219,13 @@ impl Server {
         // tokens could have accepted at this sampling. Said in the log after the request's line of record.
         let most_likely = |logits: &[f32]| crate::sampling::most_likely(logits).0;
         let mut next = sampler.pick(&logits);
+        // Tokens the server writes in the model's place, the next first.
+        let mut forced: Vec<u32> = vec![];
+        let mut reader = qwen::Reader::new(&self.tok, &tools, &prompt);
+        if let Some(name) = calls.must.take_if(|_| reader.answers()) {
+            forced = opening(&self.tok, self.format.template(), name.as_deref(), false); // it does not think first
+            next = forced.remove(0);
+        }
         let (mut first, mut kind, mut likely) = (most_likely(&logits) == next, 0, [[0usize; 2]; 3]); // kinds: thinking, answers, calls
         self.held.extend(&prompt[same..]);
         self.pictured = marks;
@@ -227,7 +238,6 @@ impl Server {
         // The reply, token by token, until the model ends its turn (<|im_end|>), the limit, the end of the
         // context, or the client's leaving.
         let stops = self.format.stops(&self.tok);
-        let mut reader = qwen::Reader::new(&self.tok, &tools, &prompt);
         let mut room = limit.min(ctx - self.held.len());
         // The guard against a reply that only repeats itself (the module's documentation), unless turned off.
         let looping = || (!std::env::var("KEYHOLE_LOOP_GUARD").is_ok_and(|v| v == "0")).then(Repeats::new);
@@ -245,6 +255,9 @@ impl Server {
         let mut passes = [[0usize; 2]; 3];
         let mut spent = [0f64; 3];
         let greedy = sampler.greedy();
+        // Whether the reply ends inside what the model wrote: the client has less of the turn than the context.
+        let mut cut = false;
+        let (mut ends, mut stopped, template) = (Stops::new(texts), None, self.format.template());
         // The turns the model writes: one, or more if the guard held back a call (`TRIES`). `tries`: the turns
         // written on so far; `begun`: the answer's calls when this turn began; `text_at`: its text at the turn's
         // first call, from which on nothing went out while the call was held.
@@ -267,11 +280,16 @@ impl Server {
                 // is open stays as it is, unclosed (`qwen::Reader::rest`).
                 let length = !stop && (written == room || looped.is_some());
                 let pieces = if length { reader.rest() } else { reader.push(next, &gguf::bytes(vocab, &[next]), stop) };
+                let (pieces, ended) = ends.sift(pieces, length || stop);
                 for piece in pieces {
                     match &piece {
                         Event::Reasoning(t) => answer.reasoning += t,
                         Event::Content(t) => answer.content += t,
-                        Event::Call(_) if no_tools => return Some("stop"), // asked for no calls: the reply ends where one would begin
+                        // Asked for no call, or for one at most: the reply ends where the next would begin.
+                        Event::Call(_) if calls.none || (calls.one && !answer.calls.is_empty()) => {
+                            cut = true;
+                            return Some(if answer.calls.is_empty() { "stop" } else { "tool_calls" });
+                        }
                         Event::Call(function) => {
                             text_at.get_or_insert(answer.content.len());
                             answer.calls.push(Call { name: function.clone(), arguments: String::new() });
@@ -287,6 +305,10 @@ impl Server {
                     for (piece, n) in guard.pass(piece, arguments) {
                         *alive = *alive && say(Some(&piece), n);
                     }
+                }
+                if ended.is_some() {
+                    (cut, stopped) = (true, ended);
+                    return Some("stop");
                 }
                 if length {
                     return Some("length");
@@ -310,6 +332,18 @@ impl Server {
                         eprintln!("{id}: the thinking repeats itself, {n} tokens each the token {period} before, and the server closes it at {} tokens as at its cap", written + 1);
                     }
                 }
+                // The answer is to be a call, and the thinking is over: it begins with one. Where the server closed the
+                // thinking, the blank line behind it is still to be written.
+                if let Some(name) = calls.must.take_if(|_| reader.answers() || !answer.calls.is_empty()) {
+                    if answer.calls.is_empty() {
+                        let apart = forced.is_empty();
+                        forced.extend(opening(tok, template, name.as_deref(), apart));
+                    }
+                }
+                // One call at most, and it is whole: the turn ends behind it, as the template ends one.
+                if forced.is_empty() && calls.one && reader.called() {
+                    forced.push(stops[0]);
+                }
                 if forced.is_empty() {
                     *forced = ending(tok, &reader, written + 1, room);
                     if !forced.is_empty() {
@@ -318,7 +352,6 @@ impl Server {
                 }
                 (!*alive).then_some("gone")
             };
-            let mut forced = vec![];
             let mut finish = said(say, next, written, &mut answer, &mut kind, &mut alive, &mut forced);
             while finish.is_none() {
                 // What the tokens said goes out before each pass, in one write, and there the client is looked for.
@@ -398,6 +431,7 @@ impl Server {
             first = most_likely(&logits) == next;
             reader = qwen::Reader::new(tok, &tools, &self.held);
             repeats = looping();
+            forced.clear();
             room = written + (limit - written).min(ctx - self.held.len());
             begun = answer.calls.len();
         };
@@ -405,8 +439,10 @@ impl Server {
         self.moments.last = Some(Instant::now());
         let marked = markup(&answer, &tools, &reader.markup());
         // A turn the model wrote on after a call held back is not remembered: the context holds the server's answer
-        // and the call held back, which the client's next request has not, and from there it is read again.
-        if tries == 0 {
+        // and the call held back, which the client's next request has not, and from there it is read again. Nor is one that
+        // ended inside what the model wrote (`cut`): sent back, it was rendered as the model's own tokens, with the opening of
+        // a call that nobody had seen.
+        if tries == 0 && !cut {
             let from = prompt.iter().rposition(|&t| t == self.tok.special("<|im_start|>")).expect("the prompt ends with the assistant's turn");
             self.turns.push(Turn { from, to: self.held.len(), said: answer.clone(), tools });
         }
@@ -436,51 +472,51 @@ impl Server {
         if let Some(marked) = marked {
             eprintln!("  {id}: call markup: {marked}");
         }
-        Ok(Reply { answer, finish, kept: same, written })
+        Ok(Reply { answer, finish, stopped, kept: same, written, thought: likely[0][0] })
     }
 
-    pub(super) fn chat(&mut self, s: &TcpStream, body: &[u8]) -> io::Result<()> {
-        let ctx = self.m.ctx;
+    pub(super) fn chat(&mut self, client: &Client, body: &[u8]) -> io::Result<()> {
+        let (s, ctx) = (client.s, self.m.ctx);
         // The log says why a request was refused, as for the Messages API: the refusal's kind and its counts (`Refused`),
         // never text from the request; the client's reply has the message. Before, no refusal of this API was in the log.
-        let refuse = |kind: Refused, message: &str, code: Option<&str>| {
+        let refuse = |kind: Refused, why: Refusal| {
             eprintln!("a request refused: {}", kind.line());
-            reply(s, 400, &error(message, "invalid_request_error", code))
+            client.refuse(&why)
         };
         let (b, looks) = match self.looked(s, body) {
             Ok(looked) => looked,
-            Err(Some((kind, message))) => return refuse(kind, &message, None),
+            Err(Some((kind, message))) => return refuse(kind, message.into()),
             Err(None) => return Ok(()), // the client has gone
         };
-        let messages = match b.get("messages") {
-            Some(Json::Array(list)) => list.len(),
-            _ => 0,
-        };
-        let mut r = match self.read(&b, prompt) {
-            Ok(r) if r.prompt.len() >= ctx => {
-                let message = format!("The conversation is {} tokens: more than a context of {ctx} holds with room for an answer (engine serve --ctx).", r.prompt.len());
-                return refuse(Refused::Context { prompt: r.prompt.len(), asked: None, ctx }, &message, Some("context_length_exceeded"));
-            }
+        let mut r = match judged(Api::Chat, self.read(&b, prompt), &b, &self.tok, ctx) {
             Ok(r) => r,
-            Err(message) => return refuse(unrendered(&message, messages, ctx), &message, None),
+            Err((kind, why)) => return refuse(kind, why),
         };
         self.served += 1;
-        let (id, created, name, served, start, stream, size, made) = (format!("chatcmpl-{}", self.served), now(), self.name.clone(), self.served, self.start, r.stream, r.prompt.len(), r.made);
+        let (id, created, name, served, start, stream, size, made) = (request_id(Api::Chat, self.start, self.served), now(), self.name.clone(), self.served, self.start, r.stream, r.prompt.len(), r.made);
+        let left = left_out(&b);
+        if !left.is_empty() {
+            eprintln!("{id}: answered without what the engine has not: {}", left.join(", "));
+        }
         let looks = self.accept(&r, looks);
         let pictures = looks.len();
         match self.see(&id, looks, &r.prompt) {
             Ok(seen) => (r.pictures, r.marks) = seen,
-            Err(message) => return refuse(Refused::Pictures { pictures }, &message, None),
+            Err(message) => return refuse(Refused::Pictures { pictures }, message.into()),
         }
-        let chunk = |delta: Json, finish: Json| {
-            let choice = object([("index", 0usize.into()), ("delta", delta), ("finish_reason", finish)]);
-            object([("id", id.as_str().into()), ("object", "chat.completion.chunk".into()), ("created", created.into()), ("model", name.as_str().into()), ("choices", Json::Array(vec![choice]))])
-        };
-        if stream {
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n";
-            if (&mut &*s).write_all(header.as_bytes()).is_err() || event(s, &chunk(object([("role", "assistant".into()), ("content", "".into())]), Json::Null).to_string()).is_err() {
-                return Ok(()); // the client has gone already
+        // A chunk of the stream with these choices; where the usage comes in a chunk of its own, each other has it as null.
+        let count = r.count;
+        let chunk_of = |choices: Vec<Json>, usage: Option<Json>| {
+            let mut c = object([("id", id.as_str().into()), ("object", "chat.completion.chunk".into()), ("created", created.into()), ("model", name.as_str().into()), ("choices", Json::Array(choices))]);
+            if let (Some(usage), Json::Object(members)) = (usage.or(count.then_some(Json::Null)), &mut c) {
+                members.push(("usage".into(), usage));
             }
+            c
+        };
+        let choice = |delta: Json, finish: Json| vec![object([("index", 0usize.into()), ("delta", delta), ("finish_reason", finish)])];
+        let chunk = |delta: Json, finish: Json| chunk_of(choice(delta, finish), None);
+        if stream && (client.stream().is_err() || client.send(&chunk(object([("role", "assistant".into()), ("content", "".into())]), Json::Null)).is_err()) {
+            return Ok(()); // the client has gone already
         }
         let (mut sent, mut out) = (Instant::now(), Outbox::new(s)); // when anything last went out, and what is to go
         let replied = self.generate(s, r, &id, &mut |piece, calls| {
@@ -489,7 +525,7 @@ impl Server {
                     return true;
                 }
                 sent = Instant::now();
-                return if out.is_empty() { alive(s).is_ok() } else { out.send() }; // this API has no ping
+                return if out.is_empty() { client.alive("working").is_ok() } else { out.send() };
             };
             let k = calls.saturating_sub(1); // the call an Event::Call begins or Event::Arguments continues
             let delta = match piece {
@@ -502,14 +538,14 @@ impl Server {
                 Event::Arguments(t) => object([("tool_calls", Json::Array(vec![object([("index", k.into()), ("function", object([("arguments", t.as_str().into())]))])]))]),
             };
             if stream {
-                out.push(&format!("data: {}\n\n", chunk(delta, Json::Null)));
+                out.push(&client.event(&chunk(delta, Json::Null)));
             }
             true
         });
         out.send(); // what the reply said last
-        let Reply { answer, finish, kept: same, written } = match replied {
+        let Reply { answer, finish, kept: same, written, thought, .. } = match replied {
             Ok(reply) => reply,
-            Err(e) => return self.failed(s, &id, Api::Chat, stream, e),
+            Err(e) => return self.failed(client, &id, e),
         };
         if finish == "gone" {
             return Ok(());
@@ -521,18 +557,20 @@ impl Server {
             ("completion_tokens", completion.into()),
             ("total_tokens", (size + completion).into()),
             ("prompt_tokens_details", object([("cached_tokens", same.into())])),
+            ("completion_tokens_details", object([("reasoning_tokens", thought.into())])),
         ]);
         if let (Some(made), Json::Object(members)) = (made, &mut usage) {
             members.push(("keyhole_shed".into(), made.json())); // this request made room (the module's documentation)
         }
         if stream {
-            let mut last = chunk(object([]), finish.into());
-            if let Json::Object(members) = &mut last {
-                members.push(("usage".into(), usage));
+            // The usage is in the last chunk, or, asked for by name, behind it in one with no choice, as OpenAI sends it.
+            if count {
+                client.send(&chunk(object([]), finish.into()))?;
+                client.send(&chunk_of(vec![], Some(usage)))?;
+            } else {
+                client.send(&chunk_of(choice(object([]), finish.into()), Some(usage)))?;
             }
-            event(s, &last.to_string())?;
-            event(s, "[DONE]")?;
-            return (&mut &*s).write_all(b"0\r\n\r\n");
+            return client.end();
         }
         let calls: Vec<Json> = answer.calls.into_iter().enumerate().map(|(k, c)| {
             object([("id", call_id(Api::Chat, start, served, k).into()), ("type", "function".into()), ("function", object([("name", c.name.into()), ("arguments", c.arguments.into())]))])
@@ -547,7 +585,7 @@ impl Server {
         }
         let choice = object([("index", 0usize.into()), ("message", Json::Object(message)), ("finish_reason", finish.into())]);
         let completion = object([("id", id.into()), ("object", "chat.completion".into()), ("created", created.into()), ("model", self.name.as_str().into()), ("choices", Json::Array(vec![choice])), ("usage", usage)]);
-        reply(s, 200, &completion.to_string())
+        client.whole(&completion)
     }
 }
 

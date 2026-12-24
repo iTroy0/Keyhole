@@ -4,11 +4,17 @@
 //! server which does not say that it is well would end it in the middle of a long read. So the door answers what needs
 //! no model, and the other requests wait in the model's line, in the order they came whole (`next`).
 //!
+//! A request that has to wait is not left alone there (`beside`): what is wrong with it is said at once, a client that
+//! streams hears that it is waited for, and one that goes gives up its place. Before, a request behind a long reply heard
+//! nothing until that had ended, a refusal included, and some clients gave up and sent it again.
+//!
 //!   GET /health      503 {"status":"loading"} while the model loads, then 200 {"status":"ok","busy":B,"tune":T}, B
 //!                    whether a request is with the model now, T where the load's kernel shapes came from
 //!                    (crate::tune::State: tuned, checked, built-in, unverified or none)
 //!   GET /v1/models   once the model is loaded, so that a program that waits for this answer waits for the load, as
-//!                    code.sh and the app do
+//!                    code.sh and the app do; and /v1/models/ID, the model of that id alone, or 404
+//!
+//! A HEAD is answered as a GET, its head alone.
 //!
 //!   POST /keyhole/lan  {"key": KEY, "at": [ADDRESS, ...]}, from this PC's own programs alone: the network's other
 //!                    devices are let in with KEY on each ADDRESS of this PC at the door's port, and on no other, while
@@ -29,17 +35,20 @@
 //! those of the requests before it, or that comes beside as many others as it reads at once (`http::HELD_MOST`,
 //! `http::READ_AT_ONCE`).
 
-use super::http::{self, error, gone, read_request, reply, Bodies, Hold};
+use super::ahead::Reads;
+use super::http::{self, error, gone, linger, read_request, reply_with, Bodies, Heard, Hold, Unheard, PING};
+use super::wire::{Client, Refusal};
+use super::Api;
 use crate::json::{object, Json};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// What a request asks of the model.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum To {
     Chat,     // POST /v1/chat/completions
     Messages, // POST /v1/messages
@@ -53,16 +62,72 @@ pub(super) enum Next {
     Asked(Asked),
     Idle,   // nobody asked for so long
     Ending, // the engine is asked to end (gpu.rs `stop::begun`)
-    Closed, // no request can come any more
 }
 
 /// A request for the model, read whole, with the connection its answer goes to.
 pub(super) struct Asked {
     pub(super) s: TcpStream,
     pub(super) to: To,
-    pub(super) body: Vec<u8>,
+    pub(super) body: Arc<Vec<u8>>, // the thread beside it in the line looks at it too
     pub(super) taken: Instant, // when its connection was taken
+    streams: bool,             // the head of its stream went out while it waited
     _held: Hold,               // its body's bytes among those the server holds, until it is dropped
+}
+
+impl Asked {
+    /// Its client, as far as its answer has gone out to it.
+    pub(super) fn client(&self) -> Client<'_> {
+        Client::new(&self.s, if self.to == To::Chat { Api::Chat } else { Api::Messages }, self.streams)
+    }
+}
+
+/// The model's line: the requests that wait for it, in the order they came whole, each with a number of its own.
+#[derive(Default)]
+struct Line {
+    waits: Mutex<Vec<(u64, Asked)>>,
+    came: Condvar, // a request joined it
+    went: Condvar, // one left it
+    count: AtomicU64,
+}
+
+impl Line {
+    /// Puts a request at the line's end; its number there.
+    fn join(&self, asked: Asked) -> u64 {
+        let n = self.count.fetch_add(1, Relaxed);
+        self.waits.lock().unwrap().push((n, asked));
+        self.came.notify_one();
+        n
+    }
+
+    /// The first request, taken out of the line; None where none has come for `most`.
+    fn first(&self, most: Duration) -> Option<Asked> {
+        let (mut waits, _) = self.came.wait_timeout_while(self.waits.lock().unwrap(), most, |w| w.is_empty()).unwrap();
+        let first = (!waits.is_empty()).then(|| waits.remove(0).1);
+        self.went.notify_all();
+        first
+    }
+
+    /// Whether request `n` is still in the line, asked for as long as `most` until it is not.
+    fn stays(&self, n: u64, most: Duration) -> bool {
+        let there = |w: &mut Vec<(u64, Asked)>| w.iter().any(|(k, _)| *k == n);
+        self.went.wait_timeout_while(self.waits.lock().unwrap(), most, there).unwrap().1.timed_out()
+    }
+
+    /// `look` at request `n` where it stands, if it is still in the line: the model does not take it meanwhile.
+    fn at<T>(&self, n: u64, look: impl FnOnce(&mut Asked) -> T) -> Option<T> {
+        self.waits.lock().unwrap().iter_mut().find(|(k, _)| *k == n).map(|(_, asked)| look(asked))
+    }
+
+    /// Request `n` out of the line, if it is still in it.
+    fn leave(&self, n: u64) -> Option<Asked> {
+        let mut waits = self.waits.lock().unwrap();
+        let at = waits.iter().position(|(k, _)| *k == n)?;
+        Some(waits.remove(at).1)
+    }
+
+    fn len(&self) -> usize {
+        self.waits.lock().unwrap().len()
+    }
 }
 
 /// What the door says of the model without asking it, and the request bodies it holds.
@@ -70,8 +135,10 @@ pub(super) struct Asked {
 struct Served {
     models: OnceLock<String>, // the answer to GET /v1/models, there once the model is loaded
     tune: OnceLock<&'static str>, // where the load's kernel shapes came from (crate::tune::State::word)
+    reads: OnceLock<Reads>,   // what it takes to look at a request that waits, there with it
+    looks: Mutex<()>,         // one such look at a time: a body read takes as much memory again, and `http::HELD_MOST` bounds the bodies alone
     busy: AtomicBool,         // a request is with the model
-    line: AtomicUsize,        // requests in the model's line (`Door::waits`)
+    line: Line,               // the requests that wait for it
     bodies: Arc<Bodies>,      // those being read, those in the model's line and the one with the model
 }
 
@@ -135,7 +202,6 @@ pub(super) fn addresses<'a>(list: impl Iterator<Item = &'a str>) -> Vec<IpAddr> 
 pub struct Door {
     pub(super) at: SocketAddr, // where this PC's programs reach it
     pub(super) lan: bool,      // other devices are answered too, with the key, from the start
-    line: Receiver<Asked>,
     served: Arc<Served>,
 }
 
@@ -154,13 +220,13 @@ impl Door {
     pub(super) fn open_at(listener: TcpListener, key: String, at: Option<Vec<IpAddr>>) -> io::Result<Door> {
         let local = listener.local_addr()?;
         let wide = local.ip().is_unspecified();
-        let (door_at, (send, line), served) = (SocketAddr::from((Ipv4Addr::LOCALHOST, local.port())), channel(), Arc::new(Served::default()));
+        let (door_at, served) = (SocketAddr::from((Ipv4Addr::LOCALHOST, local.port())), Arc::new(Served::default()));
         if let Some(only) = at.as_ref().filter(|_| wide && !key.is_empty()) {
             eprintln!("other devices of the network: let in on {} of this PC's addresses (KEYHOLE_LAN_AT), at port {}, with the key", only.len(), local.port());
         }
         let lan = Arc::new(Lan { key: RwLock::new(Arc::from(key.as_str())), port: local.port(), wide, at: RwLock::new(at.filter(|_| wide)), opened: Mutex::default() });
-        take(listener, None, send, served.clone(), lan)?;
-        Ok(Door { at: door_at, lan: !key.is_empty(), line, served })
+        take(listener, None, served.clone(), lan)?;
+        Ok(Door { at: door_at, lan: !key.is_empty(), served })
     }
 
     /// The model is loaded, and `models` is the answer to GET /v1/models from now on; `tune`, where its kernel shapes
@@ -170,14 +236,19 @@ impl Door {
         let _ = self.served.models.set(models);
     }
 
+    /// What reading a request takes, for those that wait from here on (`beside`).
+    pub(super) fn reads(&self, reads: Reads) {
+        let _ = self.served.reads.set(reads);
+    }
+
     /// Waits for the next request for the model; the one before it is done with. A request whose client went away while
     /// it waited is dropped: one that does not stream would take the context from the conversation that holds it before
     /// the server saw that nobody waits for the reply.
-    pub(super) fn next(&self) -> Option<Asked> {
+    pub(super) fn next(&self) -> Asked {
         self.served.busy.store(false, Relaxed);
         loop {
-            if let Some(asked) = self.taken(self.line.recv().ok()?) {
-                return Some(asked);
+            if let Some(asked) = self.served.line.first(Duration::from_secs(3600)).and_then(|asked| self.taken(asked)) {
+                return asked;
             }
         }
     }
@@ -190,29 +261,27 @@ impl Door {
             if crate::gpu::stop::begun() {
                 return Next::Ending;
             }
-            match self.line.recv_timeout(STEP) {
-                Ok(asked) => {
+            match self.served.line.first(STEP) {
+                Some(asked) => {
                     if let Some(asked) = self.taken(asked) {
                         return Next::Asked(asked);
                     }
                 }
-                Err(RecvTimeoutError::Disconnected) => return Next::Closed,
-                Err(RecvTimeoutError::Timeout) if idle.is_some_and(|most| t0.elapsed() >= most) => return Next::Idle,
-                Err(RecvTimeoutError::Timeout) => {}
+                None if idle.is_some_and(|most| t0.elapsed() >= most) => return Next::Idle,
+                None => {}
             }
         }
     }
 
     /// Whether a request is in the model's line.
     pub(super) fn waits(&self) -> bool {
-        self.served.line.load(Relaxed) > 0
+        self.served.line.len() > 0
     }
 
     /// A request out of the line, for the model; None where its client went away meanwhile.
     fn taken(&self, asked: Asked) -> Option<Asked> {
-        self.served.line.fetch_sub(1, Relaxed);
         if gone(&asked.s) {
-            eprintln!("a request dropped: its client went away while it waited for the one before it");
+            eprintln!("{LEFT}");
             return None;
         }
         self.served.busy.store(true, Relaxed);
@@ -220,9 +289,73 @@ impl Door {
     }
 }
 
+/// The log's line for a request whose client did not wait for its turn.
+const LEFT: &str = "a request dropped: its client went away while it waited for the one before it";
+
+/// How long a request may stand in the line before it is taken for one that waits: where the model has nothing to do it is
+/// taken in less.
+const MOMENT: Duration = Duration::from_millis(50);
+
+/// How often a request that waits is looked after: whether its client is still there, and whether it is time for a sign.
+const LOOK: Duration = Duration::from_millis(500);
+
+/// How long a stream that waits says nothing before its head goes out, with a first sign of life. Until then a request
+/// that only the server itself finds wrong at its turn (a picture it cannot take) still gets an answer of its own status.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// Beside request `n` of the line, on its connection's own thread, for as long as it waits (the module's head). What is
+/// wrong with it (`Reads::look`) is answered at once. A client that streams gets the head of its answer and a sign of life
+/// every `PING`, so that neither it nor what stands between gives the connection up; what is found wrong after that comes
+/// as an event of the stream (`Client::refuse`). One that does not stream waits in silence, since its answer's status is
+/// its first line. A client that has gone gives up its place, and its body's bytes with it.
+fn beside(served: &Served, n: u64, to: To, body: &[u8]) {
+    let line = &served.line;
+    if !line.stays(n, MOMENT) {
+        return; // the model has it
+    }
+    let (came, mut streams, mut said) = (Instant::now(), None, None::<Instant>);
+    loop {
+        // Once the model is loaded: what is wrong with it, and whether it streams.
+        if let (None, Some(reads)) = (streams, served.reads.get()) {
+            let alone = served.looks.lock().unwrap_or_else(|e| e.into_inner());
+            let looked = reads.look(to, body);
+            drop(alone);
+            match looked {
+                Ok(yes) => streams = Some(yes),
+                Err((kind, why)) => {
+                    let Some(asked) = line.leave(n) else { return };
+                    eprintln!("a {} refused: {}", if to == To::Count { "count" } else { "request" }, kind.line());
+                    let _ = asked.client().refuse(&why);
+                    return;
+                }
+            }
+        }
+        let due = streams == Some(true) && said.map_or(came.elapsed() >= PATIENCE, |at| at.elapsed() >= PING);
+        let there = line.at(n, |asked| {
+            let client = asked.client();
+            let there = !gone(&asked.s) && (!due || (client.stream().is_ok() && client.alive("waiting for the request before it").is_ok()));
+            asked.streams |= due;
+            there
+        });
+        match there {
+            None => return,
+            Some(false) => {
+                if line.leave(n).is_some() {
+                    eprintln!("{LEFT}");
+                }
+                return;
+            }
+            Some(true) => said = if due { Some(Instant::now()) } else { said },
+        }
+        if !line.stays(n, LOOK) {
+            return;
+        }
+    }
+}
+
 /// Takes the connections of `listener` on a thread of its own, each read and answered on another, until `stop`, where
 /// there is one, is set: such a listener does not wait for a connection, and looks at the flag every `STEP`.
-fn take(listener: TcpListener, stop: Option<Arc<AtomicBool>>, send: Sender<Asked>, served: Arc<Served>, lan: Arc<Lan>) -> io::Result<JoinHandle<()>> {
+fn take(listener: TcpListener, stop: Option<Arc<AtomicBool>>, served: Arc<Served>, lan: Arc<Lan>) -> io::Result<JoinHandle<()>> {
     if stop.is_some() {
         listener.set_nonblocking(true)?;
     }
@@ -243,9 +376,9 @@ fn take(listener: TcpListener, stop: Option<Arc<AtomicBool>>, send: Sender<Asked
         if stop.is_some() && s.set_nonblocking(false).is_err() {
             continue;
         }
-        let (taken, send, served, lan) = (Instant::now(), send.clone(), served.clone(), lan.clone());
+        let (taken, served, lan) = (Instant::now(), served.clone(), lan.clone());
         // A client that sends its request slowly, or nothing at all, holds up nobody but itself (`http::WAITS`).
-        let _ = thread::Builder::new().name("request".into()).spawn(move || answer(s, taken, &send, &served, &lan));
+        let _ = thread::Builder::new().name("request".into()).spawn(move || answer(s, taken, &served, &lan));
     })
 }
 
@@ -254,7 +387,7 @@ fn take(listener: TcpListener, stop: Option<Arc<AtomicBool>>, send: Sender<Asked
 /// alone, a listener is opened on each, and those on addresses no longer named are ended), or shut out with "". It
 /// answers the addresses they are let in on now, each with the door's port, and those that could not be opened, with
 /// why. Only this PC's own programs may ask; the engine's log says neither the key nor an address (people paste it).
-fn switch_lan(s: &TcpStream, body: &[u8], line: &Sender<Asked>, served: &Arc<Served>, lan: &Arc<Lan>) -> (u16, String) {
+fn switch_lan(s: &TcpStream, body: &[u8], served: &Arc<Served>, lan: &Arc<Lan>) -> (u16, String) {
     if !s.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
         return (403, error("only this PC's own programs may let the network's other devices in", "permission_error", None));
     }
@@ -297,7 +430,7 @@ fn switch_lan(s: &TcpStream, body: &[u8], line: &Sender<Asked>, served: &Arc<Ser
         for addr in wanted.iter().map(|ip| SocketAddr::new(*ip, lan.port)) {
             if !opened.iter().any(|o| o.addr == addr) {
                 let stop = Arc::new(AtomicBool::new(false));
-                match TcpListener::bind(addr).and_then(|l| take(l, Some(stop.clone()), line.clone(), served.clone(), lan.clone())) {
+                match TcpListener::bind(addr).and_then(|l| take(l, Some(stop.clone()), served.clone(), lan.clone())) {
                     Ok(thread) => opened.push(Opened { addr, stop, thread }),
                     Err(e) => {
                         refused.push(format!("{addr}: {e}"));
@@ -314,9 +447,28 @@ fn switch_lan(s: &TcpStream, body: &[u8], line: &Sender<Asked>, served: &Arc<Ser
     (200, object([("lan", Json::Bool(!key.is_empty())), ("at", list(at)), ("refused", list(refused))]).to_string())
 }
 
+/// The model `id` of the answer to GET /v1/models, as GET /v1/models/ID has it.
+fn model(models: &str, id: &str) -> Option<String> {
+    match Json::parse(models).ok()?.get("data")? {
+        Json::Array(all) => all.iter().find(|m| m.get("id").and_then(Json::str) == Some(id)).map(Json::to_string),
+        _ => None,
+    }
+}
+
+/// A part of a path with its escaped bytes (`%20`) as they are.
+fn unescaped(part: &str) -> String {
+    let (b, mut out, mut i) = (part.as_bytes(), vec![], 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| part.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
+        out.push(hex.unwrap_or(b[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Reads the request of a connection and answers it, or puts it in the model's line. An answer that does not reach its
 /// client (a program that asks whether the server is there has often stopped waiting) is nobody's loss.
-fn answer(s: TcpStream, taken: Instant, line: &Sender<Asked>, served: &Arc<Served>, lan: &Arc<Lan>) {
+fn answer(s: TcpStream, taken: Instant, served: &Arc<Served>, lan: &Arc<Lan>) {
     match (s.peer_addr(), s.local_addr()) {
         (Ok(from), Ok(to)) if lets_in(lan.at.read().unwrap().as_deref(), from.ip(), to.ip()) => {}
         (Ok(_), Ok(_)) => {
@@ -328,56 +480,60 @@ fn answer(s: TcpStream, taken: Instant, line: &Sender<Asked>, served: &Arc<Serve
     }
     http::taken(&s);
     let key = lan.key.read().unwrap().clone();
-    let (method, path, body, held) = match read_request(&s, http::WAITS, &key, &served.bodies) {
-        Ok(request) => request,
-        Err((status, message)) => {
-            let kind = match status {
-                401 => {
-                    eprintln!("a request refused: it came from another device, without the key");
-                    "authentication_error"
-                }
-                403 => {
-                    eprintln!("a request refused: it came from a web page, or under a name that is not this PC's");
-                    "permission_error"
-                }
-                413 | 503 => {
-                    eprintln!("a request refused: {message}"); // sizes and counts alone
-                    if status == 413 { "invalid_request_error" } else { "overloaded_error" }
-                }
-                _ => "invalid_request_error",
-            };
-            let _ = reply(&s, status, &error(&message, kind, None));
-            return;
-        }
+    let refuse = |why: &Refusal, api: Api, more: &str, bare: bool| {
+        eprintln!("a request refused: {}", why.line());
+        let _ = reply_with(&s, why.status, more, &why.body(api).to_string(), bare);
+        linger(&s);
     };
-    let route = path.split('?').next().unwrap();
-    let to = match (method.as_str(), route.strip_prefix("/v1").unwrap_or(route)) {
+    let Heard { head, body, hold } = match read_request(&s, http::WAITS, &key, &served.bodies) {
+        Ok(request) => request,
+        Err(None) => return, // nothing was said on it
+        Err(Some(Unheard { why, api })) => return refuse(&why, api, "", false),
+    };
+    // A HEAD is a GET whose answer is its head alone.
+    let bare = head.method == "HEAD";
+    let (method, path) = (if bare { "GET" } else { head.method.as_str() }, head.path.split('?').next().unwrap());
+    let route = path.strip_prefix("/v1").unwrap_or(path).trim_end_matches('/');
+    let here = s.peer_addr().is_ok_and(|a| a.ip().is_loopback());
+    let say = |status: u16, body: &str| {
+        let _ = reply_with(&s, status, "", body, bare);
+    };
+    let to = match (method, route) {
         ("POST", "/chat/completions") => To::Chat,
         ("POST", "/messages") => To::Messages,
         ("POST", "/messages/count_tokens") => To::Count,
-        ("GET", "/models") => {
-            let _ = reply(&s, 200, served.models.wait());
-            return;
-        }
+        ("GET", "/models") => return say(200, served.models.wait()),
         ("POST", "/keyhole/lan") => {
-            let (status, said) = switch_lan(&s, &body, line, served, lan);
-            let _ = reply(&s, status, &said);
-            return;
+            let (status, said) = switch_lan(&s, &body, served, lan);
+            return say(status, &said);
         }
-        ("POST", "/keyhole/forget") if s.peer_addr().is_ok_and(|a| a.ip().is_loopback()) => To::Forget,
-        ("POST", "/keyhole/saved") if s.peer_addr().is_ok_and(|a| a.ip().is_loopback()) => To::Saved,
+        ("POST", "/keyhole/forget") if here => To::Forget,
+        ("POST", "/keyhole/saved") if here => To::Saved,
         ("GET", "/health") => {
-            let _ = match served.models.get() {
-                Some(_) => reply(&s, 200, &object([("status", "ok".into()), ("busy", Json::Bool(served.busy.load(Relaxed))), ("tune", served.tune.get().copied().unwrap_or("none").into())]).to_string()),
-                None => reply(&s, 503, &object([("status", "loading".into())]).to_string()),
+            return match served.models.get() {
+                Some(_) => say(200, &object([("status", "ok".into()), ("busy", Json::Bool(served.busy.load(Relaxed))), ("tune", served.tune.get().copied().unwrap_or("none").into())]).to_string()),
+                None => say(503, &object([("status", "loading".into())]).to_string()),
             };
-            return;
+        }
+        ("GET", one) if one.starts_with("/models/") => {
+            let id = unescaped(&one["/models/".len()..]);
+            return match model(served.models.wait(), &id) {
+                Some(model) => say(200, &model),
+                None => refuse(&Refusal::new(404, format!("the model {id} is not served here: GET /v1/models names the one that is")).of("model").code("model_not_found"), head.api(), "", bare),
+            };
+        }
+        (_, "/chat/completions" | "/messages" | "/messages/count_tokens") => {
+            return refuse(&Refusal::new(405, format!("{} is not taken at {path}: send a POST", head.method)).code("method_not_supported"), head.api(), "Allow: POST\r\n", bare);
+        }
+        (_, "/models" | "/health") => {
+            return refuse(&Refusal::new(405, format!("{} is not taken at {path}: send a GET", head.method)).code("method_not_supported"), head.api(), "Allow: GET, HEAD\r\n", bare);
         }
         _ => {
-            let _ = reply(&s, 404, &error(&format!("no such request: {method} {path}"), "invalid_request_error", None));
-            return;
+            let there = "The engine answers POST /v1/chat/completions, POST /v1/messages, POST /v1/messages/count_tokens, GET /v1/models and GET /health";
+            return refuse(&Refusal::new(404, format!("no such request: {} {path}. {there}", head.method)), head.api(), "", bare);
         }
     };
-    served.line.fetch_add(1, Relaxed);
-    let _ = line.send(Asked { s, to, body, taken, _held: held });
+    let body = Arc::new(body);
+    let n = served.line.join(Asked { s, to, body: body.clone(), taken, streams: false, _held: hold });
+    beside(served, n, to, &body);
 }

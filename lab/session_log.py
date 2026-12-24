@@ -74,7 +74,7 @@ def read(path):
     rows, picks, sheds = {}, [], {}
     for line in open(path, encoding="utf-8", errors="replace"):
         if m := REQUEST.match(line):
-            rows[int(m[1])] = dict(n=int(m[1]), prompt=int(m[2]), kept=int(m[3]), run=int(m[4]), run_s=float(m[5]), written=int(m[6]), write_s=float(m[7]), think=0, answer=0, call=0, top=(0, 0, 0), markup={})
+            rows[int(m[1])] = dict(n=int(m[1]) % 100000, prompt=int(m[2]), kept=int(m[3]), run=int(m[4]), run_s=float(m[5]), written=int(m[6]), write_s=float(m[7]), think=0, answer=0, call=0, top=(0, 0, 0), markup={})
         elif (m := KINDS.match(line)) and int(m[1]) in rows:
             rows[int(m[1])].update(think=int(m[3]), answer=int(m[5]), call=int(m[7]), top=(int(m[2]), int(m[4]), int(m[6])))
         elif (m := MARKUP.match(line)) and int(m[1]) in rows:

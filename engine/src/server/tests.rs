@@ -1,4 +1,652 @@
 use super::http::foreign;
+use super::scripted::{self, Model, Script};
+use super::{Door, Format, Server};
+use crate::json::Json;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{atomic::Ordering::Relaxed, Arc};
+use std::time::{Duration, Instant};
+
+/// The whole server on a model that writes what its requests say (scripted.rs), at an address of this PC until the tests'
+/// process ends.
+struct Served {
+    at: SocketAddr,
+    script: Arc<Script>,
+}
+
+/// A server of the scripted model with a context of `ctx` tokens (a byte is one), `set` to be as a start's flags would.
+fn served(format: Format, ctx: usize, set: impl FnOnce(&mut Server) + Send + 'static) -> Served {
+    served_on(TcpListener::bind("127.0.0.1:0").unwrap(), format, ctx, set)
+}
+
+fn served_on(listener: TcpListener, format: Format, ctx: usize, set: impl FnOnce(&mut Server) + Send + 'static) -> Served {
+    let door = Door::open(listener, String::new()).unwrap();
+    let (at, script) = (door.at, Arc::new(Script::default()));
+    let own = script.clone();
+    std::thread::spawn(move || {
+        let g = scripted::head(&scripted::SPECIAL, "qwen35");
+        let mut server = Server::new(Model::new(&g, ctx, own), &g, format, "scripted".into());
+        set(&mut server);
+        server.run(door)
+    });
+    ask(at, "GET /v1/models HTTP/1.1\r\n\r\n"); // which waits for the load
+    Served { at, script }
+}
+
+/// An answer: its status, its head's lines, its body with a chunked one's chunks joined, and whether it came to its end
+/// (the chunk of 0, or as many bytes as its head says).
+#[derive(Debug)]
+struct Said {
+    status: u16,
+    head: String,
+    body: String,
+    whole: bool,
+}
+
+impl Said {
+    fn of(raw: &str) -> Said {
+        let (head, rest) = raw.split_once("\r\n\r\n").unwrap_or_else(|| panic!("no answer's head: {raw:?}"));
+        let status = head.split(' ').nth(1).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{head}"));
+        let mut said = Said { status, head: head.into(), body: rest.into(), whole: false };
+        if said.header("transfer-encoding") == Some("chunked") {
+            let (chunks, ended) = chunks(rest);
+            (said.body, said.whole) = (chunks.concat(), ended);
+        } else {
+            said.whole = said.header("content-length") == Some(rest.len().to_string().as_str());
+        }
+        said
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().skip(1).filter_map(|l| l.split_once(": ")).find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v)
+    }
+
+    fn json(&self) -> Json {
+        Json::parse(self.body.trim()).unwrap_or_else(|e| panic!("{e}: {self:?}"))
+    }
+
+    /// The value at a path of its JSON, such as `choices.0.message.content`, as JSON text; "" where there is none.
+    fn get(&self, path: &str) -> String {
+        at(&self.json(), path)
+    }
+
+    /// A stream's events: each one's name ("" without one) and its data, comments left out.
+    fn events(&self) -> Vec<(String, String)> {
+        self.body.split("\n\n").filter(|e| !e.is_empty()).filter_map(|e| {
+            let line = |name: &str| e.lines().find_map(|l| l.strip_prefix(name)).unwrap_or("").to_string();
+            let (event, data) = (line("event: "), line("data: "));
+            (!data.is_empty()).then_some((event, data))
+        }).collect()
+    }
+}
+
+/// The value at `path` of `v` (`Said::get`).
+fn at(v: &Json, path: &str) -> String {
+    let found = path.split('.').try_fold(v, |v, key| match v {
+        Json::Array(items) => items.get(key.parse::<usize>().ok()?),
+        _ => v.get(key),
+    });
+    found.map_or(String::new(), Json::to_string)
+}
+
+/// A chunked body's chunks, and whether it ended with the chunk of 0.
+fn chunks(mut t: &str) -> (Vec<String>, bool) {
+    let mut out = vec![];
+    while let Some((size, rest)) = t.split_once("\r\n") {
+        let n = usize::from_str_radix(size, 16).expect("a chunk's size");
+        if n == 0 {
+            return (out, rest == "\r\n");
+        }
+        assert_eq!(&rest[n..n + 2], "\r\n");
+        out.push(rest[..n].to_string());
+        t = &rest[n + 2..];
+    }
+    (out, false)
+}
+
+impl Served {
+    /// A POST of `body`, sent and not yet answered.
+    fn send(&self, path: &str, body: &str) -> TcpStream {
+        use std::io::Write;
+        let mut c = TcpStream::connect(self.at).unwrap();
+        c.write_all(format!("POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", self.at, body.len()).as_bytes()).unwrap();
+        c
+    }
+
+    fn post(&self, path: &str, body: &str) -> Said {
+        read(self.send(path, body))
+    }
+
+    /// A chat-completions request of one message that has the model write `reply`, with `more` fields.
+    fn chat(&self, reply: &str, more: &str) -> Said {
+        self.post("/v1/chat/completions", &format!(r#"{{"messages": [{{"role": "user", "content": {}}}]{more}}}"#, Json::from(format!("«{reply}»"))))
+    }
+
+    /// The same of the Messages API.
+    fn message(&self, reply: &str, more: &str) -> Said {
+        self.post("/v1/messages", &format!(r#"{{"model": "m", "max_tokens": 1000, "messages": [{{"role": "user", "content": {}}}]{more}}}"#, Json::from(format!("«{reply}»"))))
+    }
+}
+
+/// A connection's whole answer.
+fn read(mut c: TcpStream) -> Said {
+    use std::io::Read;
+    let mut raw = String::new();
+    c.read_to_string(&mut raw).unwrap();
+    Said::of(&raw)
+}
+
+/// The whole way of a request, from its connection to its answer's last byte, by both APIs, streamed and not.
+#[test]
+fn a_request_goes_its_whole_way() {
+    let s = served(Format::Qwen, 8192, |_| ());
+    let reply = "Hm.\n</think>\n\nHello.";
+    let chat = s.chat(reply, "");
+    assert_eq!((chat.status, chat.whole, chat.get("choices.0.message.content").as_str(), chat.get("choices.0.message.reasoning_content").as_str(), chat.get("choices.0.finish_reason").as_str()), (200, true, r#""Hello.""#, r#""Hm.""#, r#""stop""#), "{chat:?}");
+    let message = s.message(reply, "");
+    assert_eq!((message.status, message.get("content").as_str(), message.get("stop_reason").as_str()), (200, r#"[{"type":"thinking","thinking":"Hm.","signature":"keyhole"},{"type":"text","text":"Hello."}]"#, r#""end_turn""#), "{message:?}");
+    let events = s.chat(reply, r#", "stream": true"#);
+    assert!(events.whole && events.header("content-type") == Some("text/event-stream") && events.events().last().unwrap().1 == "[DONE]", "{events:?}");
+    let events: Vec<String> = s.message(reply, r#", "stream": true"#).events().into_iter().map(|e| e.0).collect();
+    assert_eq!((events[0].as_str(), events[1].as_str(), events[events.len() - 2].as_str(), events[events.len() - 1].as_str()), ("message_start", "content_block_start", "message_delta", "message_stop"));
+    // The conversation goes on from what the context holds.
+    let on = format!(r#"{{"messages": [{{"role": "user", "content": {}}}, {{"role": "assistant", "content": "Hello."}}, {{"role": "user", "content": "«Hm.\n</think>\n\nBye.»"}}]}}"#, Json::from(format!("«{reply}»")));
+    let on = s.post("/v1/chat/completions", &on);
+    assert_eq!(on.get("choices.0.message.content"), r#""Bye.""#);
+    assert!(on.get("usage.prompt_tokens_details.cached_tokens").parse::<usize>().unwrap() > 200, "{on:?}");
+    assert!(s.script.held.lock().unwrap().contains("Hello.<|im_end|>\n<|im_start|>user\n«Hm."), "the model's own turn");
+}
+
+/// A conversation past the context is refused in the words each API's clients know, whether its tokens were counted or its
+/// text was too long to be. OpenAI's sentence is the one litellm looks for (`is_error_str_context_window_exceeded`), and
+/// the two numbers of Anthropic's the ones Claude Code does (`prompt is too long\W{0,3}\d+ tokens? > \d+` in its binary).
+#[test]
+fn a_context_that_overflows_is_said_in_the_apis_words() {
+    let s = served(Format::Qwen, 1024, |_| ());
+    let ask = |path: &str, n: usize| s.post(path, &format!(r#"{{"max_tokens": 8, "messages": [{{"role": "user", "content": "{}"}}]}}"#, "7".repeat(n)));
+    for (n, tokens) in [(2000, "2238"), (40_000, "at least 2515")] {
+        let chat = ask("/v1/chat/completions", n);
+        assert_eq!((chat.status, chat.get("error.type").as_str(), chat.get("error.param").as_str(), chat.get("error.code").as_str()), (400, r#""invalid_request_error""#, r#""messages""#, r#""context_length_exceeded""#), "{chat:?}");
+        assert!(chat.get("error.message").starts_with(&format!("\"This model's maximum context length is 1024 tokens. However, your messages resulted in {tokens} tokens, ")), "{chat:?}");
+    }
+    assert_eq!(ask("/v1/messages", 2000).get("error.message"), r#""prompt is too long: 2238 tokens > 1023 maximum""#);
+    for path in ["/v1/messages", "/v1/messages/count_tokens"] {
+        assert_eq!(ask(path, 40_000).get("error.message"), r#""prompt is too long: 2515 tokens > 1023 maximum, by the bytes of its text alone""#, "{path}");
+    }
+    assert_eq!(ask("/v1/messages", 780).get("error.message"), r#""input length and `max_tokens` exceed context limit: 1018 + 8 > 1024, decrease input length or `max_tokens` and try again""#);
+}
+
+/// The text of a call to Read, as the model writes it; the tool as each API declares it.
+fn call(path: &str) -> String {
+    format!("<tool_call>\n<function=Read>\n<parameter=path>\n{path}\n</parameter>\n</function>\n</tool_call>")
+}
+const SCHEMA: &str = r#"{"type": "object", "properties": {"path": {"type": "string"}}}"#;
+fn chat_tools() -> String {
+    format!(r#", "tools": [{{"type": "function", "function": {{"name": "Read", "parameters": {SCHEMA}}}}}, {{"type": "function", "function": {{"name": "List", "parameters": {SCHEMA}}}}}]"#)
+}
+fn message_tools() -> String {
+    format!(r#", "tools": [{{"name": "Read", "input_schema": {SCHEMA}}}, {{"name": "List", "input_schema": {SCHEMA}}}]"#)
+}
+
+/// A request for one call at most (`parallel_tool_calls` false, `disable_parallel_tool_use`) gets one: the turn ends behind
+/// it, and the context holds the turn as if the model had ended it there. Every call went out before, to a client that runs
+/// one a reply.
+#[test]
+fn one_call_a_reply_where_a_request_asks_for_one() {
+    let s = served(Format::Qwen, 8192, |_| ());
+    let two = format!("Both.\n</think>\n\nReading.\n\n{}\n{}", call("a.md"), call("b.md"));
+    let names = |said: &Said, key: &str| said.body.matches(key).count();
+    let both = s.chat(&two, &chat_tools());
+    assert_eq!((names(&both, r#""name":"Read""#), both.get("choices.0.finish_reason").as_str()), (2, r#""tool_calls""#), "{both:?}");
+    for more in [r#", "parallel_tool_calls": false"#, r#", "parallel_tool_calls": false, "stream": true"#] {
+        let one = s.chat(&two, &(chat_tools() + more));
+        assert!(names(&one, r#""name":"Read""#) == 1 && one.body.contains(r#""finish_reason":"tool_calls""#) && one.whole && !one.body.contains("b.md"), "{one:?}");
+    }
+    let one = s.message(&two, &(message_tools() + r#", "tool_choice": {"type": "auto", "disable_parallel_tool_use": true}"#));
+    assert_eq!((names(&one, r#""type":"tool_use""#), one.get("content.2.input").as_str(), one.get("stop_reason").as_str()), (1, r#"{"path":"a.md"}"#, r#""tool_use""#), "{one:?}");
+    // Sent back with its result, the turn is the model's own: the context goes on behind it.
+    let kept = one.get("usage.output_tokens").parse::<usize>().unwrap() + one.get("usage.input_tokens").parse::<usize>().unwrap() + one.get("usage.cache_read_input_tokens").parse::<usize>().unwrap() - 1;
+    let on = s.post("/v1/messages", &format!(r#"{{"max_tokens": 99, "messages": [{{"role": "user", "content": {}}}, {{"role": "assistant", "content": {}}}, {{"role": "user", "content": [{{"type": "tool_result", "tool_use_id": "t", "content": "«Hm.\n</think>\n\nDone.»"}}]}}]{}, "tool_choice": {{"type": "auto", "disable_parallel_tool_use": true}}}}"#, Json::from(format!("«{two}»")), one.get("content"), message_tools()));
+    assert_eq!((on.get("content.1.text").as_str(), on.get("usage.cache_read_input_tokens")), (r#""Done.""#, kept.to_string()), "{on:?}");
+    // Two calls in one block, or without one: the second ends the reply where it begins.
+    let block = format!("Hm.\n</think>\n\n{}", call("a.md").replace("\n</tool_call>", &call("b.md").replace("<tool_call>", "")));
+    let one = s.chat(&block, &(chat_tools() + r#", "parallel_tool_calls": false"#));
+    assert!(names(&one, r#""name":"Read""#) == 1 && one.get("choices.0.finish_reason") == r#""tool_calls""#, "{one:?}");
+}
+
+/// Without tools, or with `tool_choice` none, a reply makes no call, whatever the model writes; and what it had begun of one
+/// is not in the conversation that goes on: it stood there, unclosed, between the reply's text and the next message.
+#[test]
+fn no_call_where_a_request_wants_none() {
+    let s = served(Format::Qwen, 8192, |_| ());
+    let calls = format!("Hm.\n</think>\n\nLet me see.\n\n{}", call("a.md"));
+    for more in ["".to_string(), chat_tools() + r#", "tool_choice": "none""#] {
+        let said = s.chat(&calls, &more);
+        assert_eq!((said.get("choices.0.message.content").as_str(), said.get("choices.0.finish_reason").as_str(), said.get("choices.0.message.tool_calls").as_str()), (r#""Let me see.""#, r#""stop""#, ""), "{more}");
+        s.post("/v1/chat/completions", &format!(r#"{{"messages": [{{"role": "user", "content": {}}}, {{"role": "assistant", "content": "Let me see."}}, {{"role": "user", "content": "«Hm.\n</think>\n\nBye.»"}}]{more}}}"#, Json::from(format!("«{calls}»"))));
+        let held = s.script.held.lock().unwrap().clone();
+        assert!(held.contains("Let me see.<|im_end|>\n<|im_start|>user\n«Hm."), "{held}");
+    }
+}
+
+/// A reply's id is not one of another start's, by either API, and stays in the form the log's readers know (`msg_` or
+/// `chatcmpl-` and digits: app/host/status.mjs, lab/), its last five digits the count of the requests.
+#[test]
+fn reply_ids_differ_from_one_start_to_the_next() {
+    use super::{request_id, Api};
+    assert_eq!((request_id(Api::Messages, 90_007, 12), request_id(Api::Chat, 5, 100_001)), ("msg_1000700012".into(), "chatcmpl-1000600001".into()));
+    let ids = |s: &Served| [s.chat("Hm.\n</think>\n\nHello.", "").get("id"), s.message("Hm.\n</think>\n\nHello.", "").get("id")];
+    let (one, other) = (ids(&served(Format::Qwen, 2048, |_| ())), ids(&served(Format::Qwen, 2048, |_| ())));
+    assert!(one[0] != other[0] && one[1] != other[1], "{one:?} {other:?}"); // of 90,000 starts, the same one
+    assert!(one[0].starts_with("\"chatcmpl-") && one[0].ends_with("00001\"") && one[1].starts_with("\"msg_") && one[1].ends_with("00002\""), "{one:?}");
+}
+
+/// The text of a chat-completions stream: its deltas' contents joined.
+fn streamed(said: &Said) -> String {
+    said.events().iter().filter_map(|(_, data)| Json::parse(data).ok()).map(|e| at(&e, "choices.0.delta.content")).filter(|t| !t.is_empty()).map(|t| Json::parse(&t).unwrap().text()).collect()
+}
+
+/// A request's stop texts end the answer before the first of them, by both APIs, streamed and not, and each says so as its
+/// API does. They were passed over, and the answer went on. The thinking is not searched. What was written of the turn
+/// behind the stop is not in the conversation that goes on, since the client has not seen it.
+#[test]
+fn a_stop_text_ends_the_answer() {
+    let s = served(Format::Qwen, 8192, |_| ());
+    let reply = "One; two; Observation.\n</think>\n\nThought: look.\nObservation: 5; and on.";
+    for more in [r#", "stop": "\nObservation:""#, r#", "stop": [";", "\nObservation:"]"#] {
+        let said = s.chat(reply, more);
+        assert_eq!((said.get("choices.0.message.content").as_str(), said.get("choices.0.finish_reason").as_str(), said.get("choices.0.message.reasoning_content").as_str()), (r#""Thought: look.""#, r#""stop""#, r#""One; two; Observation.""#), "{more}");
+        let said = s.chat(reply, &format!(r#"{more}, "stream": true"#));
+        assert!(streamed(&said) == "Thought: look." && said.whole && said.body.contains(r#""finish_reason":"stop""#), "{said:?}");
+    }
+    let said = s.message(reply, r#", "stop_sequences": ["5"]"#);
+    assert_eq!((said.get("content.1.text").as_str(), said.get("stop_reason").as_str(), said.get("stop_sequence").as_str()), (r#""Thought: look.\nObservation: ""#, r#""stop_sequence""#, r#""5""#));
+    let events = s.message(reply, r#", "stop_sequences": ["5"], "stream": true"#).events();
+    assert!(events[events.len() - 2].1.starts_with(r#"{"type":"message_delta","delta":{"stop_reason":"stop_sequence","stop_sequence":"5"},"#), "{events:?}");
+    // One that does not come changes nothing, and what was held back for it is there.
+    let said = s.message("Hm.\n</think>\n\nDone: EN", r#", "stop_sequences": ["END"]"#);
+    assert_eq!((said.get("content.1.text").as_str(), said.get("stop_reason").as_str(), said.get("stop_sequence").as_str()), (r#""Done: EN""#, r#""end_turn""#, "null"));
+    let wrong = s.chat(reply, r#", "stop": 5"#);
+    assert_eq!((wrong.status, wrong.get("error.param").as_str()), (400, r#""stop""#));
+    s.post("/v1/chat/completions", &format!(r#"{{"messages": [{{"role": "user", "content": {}}}, {{"role": "assistant", "content": "Thought: look."}}, {{"role": "user", "content": "«Hm.\n</think>\n\nBye.»"}}]}}"#, Json::from(format!("«{reply}»"))));
+    assert!(s.script.held.lock().unwrap().contains("Thought: look.<|im_end|>\n<|im_start|>user\n«Hm."));
+}
+
+/// A request that asks for a call gets one: the answer begins with its opening, which the server writes in the model's place
+/// once the thinking is over, whichever of the two ends that, or at once where the reply does not think. It was taken as
+/// "auto", and the model could answer in words a program that waits for a call.
+#[test]
+fn a_reply_that_must_be_a_call_begins_with_one() {
+    let s = served(Format::Qwen, 8192, |_| ());
+    let held = || s.script.held.lock().unwrap().clone();
+    // (The space it begins with is in none of the server's words, which the scripted model would take for its own.)
+    let rest = " <parameter=path>\nsrc\n</parameter>\n</function>\n</tool_call>";
+    // Of any tool the model writes the name; of one, the server does, and nothing comes behind that call.
+    let any = format!("Hm.\n</think><function=List>\n{rest}");
+    let one = format!("Hm.\n</think>{rest}\nDone.");
+    for (reply, choice, name) in [(&any, r#""required""#, "List"), (&one, r#"{"type": "function", "function": {"name": "Read"}}"#, "Read")] {
+        let said = s.chat(reply, &format!(r#"{}, "tool_choice": {choice}"#, chat_tools()));
+        let call = |key: &str| said.get(&format!("choices.0.message.tool_calls.0.function.{key}"));
+        assert_eq!((call("name"), call("arguments"), said.get("choices.0.finish_reason"), said.get("choices.0.message.content")), (format!("{name:?}"), r#""{\"path\":\"src\"}""#.into(), r#""tool_calls""#.into(), "null".into()), "{said:?}");
+        assert!(held().contains("«") && held().contains(&format!("Hm.\n</think>\n\n<tool_call>{}<function={name}>\n <parameter=path>", if name == "Read" { "\n" } else { "" })), "{}", held());
+    }
+    for (reply, choice, name) in [(&any, r#"{"type": "any"}"#, "List"), (&one, r#"{"type": "tool", "name": "Read"}"#, "Read")] {
+        let said = s.message(reply, &format!(r#"{}, "tool_choice": {choice}"#, message_tools()));
+        assert_eq!((said.get("content.1.name"), said.get("content.1.input"), said.get("content.2"), said.get("stop_reason")), (format!("{name:?}"), r#"{"path":"src"}"#.into(), String::new(), r#""tool_use""#.into()), "{said:?}");
+    }
+    let named = r#", "tool_choice": {"type": "function", "function": {"name": "Read"}}"#;
+    // No thinking: the call is the reply's first word.
+    let said = s.chat(rest, &format!(r#"{}{named}, "reasoning_effort": "none""#, chat_tools()));
+    assert!(said.get("choices.0.message.tool_calls.0.function.name") == r#""Read""# && held().contains("</think>\n\n<tool_call>\n<function=Read>\n <parameter=path>"), "{said:?} {}", held());
+    // The thinking reaches its cap, half of the reply's room, and the server closes it: the call follows the close.
+    let said = s.chat(&format!("{}{rest}", "a thought ".repeat(30)), &format!(r#"{}{named}, "max_tokens": 600"#, chat_tools()));
+    assert!(said.get("choices.0.message.tool_calls.0.function.name") == r#""Read""# && held().contains("a thought \n</think>\n\n<tool_call>\n<function=Read>\n <parameter=path>"), "{said:?} {}", held());
+    // What cannot be asked for: a tool that is not there, and a call without tools.
+    for more in [format!(r#"{}, "tool_choice": {{"type": "function", "function": {{"name": "Raed"}}}}"#, chat_tools()), r#", "tool_choice": "required""#.into()] {
+        let said = s.chat("Hm.\n</think>\n\nHello.", &more);
+        assert_eq!((said.status, said.get("error.param").as_str()), (400, r#""tool_choice""#), "{said:?}");
+    }
+    // Some of the tools, and one of them asked for: no other is declared.
+    let said = s.chat(&any, &format!(r#"{}, "tool_choice": {{"type": "allowed_tools", "allowed_tools": {{"mode": "required", "tools": [{{"type": "function", "function": {{"name": "List"}}}}]}}}}"#, chat_tools()));
+    assert!(said.get("choices.0.message.tool_calls.0.function.name") == r#""List""# && !held().contains(r#""name": "Read""#), "{said:?}");
+}
+
+/// The usage of a stream: in its last chunk, or where `stream_options` asks for it in a chunk of its own behind that, with
+/// no choice, every other chunk having it as null. It came in the last chunk alone, whatever was asked. The thinking's
+/// tokens are counted with those that close it.
+#[test]
+fn a_streams_usage_comes_as_it_is_asked_for() {
+    let s = served(Format::Qwen, 4096, |_| ());
+    let chunks = |more: &str| -> Vec<Json> {
+        let said = s.chat("Hm.\n</think>\n\nHello.", &format!(r#", "stream": true{more}"#)).events();
+        assert_eq!(said.last().unwrap().1, "[DONE]");
+        said[..said.len() - 1].iter().map(|(_, data)| Json::parse(data).unwrap()).collect()
+    };
+    let usage = |c: &Json| (at(c, "usage.completion_tokens"), at(c, "usage.completion_tokens_details.reasoning_tokens"));
+    let plain = chunks("");
+    let (last, others) = plain.split_last().unwrap();
+    assert_eq!((usage(last), at(last, "choices.0.finish_reason").as_str()), (("14".into(), "7".into()), r#""stop""#), "{last}");
+    assert!(others.iter().all(|c| c.get("usage").is_none()));
+    let asked = chunks(r#", "stream_options": {"include_usage": true}"#);
+    let (last, others) = asked.split_last().unwrap();
+    assert_eq!((usage(last), at(last, "choices").as_str()), (("14".into(), "7".into()), "[]"), "{last}");
+    assert!(others.iter().all(|c| c.get("usage") == Some(&Json::Null)) && at(others.last().unwrap(), "choices.0.finish_reason") == r#""stop""#);
+}
+
+/// What the engine cannot give is refused by the field's name, and the same fields asking for nothing go through. They were
+/// passed over: a program that asked for three answers, or for probabilities, got one answer and no word of the rest.
+#[test]
+fn what_the_engine_cannot_give_is_refused_by_name() {
+    let s = served(Format::Qwen, 4096, |_| ());
+    let reply = "Hm.\n</think>\n\nHello.";
+    for (more, param) in [
+        (r#", "n": 2"#, "n"),
+        (r#", "logprobs": true"#, "logprobs"),
+        (r#", "logprobs": false, "top_logprobs": 3"#, "top_logprobs"),
+        (r#", "functions": [{"name": "f", "parameters": {}}]"#, "functions"),
+        (r#", "function_call": {"name": "f"}"#, "function_call"),
+        (r#", "stream": "true""#, "stream"),
+        (r#", "temperature": 9"#, "temperature"),
+    ] {
+        let said = s.chat(reply, more);
+        assert_eq!((said.status, said.get("error.type").as_str(), said.get("error.param")), (400, r#""invalid_request_error""#, format!("{param:?}")), "{said:?}");
+        assert!(said.get("error.message").contains(param), "{said:?}");
+        let said = s.message(reply, more);
+        assert_eq!((said.status, said.get("type").as_str(), said.get("error.type").as_str()), (400, r#""error""#, r#""invalid_request_error""#), "{said:?}");
+    }
+    let nothing = r#", "n": 1, "logprobs": false, "top_logprobs": 0, "functions": [], "function_call": null, "stream": null, "stop": null, "tool_choice": null, "response_format": null, "stream_options": null"#;
+    assert_eq!(s.chat(reply, nothing).get("choices.0.message.content"), r#""Hello.""#);
+    // What it leaves out is answered without: Claude Code sends some of it by itself.
+    let own = r#", "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 8}], "thread": {"type": "create"}, "thinking": {"type": "enabled", "budget_tokens": 1024}"#;
+    assert_eq!(s.message(reply, own).get("content.1.text"), r#""Hello.""#);
+    let left = |body: &str| super::request::left_out(&Json::parse(body).unwrap());
+    assert_eq!(left(&format!("{{{}}}", &own[2..])), ["web_search", "thread", "thinking.budget_tokens"]);
+    assert_eq!(left(r#"{"tools": [{"type": "sk-secret", "name": "x"}, {"name": "Read", "input_schema": {}}, {"type": "function", "function": {}}], "presence_penalty": 0, "min_p": 0.1}"#), ["a tool of a type of its own", "min_p"]);
+}
+
+/// A request that wants JSON has the model asked for it, at the end of the system text, by either API and with the schema it
+/// gives; the count says the same prompt. It was passed over, so that the model never saw the schema.
+#[test]
+fn json_is_asked_for_at_the_end_of_the_system_text() {
+    let reply = "Hm.\n</think>\n\n{}";
+    let asked = "Your answer to the user is JSON and nothing else: no words before or after it, and no code fence around it.";
+    let schema = r#"{"type": "object", "properties": {"title": {"type": "string"}}}"#;
+    for format in [Format::Qwen, Format::Templated(crate::qwen::Template::Qwen4)] {
+        let s = served(format, 8192, |_| ());
+        let held = |said: Said| {
+            assert_eq!(said.status, 200, "{said:?}");
+            s.script.held.lock().unwrap().clone()
+        };
+        let chat = held(s.chat(reply, &format!(r#", "response_format": {{"type": "json_schema", "json_schema": {{"name": "t", "description": "a chat's title", "strict": true, "schema": {schema}}}}}"#)));
+        assert!(chat.contains(&format!("{asked} It matches this JSON schema (a chat's title):\n{schema}<|im_end|>\n<|im_start|>user\n")), "{chat}");
+        let message = held(s.message(reply, &format!(r#", "system": "Be brief.", "output_config": {{"format": {{"type": "json_schema", "schema": {schema}}}}}"#)));
+        assert!(message.contains(&format!("Be brief.\n\n{asked} It matches this JSON schema:\n{schema}<|im_end|>\n<|im_start|>user\n")), "{message}");
+        assert!(held(s.chat(reply, r#", "response_format": {"type": "json_object"}"#)).contains(&format!("{asked} It is one JSON object.<|im_end|>")));
+        assert_eq!(held(s.chat(reply, r#", "response_format": {"type": "text"}"#)), held(s.chat(reply, "")));
+        let counted = s.post("/v1/messages/count_tokens", &format!(r#"{{"messages": [{{"role": "user", "content": "hi"}}], "output_config": {{"format": {{"type": "json_schema", "schema": {schema}}}}}}}"#));
+        let plain = s.post("/v1/messages/count_tokens", r#"{"messages": [{"role": "user", "content": "hi"}]}"#);
+        let n = |said: &Said| said.get("input_tokens").parse::<usize>().unwrap();
+        assert!(n(&counted) > n(&plain) + asked.len() + schema.len(), "{counted:?} {plain:?}");
+    }
+    let s = served(Format::Qwen, 4096, |_| ());
+    assert!(s.chat(reply, r#", "response_format": {"type": "xml"}"#).get("error.message").contains("json_schema"));
+}
+
+/// While a reply is written, the requests behind it are not left alone: what is wrong with one is said at once and in its
+/// own status; a stream gets its head and a sign of life, by either API, and then its answer or, for what only the server
+/// finds at its turn, an error event; one that does not stream waits in silence; and a client that goes gives up its place.
+/// Each of them heard nothing until the reply before it had ended.
+#[test]
+fn a_request_that_waits_is_not_left_alone() {
+    use std::io::Read;
+    let s = served(Format::Qwen, 4096, |_| ());
+    let ask = |reply: &str, more: &str| format!(r#"{{"max_tokens": 900, "messages": [{{"role": "user", "content": {}}}]{more}}}"#, Json::from(format!("«{reply}»")));
+    let hello = "Hm.\n</think>\n\nHello.";
+    s.script.pace.store(20, Relaxed);
+    let t = Instant::now();
+    let long = s.send("/v1/chat/completions", &ask(&format!("Hm.\n</think>\n\n{}", "word ".repeat(120)), "")); // some 4 s
+    std::thread::sleep(Duration::from_millis(300));
+    // In the line, in this order: two streams, one that does not stream, one whose client goes.
+    let (chat, message) = (s.send("/v1/chat/completions", &ask(hello, r#", "stream": true"#)), s.send("/v1/messages", &ask(hello, r#", "stream": true"#)));
+    let (whole, left) = (s.send("/v1/messages", &ask(hello, "")), s.send("/v1/chat/completions", &ask("Nobody waits for this.", "")));
+    drop(left);
+    // Faults, each behind all of these, and each said at once.
+    for (path, body, status, says) in [
+        ("/v1/chat/completions", "{no".to_string(), 400, "not JSON"),
+        ("/v1/chat/completions", ask(hello, r#", "n": 3"#), 400, "n must be 1"),
+        ("/v1/chat/completions", ask(&"x".repeat(5000), ""), 400, "maximum context length is 4096 tokens"),
+        ("/v1/messages", ask(&"x".repeat(5000), ""), 400, "prompt is too long: 5"),
+        ("/v1/messages/count_tokens", r#"{"messages": []}"#.into(), 400, "at least one message"),
+    ] {
+        let said = s.post(path, &body);
+        assert!(said.status == status && said.body.contains(says), "{said:?}");
+        assert_eq!(said.body.starts_with(r#"{"type":"error""#), path.starts_with("/v1/messages"), "{said:?}");
+    }
+    assert!(t.elapsed() < Duration::from_millis(2300), "the faults are said while the first reply is written: {:?}", t.elapsed());
+    // A stream's first bytes come while the reply before it is written.
+    let first = |mut c: TcpStream| {
+        let mut b = [0u8; 4096];
+        let n = c.read(&mut b).unwrap();
+        assert!(t.elapsed() < Duration::from_millis(3800), "{:?}", t.elapsed());
+        let mut raw = String::from_utf8(b[..n].to_vec()).unwrap();
+        c.read_to_string(&mut raw).unwrap();
+        Said::of(&raw)
+    };
+    let (chat, message) = std::thread::scope(|scope| {
+        let (chat, message) = (scope.spawn(|| first(chat)), scope.spawn(|| first(message)));
+        (chat.join().unwrap(), message.join().unwrap())
+    });
+    assert!(chat.status == 200 && chat.body.starts_with(": waiting for the request before it\n\n") && streamed(&chat) == "Hello." && chat.whole, "{chat:?}");
+    let events: Vec<String> = message.events().into_iter().map(|e| e.0).collect();
+    assert!(events[0] == "ping" && events.iter().any(|e| e == "message_start") && events.last().unwrap() == "message_stop", "{events:?}");
+    let whole = read(whole);
+    assert_eq!((whole.status, whole.get("content.1.text").as_str()), (200, r#""Hello.""#));
+    assert_eq!(read(long).status, 200);
+    assert!(!s.script.held.lock().unwrap().contains("Nobody"));
+}
+
+/// A client that sends more than its request and goes is seen to go: the reply ends, and the next request is served. The
+/// line's ends behind its body hid that it had closed its end, and the reply was written whole for nobody.
+#[test]
+fn a_client_that_goes_is_seen_behind_what_it_sent() {
+    use std::io::Write;
+    let s = served(Format::Qwen, 8192, |_| ());
+    s.script.pace.store(10, Relaxed);
+    let mut c = s.send("/v1/chat/completions", &format!(r#"{{"messages": [{{"role": "user", "content": {}}}]}}"#, Json::from(format!("«Hm.\n</think>\n\n{}»", "word ".repeat(1000)))));
+    std::thread::sleep(Duration::from_millis(100));
+    c.write_all(b"\r\n\r\n").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    drop(c);
+    let t = Instant::now();
+    assert_eq!(s.chat("Hm.\n</think>\n\nHello.", "").get("choices.0.message.content"), r#""Hello.""#);
+    assert!(t.elapsed() < Duration::from_secs(5), "the reply of 5,000 tokens takes 17 s: {:?}", t.elapsed());
+}
+
+/// What asks for no reply is answered as HTTP and each API have it: a HEAD as its GET without the body, the model by its id,
+/// a method that is not taken, a path that is not there, and a refusal at the door in the shape of the API it was asked by.
+/// A HEAD and the model's id got 404, and every refusal at the door had OpenAI's shape.
+#[test]
+fn the_door_answers_in_each_apis_shape() {
+    let s = served(Format::Qwen, 4096, |_| ());
+    let ask = |method: &str, path: &str, more: &str| Said::of(&ask(s.at, &format!("{method} {path} HTTP/1.1\r\nHost: {}\r\n{more}\r\n", s.at)));
+    let version = "anthropic-version: 2023-06-01\r\n";
+    for path in ["/health", "/v1/models", "/v1/models/scripted"] {
+        let (get, head) = (ask("GET", path, ""), ask("HEAD", path, ""));
+        assert_eq!((get.status, head.status, head.header("content-length"), head.body.as_str()), (200, 200, get.header("content-length"), ""), "{path}");
+    }
+    let list = ask("GET", "/v1/models/", "");
+    let one = ask("GET", "/v1/models/%73cripted", version);
+    assert_eq!((one.get("id"), one.get("type"), one.get("object"), list.get("data.0")), (r#""scripted""#.into(), r#""model""#.into(), r#""model""#.into(), one.json().to_string()));
+    let (other, theirs) = (ask("GET", "/v1/models/gpt", ""), ask("GET", "/v1/models/gpt", version));
+    assert_eq!((other.status, other.get("error.code").as_str(), theirs.status, theirs.get("type").as_str(), theirs.get("error.type").as_str()), (404, r#""model_not_found""#, 404, r#""error""#, r#""not_found_error""#));
+    for (method, path, allow) in [("GET", "/v1/chat/completions", "POST"), ("OPTIONS", "/v1/messages", "POST"), ("DELETE", "/v1/models", "GET, HEAD")] {
+        let said = ask(method, path, "");
+        assert_eq!((said.status, said.header("allow")), (405, Some(allow)), "{said:?}");
+        assert!(said.get("error.message").contains(&format!("{method} is not taken at {path}")), "{said:?}");
+    }
+    let lost = ask("POST", "/v1/responses", "");
+    assert!(lost.status == 404 && lost.get("error.message").contains("POST /v1/chat/completions") && lost.get("error.type") == r#""invalid_request_error""#, "{lost:?}");
+    let page = "Origin: http://a.example\r\nContent-Length: 0\r\n";
+    let (chat, messages) = (ask("POST", "/v1/chat/completions", page), ask("POST", "/v1/messages?beta=true", page));
+    assert_eq!((chat.status, messages.status, chat.get("type"), messages.get("type"), messages.get("error.type")), (403, 403, String::new(), r#""error""#.into(), r#""permission_error""#.into()));
+}
+
+/// A connection's odd bytes: a header that is not UTF-8 is a header like another; a body that is compressed and a greeting
+/// of TLS are said to be so; and a request refused before all of it had come still gets its refusal, where the connection was
+/// reset on what nobody had read.
+#[test]
+fn a_connections_odd_bytes_are_answered() {
+    use std::io::{Read, Write};
+    let s = served(Format::Qwen, 4096, |_| ());
+    let send = |bytes: &[u8]| {
+        let mut c = TcpStream::connect(s.at).unwrap();
+        let _ = c.write_all(bytes);
+        let mut raw = vec![];
+        c.read_to_end(&mut raw).expect("no reset");
+        Said::of(&String::from_utf8(raw).unwrap())
+    };
+    let body = r#"{"messages": [{"role": "user", "content": "«Hm.\n</think>\n\nHello.»"}]}"#;
+    let head = |more: &[u8]| [b"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\n", more].concat();
+    let latin = send(&[head(b"X-Title: Caf\xe9\r\n"), format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()].concat());
+    assert_eq!((latin.status, latin.get("choices.0.message.content").as_str()), (200, r#""Hello.""#));
+    let packed = send(&head(b"Content-Encoding: gzip\r\nContent-Length: 4\r\n\r\n\x1f\x8b\x08\x00"));
+    assert!(packed.status == 415 && packed.body.contains("Content-Encoding: gzip"), "{packed:?}");
+    let tls = send(b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03");
+    assert!(tls.status == 400 && tls.body.contains("http://"), "{tls:?}");
+    let long = send(&head(format!("X-Long: {}\r\n\r\n", "a".repeat(300_000)).as_bytes()));
+    assert!(long.status == 400 && long.body.contains("longer than 64 KiB"), "{long:?}");
+    let chunk = send(&[head(b"Transfer-Encoding: chunked\r\n\r\nzz\r\n"), vec![b'a'; 300_000]].concat());
+    assert!(chunk.status == 400 && chunk.body.contains("not a hexadecimal number"), "{chunk:?}");
+}
+
+/// The results of calls made together reach the model in the calls' order, whichever came first, by the ids of either API;
+/// results that do not each name a call of the reply before them stay as they were sent.
+#[test]
+fn results_are_put_in_their_calls_order() {
+    let s = served(Format::Qwen, 8192, |_| ());
+    let held = |path: &str, messages: &str| {
+        let said = s.post(path, &format!(r#"{{"max_tokens": 99, "messages": [{{"role": "user", "content": "Read both."}}, {messages}]}}"#));
+        assert_eq!(said.status, 200, "{said:?}");
+        let held = s.script.held.lock().unwrap().clone();
+        ["text of a", "text of b", "And?"].map(|t| held.find(t).unwrap_or_else(|| panic!("{t}: {held}"))).is_sorted()
+    };
+    let made = |id: &str| format!(r#"{{"id": "{id}", "type": "function", "function": {{"name": "Read", "arguments": "{{}}"}}}}"#);
+    let result = |id: &str, text: &str| format!(r#"{{"role": "tool", "tool_call_id": "{id}", "content": "text of {text}"}}"#);
+    let chat = |results: [String; 2]| format!(r#"{{"role": "assistant", "content": null, "tool_calls": [{}, {}]}}, {}, {{"role": "user", "content": "And?"}}"#, made("c1"), made("c2"), results.join(", "));
+    assert!(held("/v1/chat/completions", &chat([result("c1", "a"), result("c2", "b")])));
+    assert!(held("/v1/chat/completions", &chat([result("c2", "b"), result("c1", "a")])), "sent as they came");
+    assert!(!held("/v1/chat/completions", &chat([result("c2", "b"), result("other", "a")])), "one that names no call: as they were sent");
+    assert!(!held("/v1/chat/completions", &chat([result("c2", "b"), result("c2", "a")])), "two for one call: as they were sent");
+    let block = |id: &str, text: &str| format!(r#"{{"type": "tool_result", "tool_use_id": "{id}", "content": "text of {text}"}}"#);
+    let message = |results: [String; 2]| format!(r#"{{"role": "assistant", "content": [{{"type": "tool_use", "id": "t1", "name": "Read", "input": {{}}}}, {{"type": "tool_use", "id": "t2", "name": "Read", "input": {{}}}}]}}, {{"role": "user", "content": [{}, {{"type": "text", "text": "And?"}}]}}"#, results.join(", "));
+    assert!(held("/v1/messages", &message([block("t2", "b"), block("t1", "a")])) && held("/v1/messages", &message([block("t1", "a"), block("t2", "b")])));
+}
+
+/// `v` changed at one place that `draw` picks: a value of another kind put there, a member or an item taken out or doubled.
+fn changed(v: &mut Json, draw: &mut dyn FnMut(usize) -> usize, odd: &[Json]) {
+    match v {
+        Json::Object(members) if !members.is_empty() && draw(5) > 0 => {
+            let k = draw(members.len());
+            match draw(12) {
+                0 => _ = members.remove(k),
+                1 => members.push((members[k].0.clone(), odd[draw(odd.len())].clone())),
+                _ => changed(&mut members[k].1, draw, odd),
+            }
+        }
+        Json::Array(items) if !items.is_empty() && draw(5) > 0 => {
+            let k = draw(items.len());
+            match draw(8) {
+                0 => _ = items.remove(k),
+                1 => items.insert(draw(k + 1), items[k].clone()),
+                _ => changed(&mut items[k], draw, odd),
+            }
+        }
+        _ => *v = odd[draw(odd.len())].clone(),
+    }
+}
+
+/// No request ends the engine or goes without an answer, whatever its fields hold. Requests of both APIs that hold every
+/// field the server reads are changed at one to four places each, by draws that are the same in every run; each is looked
+/// at as the door looks at one that waits, and served. A fault in either shows as an answer that never comes.
+#[test]
+fn no_request_ends_the_engine() {
+    let s = served(Format::Qwen, 4096, |_| ());
+    let seeds = [
+        ("/v1/chat/completions", r#"{"model": "m", "stream": false, "stream_options": {"include_usage": true}, "max_tokens": 60, "max_completion_tokens": 50, "temperature": 1, "top_p": 0.9, "top_k": 20, "seed": 7, "n": 1, "logprobs": false,
+            "stop": ["END", "\n\n"], "tool_choice": "auto", "parallel_tool_calls": false, "reasoning_effort": "low", "response_format": {"type": "json_schema", "json_schema": {"name": "a", "description": "d", "schema": {"type": "object"}, "strict": true}},
+            "tools": [{"type": "function", "function": {"name": "Read", "description": "r", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}],
+            "messages": [{"role": "system", "content": "Be brief."}, {"role": "user", "content": [{"type": "text", "text": "Look."}, {"type": "image_url", "keyhole_grid": [2, 2], "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]},
+                         {"role": "assistant", "content": null, "reasoning_content": "Hm.", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "Read", "arguments": "{\"path\": \"a\"}"}}, {"id": "c2", "type": "function", "function": {"name": "Read", "arguments": "{}"}}]},
+                         {"role": "tool", "tool_call_id": "c2", "content": "b"}, {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "a"}]},
+                         {"role": "user", "content": "«Hm.\n</think>\n\nIt is a.\n\n<tool_call>\n<function=Read>\n<parameter=path>\nb\n</parameter>\n</function>\n</tool_call>»"}]}"#),
+        ("/v1/messages", r#"{"model": "m", "stream": true, "max_tokens": 60, "temperature": 1, "top_p": 0.9, "top_k": 20, "metadata": {"user_id": "u"}, "stop_sequences": ["END"], "thinking": {"type": "adaptive", "budget_tokens": 1024},
+            "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": {"type": "object"}}}, "tool_choice": {"type": "auto", "disable_parallel_tool_use": true}, "system": [{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}],
+            "tools": [{"name": "Read", "description": "r", "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}}}, {"type": "web_search_20260318", "name": "web_search"}],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "Look."}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}, {"type": "document", "title": "t", "source": {"type": "text", "media_type": "text/plain", "data": "words"}}]},
+                         {"role": "assistant", "content": [{"type": "thinking", "thinking": "Hm.", "signature": "keyhole"}, {"type": "text", "text": "So."}, {"type": "tool_use", "id": "t1", "name": "Read", "input": {"path": "a"}}, {"type": "tool_use", "id": "t2", "name": "Read", "input": {}}]},
+                         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t2", "is_error": true, "content": "b"}, {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "image", "source": {}}, {"type": "search_result", "title": "t", "source": "s", "content": [{"type": "text", "text": "a"}]}]},
+                                                      {"type": "text", "text": "«Hm.\n</think>\n\nIt is a.»"}]}]}"#),
+    ];
+    let odd = r#"[null, true, false, 0, -1, 1, 2, 0.5, 1e999, -1e999, 99999999999999999999999, "", " ", "x", "\u0000", "«", "»", "«»", "«<tool_call>»", "«\n</think>\n\n<tool_call>\n<function=»", "«</tool_call></tool_call>»", "<|im_end|>",
+        "<|im_start|>assistant\n", "<|image_pad|>", "🙂", "é", "none", "required", "any", "tool", "function", "assistant", "user", "system", "tool_result", "image", "document", "text", "json_object", "low", "max", [], {}, [[]], [null], [""], ["x", 1],
+        {"type": "text"}, {"type": "text", "text": "x"}, {"type": "image", "keyhole_grid": [100000, 100000]}, {"type": "image_url", "keyhole_grid": [1, 1e999]}, {"type": "document", "source": {"type": "content", "content": [{"type": "document"}]}},
+        {"type": "tool", "name": "Read"}, {"type": "function", "function": {"name": "Read"}}, {"type": "allowed_tools", "allowed_tools": {"mode": "required", "tools": []}}, {"role": "user", "content": "«x»"}, {"role": "tool", "content": null}]"#;
+    let Json::Array(mut odd) = Json::parse(odd).unwrap() else { unreachable!() };
+    odd.push("long ".repeat(3000).as_str().into());
+    let g = scripted::head(&scripted::SPECIAL, "qwen35");
+    let mut tok = crate::tokenizer::Tokenizer::new(&g);
+    tok.bound(4096);
+    let door = super::ahead::Reads { tok: Arc::new(tok), format: Format::Qwen, sampling: (1.0, 1.0, None), model_sampling: false, vocab: g.tokens.len(), ctx: 4096, sheds: false };
+    // A picture's size in tokens is the server's to write (`pictures::GRID`), and a client's own is not read: one of many
+    // millions, taken for true, would fill the memory with the picture's tokens.
+    for (to, path) in [(super::door::To::Chat, "/v1/chat/completions"), (super::door::To::Messages, "/v1/messages"), (super::door::To::Count, "/v1/messages/count_tokens")] {
+        let text = r#"{"max_tokens": 9, "messages": [{"role": "user", "content": [{"type": "image", "source": {}, "keyhole_grid": [100000, 100000]}, {"type": "text", "text": "x"}]}]}"#;
+        let looked = door.look(to, text.as_bytes());
+        assert!(looked.is_ok() && s.post(path, text).status == 200, "{path}: {:?}", looked.map_err(|(kind, why)| (kind.line(), why.message)));
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut draw = |n: usize| {
+        (state ^= state << 13, state ^= state >> 7, state ^= state << 17);
+        (state % n as u64) as usize
+    };
+    let mut answered = [0; 2]; // refused, served
+    for k in 0..6000 {
+        let (path, seed) = seeds[k % 2];
+        let mut body = Json::parse(seed).unwrap();
+        (0..=draw(4)).for_each(|_| changed(&mut body, &mut draw, &odd));
+        let (path, to) = match path {
+            "/v1/messages" if k % 10 == 1 => ("/v1/messages/count_tokens", super::door::To::Count),
+            "/v1/messages" => (path, super::door::To::Messages),
+            _ => (path, super::door::To::Chat),
+        };
+        let text = body.to_string();
+        let looked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| door.look(to, text.as_bytes()).is_ok())).unwrap_or_else(|_| panic!("the door's look at {path} {text}"));
+        if k % 3 > 0 {
+            continue; // the whole way takes a connection each
+        }
+        let mut raw = String::new();
+        let read = std::io::Read::read_to_string(&mut s.send(path, &text), &mut raw);
+        assert!(read.is_ok() && !raw.is_empty(), "no answer to {path} {text}");
+        let said = Said::of(&raw);
+        assert!(said.whole && matches!(said.status, 200 | 400), "{said:?} to {path} {text}");
+        assert_eq!(looked, said.status == 200, "looked at otherwise than served: {said:?} to {path} {text}");
+        answered[looked as usize] += 1;
+    }
+    assert!(answered.iter().all(|&n| n > 200), "{answered:?}");
+    assert_eq!(s.chat("Hm.\n</think>\n\nStill here.", "").get("choices.0.message.content"), r#""Still here.""#);
+}
+
+/// A server of the scripted model for the client programs of this PC: `KEYHOLE_TEST_SERVE=PORT[,SECONDS]`, the seconds it
+/// stays (60 unless given). A request's own text says what the model writes (scripted.rs).
+#[test]
+#[ignore = "it only serves"]
+fn serves_the_clients_of_this_pc() {
+    let set = std::env::var("KEYHOLE_TEST_SERVE").expect("KEYHOLE_TEST_SERVE=PORT[,SECONDS]");
+    let mut set = set.split(',').map(|n| n.parse::<u64>().expect("a number"));
+    let port = set.next().expect("a port") as u16;
+    let s = served_on(TcpListener::bind(("127.0.0.1", port)).unwrap(), Format::Qwen, 32768, |_| ());
+    s.script.pace.store(5, Relaxed);
+    std::thread::sleep(Duration::from_secs(set.next().unwrap_or(60)));
+}
 
 #[test]
 fn call_markup_in_the_log() {
@@ -143,15 +791,15 @@ fn another_device_needs_the_key() {
 /// What a stream says while it has nothing to say is a chunk that holds a comment alone, which a client skips.
 #[test]
 fn a_quiet_stream_says_that_it_is_alive() {
-    use super::http::{alive, event};
+    use super::{wire::Client, Api};
     use std::io::Read;
     let (s, client) = connection(|mut c| {
         let mut said = String::new();
         c.read_to_string(&mut said).unwrap();
         assert_eq!(said, "b\r\n: working\n\n\r\n9\r\ndata: 1\n\n\r\n");
     });
-    alive(&s).unwrap();
-    event(&s, "1").unwrap();
+    Client::new(&s, Api::Chat, false).alive("working").unwrap();
+    Client::new(&s, Api::Chat, false).send(&1usize.into()).unwrap();
     drop(s);
     client.join().unwrap();
 }
@@ -173,12 +821,12 @@ fn a_web_pages_body_is_not_held() {
     use std::io::Write;
     let head = "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://evil.example\r\nContent-Length: 400000000\r\n\r\n0123456789";
     let (s, client) = connection(move |mut c| c.write_all(head.as_bytes()).unwrap());
-    assert!(matches!(read_request(&s, WAITS, "", &Default::default()), Err((403, _))));
+    assert!(matches!(read_request(&s, WAITS, "", &Default::default()), Err(Some(u)) if u.why.status == 403));
     client.join().unwrap();
     // The same request from a program is read as before, and its body cut off is a 400.
     let head = "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: 400\r\n\r\n0123456789";
     let (s, client) = connection(move |mut c| c.write_all(head.as_bytes()).unwrap());
-    assert!(matches!(read_request(&s, WAITS, "", &Default::default()), Err((400, _))));
+    assert!(matches!(read_request(&s, WAITS, "", &Default::default()), Err(Some(u)) if u.why.status == 400));
     client.join().unwrap();
 }
 
@@ -220,8 +868,8 @@ fn the_door_answers_while_the_model_loads_and_works() {
     assert!(get("/health").ends_with(r#"{"status":"ok","busy":false,"tune":"built-in"}"#), "{}", get("/health"));
     // A request is with the model, and what needs none is answered all the same.
     let _chat = post("/v1/chat/completions");
-    let asked = door.next().unwrap();
-    assert!(matches!(asked.to, To::Chat) && asked.body == b"{}");
+    let asked = door.next();
+    assert!(matches!(asked.to, To::Chat) && asked.body.as_slice() == b"{}");
     assert!(get("/health").ends_with(r#"{"status":"ok","busy":true,"tune":"built-in"}"#), "{}", get("/health"));
     assert!(get("/v1/models?of=it").starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(get("/v1/nothing").starts_with("HTTP/1.1 404 "));
@@ -231,7 +879,7 @@ fn the_door_answers_while_the_model_loads_and_works() {
     wait();
     let _count = post("/v1/messages/count_tokens");
     drop(asked);
-    assert!(matches!(door.next().unwrap().to, To::Count));
+    assert!(matches!(door.next().to, To::Count));
 }
 
 /// The network's other devices let in and shut out while the engine runs (`POST /keyhole/lan`), by this PC's own programs
@@ -318,25 +966,30 @@ fn a_request_that_comes_slowly_is_refused_in_time() {
         });
         let t = Instant::now();
         let read = read_request(&s, [short, short], "", &Default::default());
-        assert!(matches!(read, Err((400, _))) && t.elapsed() < 4 * short, "{fast:?}: {read:?} in {:?}", t.elapsed());
+        assert!(matches!(&read, Err(Some(u)) if u.why.status == 408) && t.elapsed() < 4 * short, "{fast:?}: {read:?} in {:?}", t.elapsed());
         drop(s);
         client.join().unwrap();
     }
+    // One that says nothing is told nothing: the refusal it got lay there as the answer to a request sent on it later.
+    let (close, wait) = std::sync::mpsc::channel::<()>();
+    let (s, client) = connection(move |_c| _ = wait.recv());
+    assert!(matches!(read_request(&s, [short, short], "", &Default::default()), Err(None)));
+    (close.send(()).unwrap(), client.join().unwrap());
 }
 
 /// A reply's write to a client that has stopped reading fails once it has waited `WRITE_WAIT` (here a fifth of a
 /// second), and the reply ends as one whose client has gone: before, the write waited for good.
 #[test]
 fn a_client_that_does_not_read_ends_the_reply() {
-    use super::http::{event, taken, WRITE_WAIT};
+    use super::{http::{taken, WRITE_WAIT}, wire::Client, Api};
     use std::time::{Duration, Instant};
     let (stop, wait) = std::sync::mpsc::channel::<()>();
     let (s, client) = connection(move |_c| _ = wait.recv()); // connected, and never reading
     taken(&s);
     assert_eq!(s.write_timeout().unwrap(), Some(WRITE_WAIT));
     s.set_write_timeout(Some(Duration::from_millis(200))).unwrap();
-    let (piece, t) = ("x".repeat(1 << 16), Instant::now());
-    assert!((0..100_000).try_for_each(|_| event(&s, &piece)).is_err() && t.elapsed() < Duration::from_secs(20));
+    let (piece, t) = (Json::from("x".repeat(1 << 16)), Instant::now());
+    assert!((0..100_000).try_for_each(|_| Client::new(&s, Api::Chat, false).send(&piece)).is_err() && t.elapsed() < Duration::from_secs(20));
     stop.send(()).unwrap();
     client.join().unwrap();
 }
@@ -382,7 +1035,7 @@ fn the_server_holds_bodies_within_bounds() {
             _ = wait.recv();
         });
         let bodies = bodies.clone();
-        let read = std::thread::spawn(move || read_request(&s, waits, "", &bodies).map(|(_, _, body, hold)| (body, hold)));
+        let read = std::thread::spawn(move || read_request(&s, waits, "", &bodies).map(|h| (h.body, h.hold)).map_err(|u| u.map_or((0, String::new()), |u| (u.why.status, u.why.message))));
         (close, client, read)
     };
     let until = |want: (usize, usize)| {
@@ -431,44 +1084,27 @@ fn the_server_holds_bodies_within_bounds() {
 /// a request that did not stream had no answer at all.
 #[test]
 fn a_reply_that_fails_ends_in_its_apis_words() {
-    use super::{failure, Api};
-    use std::io::Read;
-    // A chunked body's chunks, and whether it ended with the chunk of 0.
-    fn chunks(mut t: &str) -> (Vec<String>, bool) {
-        let mut out = vec![];
-        while let Some((size, rest)) = t.split_once("\r\n") {
-            let n = usize::from_str_radix(size, 16).expect("a chunk's size");
-            if n == 0 {
-                return (out, rest == "\r\n");
-            }
-            assert_eq!(&rest[n..n + 2], "\r\n");
-            out.push(rest[..n].to_string());
-            t = &rest[n + 2..];
-        }
-        (out, false)
-    }
-    let said = |api: Api, stream: bool| {
-        let (send, got) = std::sync::mpsc::channel();
-        let (s, client) = connection(move |mut c| {
-            let mut all = String::new();
-            c.read_to_string(&mut all).unwrap();
-            send.send(all).unwrap();
-        });
-        failure(&s, api, stream, "the drive could not be read").unwrap();
-        drop(s);
-        client.join().unwrap();
-        got.recv().unwrap()
+    let s = served(Format::Qwen, 8192, |_| ());
+    let (chat, messages) = (
+        r#"{"error":{"message":"the engine failed while it wrote the reply: the scripted failure","type":"server_error","param":null,"code":null}}"#,
+        r#"{"type":"error","error":{"type":"api_error","message":"the engine failed while it wrote the reply: the scripted failure"}}"#,
+    );
+    let failing = |ask: &dyn Fn(&str) -> Said, more: &str| {
+        s.script.fails.store(3, Relaxed);
+        ask(more)
     };
-    let (events, ended) = chunks(&said(Api::Chat, true));
-    assert!(ended, "{events:?}");
-    assert_eq!(events, [r#"data: {"error":{"message":"the drive could not be read","type":"server_error","param":null,"code":null}}"#.to_string() + "\n\n", "data: [DONE]\n\n".into()]);
-    let (events, ended) = chunks(&said(Api::Messages, true));
-    assert!(ended, "{events:?}");
-    assert_eq!(events, ["event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"the drive could not be read\"}}\n\n"]);
-    let whole = said(Api::Chat, false);
-    assert!(whole.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && whole.ends_with(r#"{"error":{"message":"the drive could not be read","type":"server_error","param":null,"code":null}}"#), "{whole}");
-    let whole = said(Api::Messages, false);
-    assert!(whole.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && whole.ends_with(r#"{"type":"error","error":{"type":"api_error","message":"the drive could not be read"}}"#), "{whole}");
+    let (by_chat, by_message) = (|more: &str| s.chat("A thought.\n</think>\n\nHello.", more), |more: &str| s.message("A thought.\n</think>\n\nHello.", more));
+    let streamed = failing(&by_chat, r#", "stream": true"#);
+    let events = streamed.events();
+    assert!(streamed.whole && events[events.len() - 2].1 == chat && events[events.len() - 1].1 == "[DONE]", "{events:?}");
+    let streamed = failing(&by_message, r#", "stream": true"#);
+    assert!(streamed.whole && streamed.events().last() == Some(&("error".into(), messages.into())), "{streamed:?}");
+    for (whole, want) in [(failing(&by_chat, ""), chat), (failing(&by_message, ""), messages)] {
+        assert!(whole.head.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && whole.body == want, "{whole:?}");
+    }
+    // The next request is read whole, and answered.
+    let next = s.chat("Hm.\n</think>\n\nHello.", "");
+    assert_eq!((next.get("choices.0.message.content").as_str(), next.get("usage.prompt_tokens_details.cached_tokens").as_str()), (r#""Hello.""#, "0"));
 }
 
 /// A call's id holds a number drawn at the engine's start: the ids of the first request's calls are not those of the

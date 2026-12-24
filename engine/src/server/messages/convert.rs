@@ -95,10 +95,10 @@ pub(super) fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), Str
                     }
                     messages.push(Message { pictures, ..message(Role::Tool, content) });
                 }
-                // A block of any other type (a document, which Claude Code's Read gives for a PDF) is said in a line
-                // where a user's message had it and left out of an assistant's. Refusing it would end the session:
+                // A block of any other type is the text it holds (`request::attached`), or said in a line (a PDF, which
+                // Claude Code's Read gives) where a user's message had it, and left out of an assistant's. Refusing it would end the session:
                 // Claude Code sends the block again with every request after, as it did the picture.
-                (true, _) => add(&mut said.content, request::OTHER),
+                (true, _) => add(&mut said.content, request::attached(b).as_deref().unwrap_or(request::OTHER)),
                 (false, _) => {}
             }
         }
@@ -106,6 +106,7 @@ pub(super) fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), Str
             messages.push(said);
         }
     }
+    request::ask_for_json(body, &mut messages)?;
     let mut tools = vec![];
     match body.get("tools") {
         _ if body.get("tool_choice").and_then(|c| c.get("type")).and_then(Json::str) == Some("none") => {}
@@ -131,7 +132,7 @@ pub(super) fn qwen_effort(body: &Json, template: qwen::Template) -> Result<Optio
 
 /// The prompt of a Messages request in tokens, with the turns `own` gives, and the tools it declares. Its
 /// first `short` steps are in the short form (`shed::shorten`; 0: the conversation as it was sent).
-pub(super) fn prompt(tok: &Tokenizer, format: Format, body: &Json, own: Own, short: usize) -> Result<Rendered, String> {
+pub(in crate::server) fn prompt(tok: &Tokenizer, format: Format, body: &Json, own: Own, short: usize) -> Result<Rendered, String> {
     let (mut messages, tools) = conversation(body)?;
     let mut cut = shorten(&mut messages, short);
     let template = format.template();

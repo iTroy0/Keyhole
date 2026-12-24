@@ -108,6 +108,16 @@ impl Reader {
         self.state == State::Reasoning && self.pending.is_empty()
     }
 
+    /// Whether the answer is to begin here: the reasoning is over, and nothing is written after it.
+    pub fn answers(&self) -> bool {
+        self.state == State::Content && self.start && self.held.is_empty() && self.draft.is_none()
+    }
+
+    /// Whether the reply stands right behind a call that is whole, its `</tool_call>` written.
+    pub fn called(&self) -> bool {
+        self.answers() && !self.block && self.calls > 0
+    }
+
     /// How the open call ends here, written as the template would have written the rest, if the reply is inside a
     /// string value of a call to a tool that takes a call cut short (it declares `CUT`), at the end of a whole
     /// character: the value's end (after the newline that follows its tag, if the value has not begun), `CUT` set

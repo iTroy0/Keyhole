@@ -33,6 +33,7 @@ use super::repeats::Turn;
 use super::*;
 use crate::qwen4::{Piece, Plan, Saved, Stay, CHUNK};
 use std::fs::{self, File};
+use std::io::Write;
 use std::path::Path;
 
 /// How long no request comes before the context's chat is saved.

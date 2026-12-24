@@ -13,7 +13,7 @@ written by Keyhole, at your word, and taken out again the same way (below); ever
 |---|---|
 | OpenAI's API, the base URL | `http://127.0.0.1:PORT/v1` |
 | Anthropic's API, the base URL | `http://127.0.0.1:PORT` |
-| The model | the id `GET /v1/models` gives: the model file's name without `.gguf` and a split's `-00001-of-00002`, such as `Qwen4-35B-A3B-UD-IQ4_XS` (`serve --name` for another); the engine serves one model, whatever name a request gives |
+| The model | the id `GET /v1/models` gives: the model file's name without `.gguf` and a split's `-00001-of-00002`, such as `Qwen4-35B-A3B-UD-IQ4_XS` (`serve --name` for another); the engine serves one model, whatever name a request gives. `GET /v1/models/ID` gives it alone, and 404 for another id |
 | The context | the engine's, in tokens: `GET /v1/models` gives it as `context_length`, `context_window` and `max_model_len` |
 | Whether it is up | `GET /health` (since 0.1.17): 503 with `{"status":"loading"}` while the model loads, then 200 with `{"status":"ok","busy":false}`, `busy` true while a request is with the model. It and `GET /v1/models` are answered while a reply is written |
 | A reply's length | a quarter of the context, as the launchers give Claude Code (`code.sh`): the rest is the prompt's |
@@ -25,23 +25,71 @@ UD-IQ4_XS: `8080`, `Qwen4-35B-A3B-UD-IQ4_XS`, `262144`, `65536`).
 
 While a long prompt is read there is nothing to answer yet. A streamed request hears every few seconds that the engine
 works: a `ping` event in Anthropic's API, and since 0.1.19 a comment in OpenAI's (a line `: working`, which clients
-skip), so that a proxy or a forwarder in between does not end a connection that says nothing. A request that does not
+skip), so that a proxy or a forwarder in between does not end a connection that says nothing. The same goes for one that
+waits for the request before it ("One conversation at a time"). A request that does not
 stream hears nothing until its reply is whole: such a forwarder needs a timeout as long as the longest reply.
+
+### What a request may ask
+
+The fields of either API that change what comes back, beside the messages, the tools, `stream` and the tokens' limit.
+**Taken** is done as the API has it. **Refused** is a 400 that names the field (in `param` too, through OpenAI's API) and
+says what to send instead. **Left out** is answered without, and the engine's log names it on a line of that request. A
+field that is not here is passed over.
+
+| OpenAI's field | Anthropic's | | What comes of it |
+|---|---|---|---|
+| `stop` | `stop_sequences` | taken | The answer ends before the first of the texts, wherever it falls: `finish_reason` `stop`, or `stop_reason` `stop_sequence` with the text in `stop_sequence`. The thinking is not searched, nor what a call holds |
+| `tool_choice` `"required"` | `{"type": "any"}` | taken | The answer is a call. The model thinks first all the same, where its thinking is on; its answer then begins with a call, with no words before it |
+| `tool_choice` with a function's name | `{"type": "tool", "name": ...}` | taken | The same, a call of that tool and no other behind it. A tool that the request does not declare is refused |
+| `tool_choice` `allowed_tools` | | taken | The model is told of those tools alone |
+| `tool_choice` `"none"`, or no tools | `{"type": "none"}` | taken | No call: the model is not told of the tools, and a reply ends where it would begin one all the same |
+| `parallel_tool_calls` `false` | `disable_parallel_tool_use` in `tool_choice` | taken | One call at most: the reply ends behind its first |
+| `stream_options.include_usage` | | taken | The usage comes in a chunk of its own behind the last, with no choice. Without it, it is in the last chunk |
+| `reasoning_effort` | `output_config.effort`, `thinking` `{"type": "disabled"}` | taken | The model's own efforts, or no thinking (`none`, `disabled`) |
+| `seed` | | taken | |
+| `temperature`, `top_p`, `top_k` | the same | taken, or not | Where `KEYHOLE_SAMPLING=model` is set, as the app and the launchers set it, the model's own hold whatever a request asks (above) |
+| `response_format` `json_object`, `json_schema` | `output_config.format` | asked of the model | The model is asked for JSON at the end of the system text, with the schema. **It is not held to it**, `strict` or not: a program that needs valid JSON has to check what it gets |
+| `n` above 1 | | refused | One answer a request |
+| `max_tokens` 0 | the same | refused | At least 1: the engine reads no prompt ahead of its question |
+| `logprobs`, `top_logprobs` | | refused | |
+| `functions`, `function_call` | | refused | Send `tools` and `tool_choice` |
+| `frequency_penalty`, `presence_penalty`, `logit_bias`, `min_p` | | left out | |
+| | `thinking.budget_tokens` | left out | The thinking may take half of the reply's room |
+| | tools of Anthropic's own (`web_search_...`, `bash_...`) | left out | The engine runs no tools, and the model is told such a tool's name alone |
+| | `thread`, `mcp_servers` | left out | The engine keeps no thread: a request holds its whole conversation |
 
 What else a program may meet:
 
+- **A refusal's shape** is that of the API it was asked by: Anthropic's under `/v1/messages`, and for any request with the
+  header `anthropic-version`, else OpenAI's. Its status is 400 for a request that cannot be taken as it is, 401 and 403 for
+  one that may not ask, 404 for a path or a model that is not there, 405 for a method that is not taken, 408 for a request
+  that did not come whole in time (10 s for its head, 60 s for its body), 413 for a body past 512 MB, 415 for a compressed
+  one, and 500 where the engine failed.
 - **503**, `overloaded_error`: the engine holds the bodies of other requests (1 GiB in all, by what their heads announce)
-  or reads eight at once. Send the request again once those are answered; clients retry a 503 by themselves.
+  or reads eight at once. Send the request again once those are answered; clients retry a 503 by themselves, after the
+  seconds its `Retry-After` names.
+- **A conversation longer than the context** gets a 400 in the words by which each API's clients know it, and shorten the
+  conversation or say what to do: from chat completions "This model's maximum context length is N tokens. However, your
+  messages resulted in M tokens ..." with the code `context_length_exceeded`, from the Messages API "prompt is too long: M
+  tokens > N maximum", or, where the prompt fits and `max_tokens` does not, "input length and `max_tokens` exceed context
+  limit: M + A > N ...". Chat completions takes a `max_tokens` past the context, and a reply that reaches the context's end
+  ends there with `finish_reason` `length`.
 - **An error in the middle of a reply** (the drive, the GPU) ends a stream with an error event and its end: `data:
   {"error": ...}` and `data: [DONE]` in OpenAI's API, `event: error` in Anthropic's. A reply that does not stream gets a
   500. The next request is read whole.
-- **A call's id** holds a number drawn at the engine's start (`call_3f9a1c2b_1_0`, `toolu_3f9a1c2b_1_0`), so ids do not
-  repeat across starts. The engine pairs results with calls by their order, not by id.
+- **A reply's id** (`msg_4711300012`, `chatcmpl-4711300012`) and **a call's** (`toolu_3f9a1c2b_12_0`, `call_3f9a1c2b_12_0`)
+  hold a number drawn at the engine's start, so ids do not repeat across starts. A reply's last five digits count the
+  requests since the start, and the engine's log names the request by the same id.
+- **Results of calls made together** are put in the order of their calls by their ids (`tool_call_id`, `tool_use_id`), since
+  the models' own format pairs the two by order alone. Where one of them names no call of the reply before it, they stay as
+  they were sent.
+- **A document in a message** (Anthropic's `document` and `search_result` blocks) is read where the request holds its text, as
+  text or as blocks of it, under its title. Of a PDF or another file the model is told in a line that one was there.
 - **A call whose arguments are not a JSON object** (one the reply's limit cut, sent back as it came, or `""`) is taken
   as a call with no parameters, as the models' templates take `""`.
 - **400 before the prompt is read** for a body of more JSON values than eight for each of the context's tokens, and
-  for a conversation of more text than a prompt of the context could hold ("prompt is too long: its text of N bytes
-  ..."): the context's tokens times 128 bytes, the longest of the vocabulary's tokens.
+  for a conversation of more text than a prompt of the context could hold (the context's tokens times 128 bytes, the
+  longest of the vocabulary's tokens), in the words for a conversation too long, with the tokens its text is at least.
 
 ## From another device on the network
 
@@ -101,6 +149,13 @@ the never-waiting mode or with `--shed`; past a context of 131,072, where the la
 (`KEYHOLE_KVRAM`), it parks those too. The engine's log has a line for every request
 (`results\cache\code.log` in the app): where the tokens it kept are far fewer than the prompt's, the program changed its
 prompt from the request before.
+
+A request that comes while another is served waits for its turn, in the order they came. What is wrong with it is said at
+once all the same (JSON that does not parse, a field that is refused, a conversation longer than the context). A streamed
+one gets its answer's head after 2 s and a sign of life every 5 s from then on, `ping` or a comment (`: waiting for the
+request before it`), so that neither the program nor a proxy gives the connection up; what only the engine finds at its turn,
+a picture it cannot take or a prompt a few tokens too long, comes after that as an error event of the stream. A request that
+does not stream hears nothing until its answer is whole. A program that closes the connection gives up its place.
 
 A program of your own can have its long conversations kept on the drive, as the app's are
 ([app.md](app.md), "Long chats kept ready"), so that they go on after a new start of the engine without being read again:
@@ -529,8 +584,9 @@ prompts and tools is not measured.
 after 2.2 ms. Release 0.1.16 has no `/health`, and names its model only once the reply has ended. `app/tests/cli.mjs` checks the commands with a
 scripted engine, on Windows and on Linux; no program that keeps several engines was run with them. `serve --json`, `status`,
 `stop`, `remove` and the tries of a `pull` after a cut were run with that engine and a stand-in of the network alone, by hand
-in Windows' cmd, Windows PowerShell 5.1, PowerShell 7 and Git Bash and in bash on Ubuntu 26.04 (WSL): not yet with the real
-engine, nor with a real download that was cut. It checks `pull --json` with a stand-in of the
+in Windows' cmd, Windows PowerShell 5.1, PowerShell 7 and Git Bash and in bash on Ubuntu 26.04 (WSL). With the real engine `serve --json`, `status` and
+`stop` were run once on the reference PC (UD-IQ4_XS at a context of 65,536: the wait behind another job, the load, a request answered, a clean end); a real
+download that was cut was not tried. It checks `pull --json` with a stand-in of the
 repository that sends zeros: the lines all JSON and in order, a download stopped and then gone on from its part with its
 bytes adding up to the totals, files here already, a make's steps, a failure's line and status. No `pull --json` has
 downloaded a model from Hugging Face yet, so a check that passes and a `file_done` of a download were not seen.

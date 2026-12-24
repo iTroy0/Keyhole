@@ -123,7 +123,7 @@ def served(pattern, n):
     """The line of the server's log about request n that `pattern` matches, as soon as it is there."""
     for _ in range(50):
         for line in reversed(log):
-            if (m := pattern.match(line)) and int(m[1]) == n:
+            if (m := pattern.match(line)) and int(m[1]) % 100000 == n:  # the last five digits count the requests
                 return m
         time.sleep(0.1)
 

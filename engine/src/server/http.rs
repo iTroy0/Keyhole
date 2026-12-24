@@ -1,8 +1,10 @@
 //! HTTP/1.1 as the server speaks it: a request read and checked, a reply, an event of a stream, an error.
 
+use super::wire::Refusal;
+use super::Api;
 use crate::json::{object, Json};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -101,12 +103,13 @@ pub(super) fn grow(r: &mut impl Read, n: usize, body: &mut Vec<u8>) -> io::Resul
     Ok(())
 }
 
-fn bad(e: io::Error) -> (u16, String) {
-    (400, format!("the request could not be read: {e}"))
+/// A request that did not come whole: in time (408, which clients send again by themselves) or at all.
+fn bad(e: io::Error) -> Refusal {
+    Refusal::new(if e.kind() == io::ErrorKind::TimedOut { 408 } else { 400 }, format!("the request could not be read: {e}"))
 }
 
 /// Reads `n` bytes of `r` and drops them.
-fn skip(r: &mut impl Read, n: usize) -> Result<(), (u16, String)> {
+fn skip(r: &mut impl Read, n: usize) -> Result<(), Refusal> {
     io::copy(&mut r.take(n as u64), &mut io::sink()).map(drop).map_err(bad)
 }
 
@@ -114,7 +117,7 @@ fn skip(r: &mut impl Read, n: usize) -> Result<(), (u16, String)> {
 /// for it; else read to its end and dropped (`skip`), and the request refused once it has come (`refusal`).
 struct Keep {
     kept: bool,                      // a body the server would answer, so far within the bounds
-    past: Option<(u16, String)>,     // the refusal, where the body passed a bound
+    past: Option<Refusal>,           // the refusal, where the body passed a bound
     hold: Hold,
     _reading: Option<Reading>,
 }
@@ -123,16 +126,16 @@ impl Keep {
     /// A body to keep if `answered`: the server answers the request.
     fn new(answered: bool, bodies: &Arc<Bodies>) -> Keep {
         let reading = answered.then(|| Reading::new(bodies));
-        let past = reading.as_ref().filter(|r| r.past).map(|_| (503, format!("the engine reads {READ_AT_ONCE} requests' bodies at once, and this one came beside them: send it again in a moment")));
+        let past = reading.as_ref().filter(|r| r.past).map(|_| Refusal::new(503, format!("the engine reads {READ_AT_ONCE} requests' bodies at once, and this one came beside them: send it again in a moment")));
         Keep { kept: answered && past.is_none(), past, hold: Hold { bytes: 0, of: bodies.clone() }, _reading: reading }
     }
 
     /// The body's next `n` bytes, from `r` onto `body`.
-    fn take(&mut self, r: &mut impl Read, n: usize, body: &mut Vec<u8>) -> Result<(), (u16, String)> {
+    fn take(&mut self, r: &mut impl Read, n: usize, body: &mut Vec<u8>) -> Result<(), Refusal> {
         if self.kept && n > MAX_BODY - body.len() {
-            self.past = Some((413, format!("the request's body is larger than {MAX_BODY} bytes: a conversation's pictures are sent whole with every request")));
+            self.past = Some(Refusal::new(413, format!("the request's body is larger than {MAX_BODY} bytes: a conversation's pictures are sent whole with every request")));
         } else if self.kept && !self.hold.more(n) {
-            self.past = Some((503, format!("the engine holds the bodies of the requests before this one, and has no room for its {} MB beside them ({} MB at most): send it again once they are answered", (body.len() + n) >> 20, HELD_MOST >> 20)));
+            self.past = Some(Refusal::new(503, format!("the engine holds the bodies of the requests before this one, and has no room for its {} MB beside them ({} MB at most): send it again once they are answered", (body.len() + n) >> 20, HELD_MOST >> 20)));
         }
         if self.kept && self.past.is_some() {
             (self.kept, *body) = (false, Vec::new());
@@ -158,8 +161,8 @@ pub(super) const WRITE_WAIT: Duration = Duration::from_secs(60);
 
 /// How long a stream may say nothing before a line that only says it is alive goes out, when the server has a moment:
 /// between the pieces of a prompt (Qwen's of up to 1,024 tokens take some 9 s each, so a prompt run whole is silent that
-/// long at most), and in a reply at each token that says nothing yet (a value or white space held back). Anthropic's API
-/// has an event for it (`ping`), OpenAI's none (`alive`).
+/// long at most), in a reply at each token that says nothing yet (a value or white space held back), and while a request
+/// waits for the one before it (door.rs, `beside`). `Client::alive` is that line.
 pub(super) const PING: Duration = Duration::from_secs(5);
 
 /// A connection as the server takes it: no delay for small writes (a stream's events), and `WRITE_WAIT`.
@@ -182,7 +185,10 @@ impl Read for Timed<'_> {
         }
         self.s.set_read_timeout(Some(left))?;
         let mut s = self.s;
-        s.read(buf)
+        s.read(buf).map_err(|e| match e.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => io::Error::new(io::ErrorKind::TimedOut, "it did not come in time"),
+            _ => e,
+        })
     }
 }
 
@@ -195,23 +201,29 @@ pub(super) fn error(message: &str, kind: &str, code: Option<&str>) -> String {
     object([("error", object([("message", message.into()), ("type", kind.into()), ("param", Json::Null), ("code", code.map_or(Json::Null, Json::from))]))]).to_string()
 }
 
-pub(super) fn reply(mut s: &TcpStream, status: u16, body: &str) -> io::Result<()> {
+pub(super) fn reply(s: &TcpStream, status: u16, body: &str) -> io::Result<()> {
+    reply_with(s, status, "", body, false)
+}
+
+/// `reply` with `more` headers, each with its line's end; with `bare`, its head alone, as a HEAD is answered.
+pub(super) fn reply_with(mut s: &TcpStream, status: u16, more: &str, body: &str, bare: bool) -> io::Result<()> {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
-    s.write_all(format!("HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes())
-}
-
-/// One server-sent event, as one chunk of a chunked body.
-pub(super) fn event(mut s: &TcpStream, data: &str) -> io::Result<()> {
-    s.write_all(chunked(&format!("data: {data}\n\n")).as_bytes())
+    // What the engine has no room for now it has soon: clients that send again by themselves take the seconds from here.
+    let soon = if status == 503 { "Retry-After: 2\r\n" } else { "" };
+    s.write_all(format!("HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{soon}{more}Connection: close\r\n\r\n{}", body.len(), if bare { "" } else { body }).as_bytes())
 }
 
 /// `e` as one chunk of a chunked body.
@@ -246,22 +258,19 @@ impl<'a> Outbox<'a> {
     }
 }
 
-/// A comment in a stream of events, which clients skip: what stands between this PC and the client (a proxy, a forwarder)
-/// often ends a connection that says nothing for a minute, and a long prompt takes longer to read.
-pub(super) fn alive(mut s: &TcpStream) -> io::Result<()> {
-    s.write_all(b"b\r\n: working\n\n\r\n")
-}
-
-/// Whether the client has closed its end or reset the connection (it sends nothing while it waits).
+/// Whether the client has closed its end or reset the connection. What it sends while it waits (a line's end behind its
+/// body, a second request before the first is answered) is read and let go, since the connection ends with the answer: it
+/// was only looked at, and hid the end that came behind it, so a reply was written whole for a client that had gone.
 pub(super) fn gone(s: &TcpStream) -> bool {
-    let mut b = [0u8; 1];
+    let mut b = [0u8; 4096];
     let _ = s.set_nonblocking(true);
-    let seen = s.peek(&mut b);
+    let gone = (0..64).find_map(|_| match (&mut &*s).read(&mut b) {
+        Ok(0) => Some(true),
+        Ok(_) => None, // and what is behind it
+        Err(e) => Some(!matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted)),
+    });
     let _ = s.set_nonblocking(false);
-    match seen {
-        Ok(n) => n == 0,
-        Err(e) => e.kind() != io::ErrorKind::WouldBlock,
-    }
+    gone.unwrap_or(false)
 }
 
 /// Why a request is not answered, if it comes from a web page (the module's documentation): by its `Host`
@@ -296,18 +305,66 @@ pub(super) fn refused<'a>(from: IpAddr, header: impl Fn(&str) -> Option<&'a str>
     (!known).then_some((401, "another device's programs need the key this PC's Keyhole shows for them: as the API key, or in a header Authorization: Bearer KEY or x-api-key: KEY"))
 }
 
-/// The method, the path and the body of a request, with its share of `bodies` (`Hold`), its head within `waits[0]` and
-/// then its body within `waits[1]` (`WAITS`); or the status and the message to refuse it with. `key`: what another device
-/// must send (`refused`).
-pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2], key: &str, bodies: &Arc<Bodies>) -> Result<(String, String, Vec<u8>, Hold), (u16, String)> {
-    let mut r = BufReader::new(Timed { s, until: Instant::now() + waits[0] });
-    let mut lines: Vec<String> = vec![];
-    let mut head = (&mut r).take(64 << 10);
-    loop {
-        let mut line = String::new();
-        if head.read_line(&mut line).map_err(bad)? == 0 {
-            return Err((400, "the request's header is cut off, or longer than 64 KiB".into()));
+/// A request's head: its first line's method and path, and its headers.
+#[derive(Debug)]
+pub(super) struct Head {
+    pub(super) method: String,
+    pub(super) path: String,
+    headers: Vec<String>,
+}
+
+impl Head {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()))
+    }
+
+    /// The API it asks by, in whose shape it is refused: Anthropic's where its path is of that API or it names that API's
+    /// version, as every client of it does; else OpenAI's.
+    pub(super) fn api(&self) -> Api {
+        let route = self.path.strip_prefix("/v1").unwrap_or(&self.path);
+        match route.starts_with("/messages") || self.header("anthropic-version").is_some() {
+            true => Api::Messages,
+            false => Api::Chat,
         }
+    }
+}
+
+/// A request read whole: its head, its body, and its share of the bodies the server holds.
+#[derive(Debug)]
+pub(super) struct Heard {
+    pub(super) head: Head,
+    pub(super) body: Vec<u8>,
+    pub(super) hold: Hold,
+}
+
+/// A request that is refused before it reaches a handler, in the shape of the API it asked by.
+#[derive(Debug)]
+pub(super) struct Unheard {
+    pub(super) why: Refusal,
+    pub(super) api: Api,
+}
+
+/// What a client is told that greets the engine as a TLS server: its address was written with https.
+pub(super) const TLS: &str = "the connection speaks TLS, and the engine does not: its address begins with http://, not https://";
+
+/// A request's head from `r`. Its bytes need not be UTF-8: a header may hold a name in another encoding (a folder's, a
+/// person's), and one that did had the request refused. None where nothing came at all: a connection made ahead, or to
+/// see whether anybody listens.
+fn read_head(r: &mut BufReader<Timed>) -> Result<Option<Head>, Refusal> {
+    let (mut lines, mut head): (Vec<String>, _) = (vec![], r.take(64 << 10));
+    loop {
+        if lines.is_empty() {
+            match head.fill_buf() {
+                Ok([]) | Err(_) => return Ok(None),
+                Ok([0x16, ..]) => return Err(Refusal::new(400, TLS)),
+                Ok(_) => {}
+            }
+        }
+        let mut line = vec![];
+        if head.read_until(b'\n', &mut line).map_err(bad)? == 0 {
+            return Err(Refusal::new(400, "the request's header is cut off, or longer than 64 KiB"));
+        }
+        let line = String::from_utf8_lossy(&line);
         let line = line.trim_end_matches(['\r', '\n']);
         match (line.is_empty(), lines.is_empty()) {
             (true, true) => {} // empty lines before the request line are allowed
@@ -315,10 +372,27 @@ pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2], key: &str, bodie
             _ => lines.push(line.to_string()),
         }
     }
-    r.get_mut().until = Instant::now() + waits[1];
     let mut first = lines[0].split(' ');
     let (method, path) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
-    let header = |name: &str| lines[1..].iter().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()));
+    Ok(Some(Head { method, path, headers: lines.split_off(1) }))
+}
+
+/// A request read from its connection, its head within `waits[0]` and then its body within `waits[1]` (`WAITS`), with its
+/// share of `bodies` (`Hold`); or what to refuse it with, or None where its client said nothing and is told nothing. `key`:
+/// what another device must send (`refused`).
+pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2], key: &str, bodies: &Arc<Bodies>) -> Result<Heard, Option<Unheard>> {
+    let mut r = BufReader::new(Timed { s, until: Instant::now() + waits[0] });
+    let head = read_head(&mut r).map_err(|why| Unheard { why, api: Api::Chat })?.ok_or(None)?;
+    r.get_mut().until = Instant::now() + waits[1];
+    match read_body(&mut r, s, &head, key, bodies) {
+        Ok((body, hold)) => Ok(Heard { head, body, hold }),
+        Err(why) => Err(Some(Unheard { why, api: head.api() })),
+    }
+}
+
+/// The body of the request of `head`, from `r`.
+fn read_body(r: &mut BufReader<Timed>, s: &TcpStream, head: &Head, key: &str, bodies: &Arc<Bodies>) -> Result<(Vec<u8>, Hold), Refusal> {
+    let header = |name: &str| head.header(name);
     if header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
         let _ = (&mut &*s).write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
     }
@@ -330,7 +404,7 @@ pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2], key: &str, bodie
     // the same reason (the app said "The engine does not answer"). A body kept grows as it comes (`Keep`).
     let chunked = header("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
     let length: Option<usize> = match header("content-length").filter(|_| !chunked) {
-        Some(n) => Some(n.parse().map_err(|_| (400, format!("Content-Length is not a number: {n}")))?),
+        Some(n) => Some(n.parse().map_err(|_| Refusal::new(400, format!("Content-Length is not a number: {n}")))?),
         None => None,
     };
     let mut keep = Keep::new(refused.is_none() && (chunked || length.is_some_and(|n| n > 0)), bodies);
@@ -338,22 +412,36 @@ pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2], key: &str, bodie
     if chunked {
         loop {
             let mut size = String::new();
-            (&mut r).take(1024).read_line(&mut size).map_err(bad)?;
-            let n = usize::from_str_radix(size.split(';').next().unwrap().trim(), 16).map_err(|_| (400, format!("a chunk's size is not a hexadecimal number: {size:?}")))?;
+            r.by_ref().take(1024).read_line(&mut size).map_err(bad)?;
+            let n = usize::from_str_radix(size.split(';').next().unwrap().trim(), 16).map_err(|_| Refusal::new(400, format!("a chunk's size is not a hexadecimal number: {size:?}")))?;
             if n == 0 {
-                break; // trailers, if any, are not read: the connection closes after the answer
+                break; // trailers, if any, are let go (`gone`): the connection closes after the answer
             }
-            keep.take(&mut r, n, &mut body)?;
+            keep.take(r, n, &mut body)?;
             r.read_exact(&mut [0; 2]).map_err(bad)?; // the chunk's CRLF
         }
     } else if let Some(n) = length {
-        keep.take(&mut r, n, &mut body)?;
+        keep.take(r, n, &mut body)?;
     }
     if let Some((status, why)) = refused {
-        return Err((status, why.into()));
+        return Err(Refusal::new(status, why));
     }
     if let Some(past) = keep.past {
         return Err(past);
     }
-    Ok((method, path, body, keep.hold))
+    if let Some(packed) = header("content-encoding").filter(|v| ["gzip", "deflate", "br", "zstd"].iter().any(|p| v.eq_ignore_ascii_case(p))) {
+        return Err(Refusal::new(415, format!("the body is compressed (Content-Encoding: {packed}): send it as it is")));
+    }
+    Ok((body, keep.hold))
+}
+
+/// How long a refused client is still listened to (`linger`).
+const LINGER: Duration = Duration::from_secs(2);
+
+/// What a client still sends once it is refused, read and let go for a moment: a connection closed on bytes that nobody
+/// has read is reset, and the client sees that in place of the refusal. So a head too long, or a chunk without a size, looked
+/// like a server that had broken off.
+pub(super) fn linger(s: &TcpStream) {
+    let _ = s.shutdown(Shutdown::Write);
+    let _ = io::copy(&mut Timed { s, until: Instant::now() + LINGER }, &mut io::sink());
 }

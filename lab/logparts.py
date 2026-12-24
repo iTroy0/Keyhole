@@ -71,7 +71,7 @@ def read(path):
         elif SHED.match(line):
             load["sheds"] = load.get("sheds", 0) + 1
         elif m := REQUEST.match(line):
-            rows.append(dict(msg=int(m[1]), prompt=int(m[2]), kept=int(m[3]), run=int(m[4]), run_s=float(m[5]), written=int(m[6]), written_s=float(m[7])))
+            rows.append(dict(msg=int(m[1]) % 100000, prompt=int(m[2]), kept=int(m[3]), run=int(m[4]), run_s=float(m[5]), written=int(m[6]), written_s=float(m[7])))
             current = rows[-1]
         elif m := TIERS.match(line):
             # The reply's own picks: the latest request that wrote as many tokens.

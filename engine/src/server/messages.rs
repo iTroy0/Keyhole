@@ -28,8 +28,8 @@
 //! them, the word being the template's instruction alone, with no cap of its own (`server.rs`); `thinking`
 //! {"type": "disabled"} turns the
 //! reasoning off. A tool result with is_error starts with "Error: ".
-//! tool_choice {"type": "none"} declares no tools (as "none" does in server.rs); any, tool and auto are taken as auto.
-//! Ignored: thinking (but for Qwen's off), context_management, metadata, cache_control, stop_sequences, and the model's
+//! tool_choice is taken as in server.rs, any as OpenAI's "required" and tool as a named function.
+//! Ignored: thinking (but for Qwen's off), context_management, metadata, cache_control, and the model's
 //! name, which the reply repeats. Two of them on purpose (docs/prior-art.md, "Taking stale parts out of a
 //! conversation's history"). `cache_control` marks where a client wants the API to keep a prefix: this server keeps
 //! the longest start a prompt shares with its context unasked, and `cache_read_input_tokens` says how much that
@@ -48,44 +48,35 @@
 //! and one that leaves less room than `max_tokens` asks for ("input length and `max_tokens` exceed
 //! context limit: X + Y > Z ..."), on which it asks for less or compacts (`fits`).
 
-use convert::{content, prompt, Blocks};
+pub(super) use convert::prompt;
+use convert::{content, Blocks};
 use super::generate::Reply;
-use super::http::{chunked, reply, Outbox, PING};
+use super::http::{Outbox, PING};
 use super::repeats::own;
-use super::request::{unrendered, Own, Refused};
+use super::request::{judged, left_out, unread, Own, Refused};
 use super::shed::rendered;
-use super::{call_id, Api, Server};
+use super::wire::{Client, Refusal};
+use super::{call_id, request_id, Api, Server};
 use crate::json::{object, Json};
-use std::io::{self, Write};
-use std::net::TcpStream;
+use std::io;
 use std::time::Instant;
 
 mod convert;
 #[cfg(test)]
 mod tests;
 
-/// An error in the API's shape.
-fn refusal(message: &str) -> String {
-    object([("type", "error".into()), ("error", object([("type", "invalid_request_error".into()), ("message", message.into())]))]).to_string()
-}
-
-/// One event of a stream, as one chunk of a chunked body; an event's name is its data's type.
-pub(super) fn send(mut s: &TcpStream, data: &Json) -> io::Result<()> {
-    s.write_all(chunked(&text(data)).as_bytes())
-}
-
-/// The event's text.
-fn text(data: &Json) -> String {
-    format!("event: {}\ndata: {data}\n\n", data.get("type").and_then(Json::str).unwrap_or(""))
+/// A prompt of `tokens` tokens that a context of `ctx` does not hold, in the API's words.
+pub(super) fn too_long(tokens: usize, ctx: usize) -> String {
+    format!("prompt is too long: {tokens} tokens > {} maximum", ctx - 1)
 }
 
 /// Whether a prompt of `prompt` tokens and the `limit` tokens asked for at most (`max_tokens`) fit a
 /// context of `ctx`; if not, the API's words for it, which Claude Code reads: on the first it shortens
 /// the conversation, on the second it asks for less or shortens (`lab/window.py`, results/clients.md).
 /// Without the second, a reply could run into the end of the context, and Claude Code ends a session there.
-fn fits(prompt: usize, limit: usize, ctx: usize) -> Result<(), String> {
+pub(super) fn fits(prompt: usize, limit: usize, ctx: usize) -> Result<(), String> {
     if prompt >= ctx {
-        Err(format!("prompt is too long: {prompt} tokens > {} maximum", ctx - 1))
+        Err(too_long(prompt, ctx))
     } else if limit != usize::MAX && limit > ctx - prompt {
         // (`prompt + limit` would wrap for a limit near usize::MAX, and pass.)
         Err(format!("input length and `max_tokens` exceed context limit: {prompt} + {limit} > {ctx}, decrease input length or `max_tokens` and try again"))
@@ -95,58 +86,54 @@ fn fits(prompt: usize, limit: usize, ctx: usize) -> Result<(), String> {
 }
 
 impl Server {
-    pub(super) fn messages(&mut self, s: &TcpStream, body: &[u8]) -> io::Result<()> {
-        let ctx = self.m.ctx;
+    pub(super) fn messages(&mut self, client: &Client, body: &[u8]) -> io::Result<()> {
+        let (s, ctx) = (client.s, self.m.ctx);
         // The log says why a session of Claude Code ended: the refusal's kind and its counts (`Refused`), never text
         // from the request; the client's reply has the message.
-        let refuse = |kind: Refused, message: &str| {
+        let refuse = |kind: Refused, why: Refusal| {
             eprintln!("a request refused: {}", kind.line());
-            reply(s, 400, &refusal(message))
+            client.refuse(&why)
         };
         let t0 = std::time::Instant::now(); // with KEYHOLE_TIMES, what the request costs before its read
         let (body, looks) = match self.looked(s, body) {
             Ok(looked) => looked,
-            Err(Some((kind, message))) => return refuse(kind, &message),
+            Err(Some((kind, message))) => return refuse(kind, message.into()),
             Err(None) => return Ok(()), // the client has gone
-        };
-        let messages = match body.get("messages") {
-            Some(Json::Array(list)) => list.len(),
-            _ => 0,
         };
         // A picture's tokens are the prompt's like any others: a conversation with more of them than the
         // context has room for is refused in the same words, before any picture is encoded.
         let t1 = std::time::Instant::now();
-        let mut r = match self.read(&body, prompt) {
-            Ok(r) => match fits(r.prompt.len(), r.limit, ctx) {
-                Ok(()) => r,
-                Err(message) => return refuse(Refused::Context { prompt: r.prompt.len(), asked: (r.limit != usize::MAX).then_some(r.limit), ctx }, &message),
-            },
-            Err(message) => return refuse(unrendered(&message, messages, ctx), &message),
+        let mut r = match judged(Api::Messages, self.read(&body, prompt), &body, &self.tok, ctx) {
+            Ok(r) => r,
+            Err((kind, why)) => return refuse(kind, why),
         };
         self.served += 1;
-        let (id, served, start, stream, size, made) = (format!("msg_{}", self.served), self.served, self.start, r.stream, r.prompt.len(), r.made);
+        let (id, served, start, stream, size, made) = (request_id(Api::Messages, self.start, self.served), self.served, self.start, r.stream, r.prompt.len(), r.made);
         if std::env::var_os("KEYHOLE_TIMES").is_some() {
             let (parsed, read) = (t1.duration_since(t0).as_secs_f64(), t1.elapsed().as_secs_f64());
             let t2 = std::time::Instant::now();
             let kept = self.kept(&r.prompt, &r.marks);
             eprintln!("{id}: before its read, ms: the body parsed {:.1}, the conversation rendered into {size} tokens {:.1}, {kept} of them kept {:.2}", 1e3 * parsed, 1e3 * read, 1e3 * t2.elapsed().as_secs_f64());
         }
+        let left = left_out(&body);
+        if !left.is_empty() {
+            eprintln!("{id}: answered without what the engine has not: {}", left.join(", "));
+        }
         let looks = self.accept(&r, looks);
         let pictures = looks.len();
         match self.see(&id, looks, &r.prompt) {
             Ok(seen) => (r.pictures, r.marks) = seen,
-            Err(message) => return refuse(Refused::Pictures { pictures }, &message),
+            Err(message) => return refuse(Refused::Pictures { pictures }, message.into()),
         }
         let model = body.get("model").cloned().unwrap_or_else(|| self.name.as_str().into());
         // With `keyhole_shed` if this request made room (server.rs): in the stream's first event, before the
         // prompt is read again, and in the usage at the end.
         let usage = |kept: usize, output: usize| {
-            let mut members = vec![("input_tokens".to_string(), Json::from(size - kept)), ("cache_read_input_tokens".into(), kept.into()), ("output_tokens".into(), output.into())];
+            let mut members = vec![("input_tokens".to_string(), Json::from(size - kept)), ("cache_creation_input_tokens".into(), 0usize.into()), ("cache_read_input_tokens".into(), kept.into()), ("output_tokens".into(), output.into())];
             members.extend(made.map(|made| ("keyhole_shed".to_string(), made.json())));
             Json::Object(members)
         };
         if stream {
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n";
             let message = object([
                 ("id", id.as_str().into()),
                 ("type", "message".into()),
@@ -157,7 +144,7 @@ impl Server {
                 ("stop_sequence", Json::Null),
                 ("usage", usage(self.kept(&r.prompt, &r.marks), 0)),
             ]);
-            if (&mut &*s).write_all(header.as_bytes()).is_err() || send(s, &object([("type", "message_start".into()), ("message", message)])).is_err() {
+            if client.stream().is_err() || client.send(&object([("type", "message_start".into()), ("message", message)])).is_err() {
                 return Ok(()); // the client has gone already
             }
         }
@@ -170,7 +157,7 @@ impl Server {
                 None if out.is_empty() && sent.elapsed() >= PING => vec![object([("type", "ping".into())])],
                 None => vec![],
             };
-            events.iter().for_each(|e| out.push(&text(e)));
+            events.iter().for_each(|e| out.push(&client.event(e)));
             if piece.is_some() || out.is_empty() {
                 return true;
             }
@@ -178,27 +165,29 @@ impl Server {
             out.send()
         });
         out.send(); // what the reply said last
-        let Reply { answer, finish, kept, written } = match replied {
+        let Reply { answer, finish, stopped, kept, written, .. } = match replied {
             Ok(reply) => reply,
-            Err(e) => return self.failed(s, &id, Api::Messages, stream, e),
+            Err(e) => return self.failed(client, &id, e),
         };
         if finish == "gone" {
             return Ok(());
         }
-        let stop = match finish {
-            "tool_calls" => "tool_use",
-            "length" => "max_tokens",
+        let stop = match (finish, &stopped) {
+            (_, Some(_)) => "stop_sequence",
+            ("tool_calls", _) => "tool_use",
+            ("length", _) => "max_tokens",
             _ => "end_turn",
         };
+        let stopped = stopped.map_or(Json::Null, Json::from);
         let output = written + (finish != "length") as usize; // the token that ended the turn counts
         if stream {
             let mut events = blocks.close();
-            events.push(object([("type", "message_delta".into()), ("delta", object([("stop_reason", stop.into()), ("stop_sequence", Json::Null)])), ("usage", usage(kept, output))]));
+            events.push(object([("type", "message_delta".into()), ("delta", object([("stop_reason", stop.into()), ("stop_sequence", stopped)])), ("usage", usage(kept, output))]));
             events.push(object([("type", "message_stop".into())]));
             for e in &events {
-                send(s, e)?;
+                client.send(e)?;
             }
-            let ended = (&mut &*s).write_all(b"0\r\n\r\n");
+            let ended = client.end();
             if let Some(line) = self.moments.line(&id) {
                 eprintln!("{line}");
             }
@@ -211,39 +200,36 @@ impl Server {
             ("model", model),
             ("content", content(&answer, start, served)),
             ("stop_reason", stop.into()),
-            ("stop_sequence", Json::Null),
+            ("stop_sequence", stopped),
             ("usage", usage(kept, output)),
         ]);
-        reply(s, 200, &message.to_string())
+        client.whole(&message)
     }
 
     /// The tokens of the prompt `/v1/messages` would run for this body now: shed, if that request would be
     /// (then with `keyhole_shed` beside the count, as that reply's usage will have it). A count changes
     /// nothing: the server remembers a shed when it serves the request, and a client may count, send
     /// something else, and count again.
-    pub(super) fn count_tokens(&self, s: &TcpStream, body: &[u8]) -> io::Result<()> {
-        let (b, _) = match self.looked(s, body) {
+    pub(super) fn count_tokens(&self, client: &Client, body: &[u8]) -> io::Result<()> {
+        let (b, _) = match self.looked(client.s, body) {
             Ok(looked) => looked,
             Err(Some((kind, message))) => {
                 eprintln!("a count refused: {}", kind.line());
-                return reply(s, 400, &refusal(&message));
+                return client.refuse(&message.into());
             }
             Err(None) => return Ok(()), // the client has gone
-        };
-        let messages = match b.get("messages") {
-            Some(Json::Array(list)) => list.len(),
-            _ => 0,
         };
         let turns: Own = &mut |before, m| own(&self.turns, &self.held, before, m);
         match rendered(self.shed, self.edge, &mut |short| prompt(&self.tok, self.format, &b, &mut *turns, short)) {
             Ok(((p, ..), _, made)) => {
                 let mut count = vec![("input_tokens".to_string(), Json::from(p.len()))];
                 count.extend(made.map(|made| ("keyhole_shed".to_string(), made.json())));
-                reply(s, 200, &Json::Object(count).to_string())
+                client.whole(&Json::Object(count))
             }
-            Err(message) => {
-                eprintln!("a count refused: {}", unrendered(&message, messages, self.m.ctx).line());
-                reply(s, 400, &refusal(&message))
+            Err(why) => {
+                let (kind, why) = unread(Api::Messages, why.into(), &b, &self.tok, self.m.ctx);
+                eprintln!("a count refused: {}", kind.line());
+                client.refuse(&why)
             }
         }
     }

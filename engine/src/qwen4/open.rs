@@ -2276,8 +2276,12 @@ impl Qwen4 {
                                                 }
                                                 false => remap(&j.bind, j.kernel, h),
                                             };
-                                            // A half-run has SHORT positions at most: a product's kernel for a batch is never its.
-                                            let batch = j.batch.as_ref().map(|many| many.iter().filter(|m| m.0 <= SHORT).map(|(most, kernel, bind, grid)| (*most, *kernel, remap(bind, *kernel, h), *grid)).collect());
+                                            // A half-run has SHORT positions at most: of the kernels by a run's length, those up to the first
+                                            // that serves so many, which may be a batch's, or say that such a run has no workgroups.
+                                            let batch = j.batch.as_ref().map(|many| {
+                                                let most = many.iter().position(|m| m.0 >= SHORT).map_or(many.len(), |i| i + 1);
+                                                many[..most].iter().map(|(most, kernel, bind, grid)| (*most, *kernel, remap(bind, *kernel, h), *grid)).collect()
+                                            });
                                             Job { kernel: j.kernel, bind, grid: j.grid, per: j.per, bytes: j.bytes, batch, alt: None }
                                         }
                                     };

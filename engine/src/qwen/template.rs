@@ -314,8 +314,9 @@ const QWEN4_FORMAT: &str = "</tools>\n\nIf you choose to call a function, use ex
 
 /// `render` for Qwen4-35B-A3B's template (`Template::Qwen4`), step for step as its Jinja text writes a conversation.
 /// `effort` is xhigh, high or low, or None for off (`effort_in`). Where it differs from the template: a run of tools'
-/// results is rendered in the order it was sent, where the template sorts a run whose results each name a call of
-/// the assistant's turn before by the order of those calls; and a picture is written as `said` writes one.
+/// results is rendered in the order it is given, where the template sorts a run whose results each name a call of
+/// the assistant's turn before by the order of those calls (the server does that as it reads a request,
+/// server/request.rs `in_order`); and a picture is written as `said` writes one.
 fn render_qwen4(tok: &Tokenizer, messages: &[Message], tools: &[Tool], effort: Option<&str>, own: &mut dyn FnMut(&[u32], &Message) -> Option<Vec<u32>>) -> Result<Vec<u32>, String> {
     let mut p = Prompt::new(tok);
     p.template("<|im_start|>system\nReasoning effort is set to ");
