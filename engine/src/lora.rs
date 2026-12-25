@@ -136,7 +136,9 @@ impl Adapter {
             if kquant {
                 promote.insert(name.clone(), w.typ);
             }
-            let (da, db) = (&a.0.dims, &b.0.dims);
+            // Matrices, both: with one row (a rank of 1) stored in four dimensions, A comes without its rows (`gguf`, `shape`).
+            let matrix = |t: &gguf::Tensor| if t.dims.len() == 1 { vec![t.dims[0], 1] } else { t.dims.clone() };
+            let (da, db) = (&matrix(&a.0), &matrix(&b.0));
             // A half has its own rows of the tensor that holds it, where the model's settings say how many
             // (`halves_rows`), and fewer than the tensor's where they do not; the two halves together have all of
             // them (below).
@@ -457,25 +459,28 @@ mod tests {
         assert_eq!(g.lora.as_ref().unwrap().said().unwrap().split(" in ").next().unwrap(), format!("KEYHOLE_LORA: 2 tensors merged from {}: rank 2, scale 2 (alpha 4),", d.join("lora.gguf").display()));
 
         // Rank 1, no alpha (a scale of 1), into zeros: only column 5 changes, by B's value for each row; a block of
-        // the row is then that value alone, its scale value / 127 in f16 and its code 127.
+        // the row is then that value alone, its scale value / 127 in f16 and its code 127. Its matrices stored as they are,
+        // and in four dimensions as llama.cpp's own writer stores any tensor.
         let spike = d.join("spike");
         std::fs::create_dir_all(&spike).unwrap();
         let path = model(&spike, &[0.0; 3 * 64]);
         let a: Vec<f32> = (0..64).map(|k| if k == 5 { 1.0 } else { 0.0 }).collect();
-        write(&spike.join("lora.gguf"), &ADAPTER, None, &[
-            ("blk.0.ffn_down_shexp.weight.lora_a", vec![64, 1], gguf::F32, floats(&a)),
-            ("blk.0.ffn_down_shexp.weight.lora_b", vec![1, 3], gguf::F32, floats(&[0.5, -2.0, 3.0])),
-        ]);
-        let mut g = gguf::read(&path).unwrap();
-        g.lora = Some(Adapter::open(&spike.join("lora.gguf"), &g).unwrap());
-        let got = g.bytes(&mut File::open(&path).unwrap(), "blk.0.ffn_down_shexp.weight", gguf::Q8_0).unwrap();
         let mut by_hand = vec![0u8; 3 * 2 * 34];
         for (i, (scale, code)) in [(0x1c08u16, 127u8), (0x2408, 129), (0x260c, 127)].into_iter().enumerate() {
             by_hand[i * 68..i * 68 + 2].copy_from_slice(&scale.to_le_bytes()); // 0.5 / 127, 2 / 127, 3 / 127 in f16
             by_hand[i * 68 + 2 + 5] = code; // 127, or -127 as a byte
         }
-        assert_eq!(got, by_hand);
-        assert!(g.lora.as_ref().unwrap().said().unwrap().contains(": rank 1, scale 1 (alpha 0), in "));
+        for (dims_a, dims_b) in [(vec![64, 1], vec![1, 3]), (vec![64, 1, 1, 1], vec![1, 3, 1, 1])] {
+            write(&spike.join("lora.gguf"), &ADAPTER, None, &[
+                ("blk.0.ffn_down_shexp.weight.lora_a", dims_a, gguf::F32, floats(&a)),
+                ("blk.0.ffn_down_shexp.weight.lora_b", dims_b, gguf::F32, floats(&[0.5, -2.0, 3.0])),
+            ]);
+            let mut g = gguf::read(&path).unwrap();
+            g.lora = Some(Adapter::open(&spike.join("lora.gguf"), &g).unwrap());
+            let got = g.bytes(&mut File::open(&path).unwrap(), "blk.0.ffn_down_shexp.weight", gguf::Q8_0).unwrap();
+            assert_eq!(got, by_hand);
+            assert!(g.lora.as_ref().unwrap().said().unwrap().contains(": rank 1, scale 1 (alpha 0), in "));
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

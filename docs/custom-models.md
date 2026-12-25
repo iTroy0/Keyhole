@@ -11,6 +11,12 @@ its own, with the stock model's head and vision file ([qwen4-35b.md](qwen4-35b.m
 
 The record of what was measured is [results/files.md](../results/files.md#other-peoples-model-files---ple-repacking---mtp).
 
+## Files written by llama.cpp since 15 December 2026
+
+Since its commit 70c67e1c, llama.cpp stores four dimensions for every tensor of a file it writes (`llama-quantize`, `llama-gguf-split`), a 1 for
+each that the tensor does not have; its Python scripts still store the tensor's own alone. The engine takes both for the same shape. Release
+0.1.27 and those before it refuse such a file of Qwen4-35B-A3B: "a qwen4exp of another shape (token_embd.weight is [2048, 248320, 1, 1])".
+
 ## The n-gram table: --ple
 
 Qwen4-35B-A3B has a table of 20.5 billion values that its n-gram layer reads a few rows of a token

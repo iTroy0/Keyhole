@@ -10,6 +10,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - The catalog has each file's repository, revision, size and SHA-256, and a download is checked against it ([the list](#downloaded-models)).
 - `keyhole-engine make` gives llama-quantize's bytes for its three recipes, in 0.85 s, 33 s and 49 s ([made here](archive/files-history.md#the-model-files-made-on-this-pc-the-engines-make-against-llama-quantizes-files)).
 - `engine inspect` says from a file's headers whether the engine runs it; `--ple` and `--mtp` name another n-gram table and drafting head ([other people's files](#what-holds-today)).
+- A file with four dimensions stored for every tensor, as llama.cpp writes them since 15 December 2026, is the same file to the engine ([the check](#files-in-llamacpps-newer-form-2026-12-25)); releases to 0.1.27 refuse it.
 - `KEYHOLE_LORA` merges one adapter into the weights at the load, for either model ([adapters](archive/exactness-history.md#a-lora-adapter-merged-at-the-load-keyhole_lora), [Qwen4-35B-A3B's](#a-lora-adapter-on-the-4-bit-experts-file-2026-12-04)).
 
 ## unsloth's GGUF files of Qwen4-35B-A3B on the engine: the gate, the distance from the 8-bit file, the speeds
@@ -1430,6 +1431,36 @@ tensor in Q8_0 and every other tensor as it is comes to 162,613,866,816 bytes. T
 exceeds its own table read the same way (102,037,958,976). With the n-gram table in Q8_0 as well
 the total would be 188.2 GB. So the fixed weights in VRAM are 0.18 GB more, and an expert is 1.89
 times the bytes.
+
+## Files in llama.cpp's newer form (2026-12-25)
+
+Since 15 December 2026 (commit 70c67e1c, "gguf : always write all tensor dimensions") llama.cpp's own writer, the one of `llama-quantize` and
+`llama-gguf-split`, stores four dimensions for every tensor, a 1 for each that the tensor does not have. Before, it stored the tensor's own
+alone, as its Python scripts still do. None of the model files on the reference PC is in the newer form (their headers read: no tensor whose last
+stored dimension is 1, but for the adapters of rank 1); a file of Qwen4-35B-A3B quantized or split since then is.
+
+The engine's checks hold a tensor's shape against one, two or three numbers, so release 0.1.27 refuses such a file. The header's reader now leaves
+out the ones after a tensor's last dimension where four are stored (`engine/src/gguf.rs`, `shape`); fewer than four stay as they are, since an
+adapter of rank 1 has a matrix stored as [columns, 1].
+
+Checked on copies of UD-IQ4_XS's two files, the 4-bit drafting head and the picture file, written again in the newer form by `lab/fourdims.py`
+(`N`: their folder, laid out as `models`; RX 7900 GRE):
+
+```
+python -I lab/fourdims.py models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf N/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf   # and the other three
+# release 0.1.27: engine inspect N/.../Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+#   the engine would stop ... a qwen4exp of another shape (token_embd.weight is [2048, 248320, 1, 1])
+$E verify N/.../Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf $C4/warm-wiki-300.bin $CQ/iq4xs/model-check-prose.bin --vram-gb 9 --ram-gb 3 --still --ways 1,8,16,46
+#   routing: all 1840 picks of 8 experts are the same; hash to ccedd55e2892fec9, four times: the gate's
+KEYHOLE_MMA_FROM=16 $E verify (the same) --batch 46 --long 1       # 8f8134b1e8640777, the gate's
+$E vision N/Qwen4-35B-A3B-GGUF/mmproj-F16.gguf $C/qwen-vision/images/ocr.png OUT.bin      # the same bytes as from the file as it is
+$E run N/... $F/qwen4-35b-warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 200 --ctx 32768 --vram-gb 10 --ram-gb 12 --still --head N/.../mtp-Qwen4-35B-A3B-Q4_0.gguf --save OUT
+#   the same logits at all 200 tokens, to the bit, as from the files as they are (66 passes, 157 drafts, 134 kept in both)
+```
+
+A first try with `--vram-gb 11` had other last bits, and so had two runs of one and the same file: VRAM had room for 6,185 to 6,192 of the 6,455 experts
+asked for, and the engine says at such a load that "no two such runs give the same bits". Not checked: a file made by llama.cpp itself in the newer
+form (none of Qwen4-35B-A3B was at hand; the copies' headers are laid out as its writer's code has them), and Flash-Next's files.
 
 ## Other people's model files: --ple, repacking, --mtp
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### The engine (`engine/`)
+
+- **Model files written by today's llama.cpp load.** Since 15 December 2026 its programs store four dimensions for every tensor, a 1 for each
+  that the tensor does not have, and the engine refused a file of Qwen4-35B-A3B made since then as "a qwen4exp of another shape
+  (token_embd.weight is [2048, 248320, 1, 1])". It reads such a file now as the same file in the older form: the same bits and the same tune
+  ([docs/custom-models.md](docs/custom-models.md#files-written-by-llamacpp-since-15-december-2026)).
+
 ## 0.1.27 (2026-12-25)
 
 ### The engine (`engine/`)

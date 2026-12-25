@@ -398,6 +398,16 @@ fn scalar(t: u32) -> Option<usize> {
     }
 }
 
+/// The dimensions of a tensor, from those its entry stores. llama.cpp writes four for every tensor since 15 December 2026 (its
+/// commit 70c67e1c), a 1 for each that the tensor does not have; before, and in the files its Python scripts write, an entry stores the
+/// tensor's own alone, and is taken as it is (the first matrix of an adapter of rank 1 is stored as [columns, 1]).
+fn shape(mut stored: Vec<u64>) -> Vec<u64> {
+    if stored.len() == 4 {
+        stored.truncate(stored.iter().rposition(|&d| d != 1).map_or(1, |last| last + 1));
+    }
+    stored
+}
+
 enum Value {
     Int(u64),
     Float(f64),
@@ -510,7 +520,7 @@ fn read_file(path: &Path) -> io::Result<Gguf> {
         if n_dims > 4 {
             return Err(invalid(format!("tensor {name} has {n_dims} dimensions; ggml's have 4 at most")));
         }
-        let dims = (0..n_dims).map(|_| r.u64(&name)).collect::<io::Result<Vec<_>>>()?;
+        let dims = shape((0..n_dims).map(|_| r.u64(&name)).collect::<io::Result<Vec<_>>>()?);
         let (typ, offset) = (r.u32(&name)?, r.u64(&name)?);
         let (weights, bytes) = block(typ).ok_or_else(|| invalid(format!("tensor {name} is of ggml type {typ}, which ggml does not have")))?;
         if dims.first().is_some_and(|&d| d % weights != 0) {
@@ -619,6 +629,28 @@ mod tests {
         assert_eq!((g.tokens, g.ints["general.alignment"]), (vec!["a".to_string(), "bc".to_string()], 32));
         let x = &g.tensors["x.weight"];
         assert_eq!((x.dims.as_slice(), x.offset, x.bytes()), ([8, 2].as_slice(), bytes.len() as u64 - 64, 64));
+    }
+
+    /// A tensor stored with four dimensions, as llama.cpp writes every one since December 2026, has the shape it has in a
+    /// file that stores its own alone: a model's check, its tune and its load hold the shapes against lists of one to three.
+    #[test]
+    fn dimensions_a_tensor_does_not_have_are_left_out() {
+        let stored: [(&str, &[u64], &[u64]); 7] = [
+            ("experts", &[32, 2, 4, 1], &[32, 2, 4]),
+            ("matrix", &[32, 2, 1, 1], &[32, 2]),
+            ("one-row", &[32, 1, 1, 1], &[32]),
+            ("norm", &[7, 1, 1, 1], &[7]),
+            ("one-number", &[1, 1, 1, 1], &[1]),
+            ("one-expert-row", &[32, 1, 4, 1], &[32, 1, 4]),
+            ("picture-patches", &[2, 2, 3, 5], &[2, 2, 3, 5]),
+        ];
+        for (name, dims, own) in stored {
+            let g = read_bytes(&format!("four-{name}"), &file(3, &[], &[entry("x.weight", dims, F32, 0)], 4 * 256)).unwrap();
+            assert_eq!(g.tensors["x.weight"].dims, own, "{name}");
+        }
+        // Fewer than four are the writer's own word: an adapter of rank 1 has a matrix of one row.
+        let g = read_bytes("two-rank-1", &file(3, &[], &[entry("x.weight.lora_a", &[32, 1], F32, 0)], 128)).unwrap();
+        assert_eq!(g.tensors["x.weight.lora_a"].dims, [32, 1]);
     }
 
     /// Lengths and counts the file cannot hold are refused before anything is allocated for them, and so

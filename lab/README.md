@@ -16,6 +16,7 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 |---|---|
 | `qwen4.py` | the model read straight from its GGUF file, exact on the CPU in 32-bit floats: the reference of exact mode; makes the engine's check files (`model-check`, `expert-check`) |
 | `qwen4-check.sh` | `qwen4.py` against llama.cpp on one prompt, in short jobs |
+| `fourdims.py` | writes a GGUF file again with four dimensions for every tensor, as llama.cpp does since 15 December 2026: for the check that the engine takes both forms |
 | `qwen_experts.py` | the routed experts decoded and computed on their own, for the engine's store and kernels to be checked against |
 | `qwen4_mtp.py` | the model's drafting head on top of `qwen4.py` |
 | `qwen4_mtp_check.py` | the drafting head's check file: its layout, and what can be read from it alone |
