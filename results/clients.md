@@ -462,6 +462,14 @@ break than one written in parts that end where the model chose. The reply still 
 Code's refusal did. And the tool's joining rule is a guess where the next part begins with the same text
 as the line that was cut. Against that: the 16,384 tokens are kept instead of written twice.
 
+**A call without its mode that was no next part (2026-12-25).** In a session in the app's chat, 39 calls on UD-IQ4_XS, one of four writes named no mode: a script of 4,924
+characters written anew at 10,231, a turn and 21 other calls after it had been made, with its first line worded a little otherwise. The tool took it for the file's next
+part, as the file was the last it had written, and the file held both; the model saw it in the answer and took four calls to put it right. In the app a write that names no mode is now a next part
+only right behind the call that wrote the file; with another call or a message in between the model is asked which it means, and the content is kept.
+Asked so by the engine, the conversation as it was up to that call, three replies each: it named `replace` for the script in 3 of 3, and for a stylesheet whose second half
+came after a look at the folder `append` in 2 of 3 (the third looked at the folder again). It sent the content again each time, though told that it is kept, in this wording as in
+two others that were tried. `node app/tests/tools.mjs` holds the rule.
+
 ### A web page cannot reach the server (2026-11-27)
 
 The server listens on 127.0.0.1 only, but a page open in a browser on the same PC can send to that

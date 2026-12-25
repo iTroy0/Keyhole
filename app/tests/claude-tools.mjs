@@ -122,7 +122,7 @@ try {
     before("scaffold/page.astro", "---\n---\n<h1>The scaffold's page, long enough to be more than twice the new one</h1>\n");
     assert.match(write("scaffold/page.astro", "<h1>Mine</h1>\n", "replace", "", () => true), /^wrote 14 characters/); // by name, at once
     before("scaffold/next.txt", "the first part of a long file, which a next part must not replace\n");
-    assert.throws(() => write("scaffold/next.txt", "a next part\n", "", "", () => true), /exists \(66 bytes\) and this call named no mode, so nothing was written\..*Reply with exactly this call to add it to the file's end/); // a call that names no mode may be a next part: asked about, as for the model's own
+    assert.throws(() => write("scaffold/next.txt", "a next part\n", "", "", () => true), /exists \(66 bytes\) and this call named no mode, so nothing was written\..*"replace" if the content is the whole file written anew, "append" if it goes on from the file's end$/); // a call that names no mode may be a next part: asked about, as for the model's own
     assert.match(write("scaffold/next.txt", "", "append"), /^appended 12 characters/);
     assert.match(write("a/old.txt", "written anew, a file from before once it was replaced whole\n"), /^wrote \d+ characters: .*written anew\)$/); // replaced whole by a write above: the model's own since
     // A call the reply's limit cut inside its content: written up to its last whole line, the unfinished one held back.
@@ -208,7 +208,7 @@ try {
     // No mode, this session's file, not the one in progress, another start: it may be a next part, so it is asked about
     // as before, and either answer writes the kept text. With the file's own start it is the file again: written anew.
     const unsure = await answer(SERVERS.files, { method: "tools/call", params: { name: "write", arguments: { path: "own/tool.py", content: "print(9)\nprint(10)\n" } } });
-    assert(unsure.isError && /^failed: own\/tool\.py exists \(2 bytes\) and this call named no mode, so nothing was written\. .* Reply with exactly this call to add it to the file's end: path "own\/tool\.py", mode "append", and no content parameter \(mode "replace" would replace the file with it instead\)$/.test(unsure.content[0].text), unsure.content[0].text);
+    assert(unsure.isError && /^failed: own\/tool\.py exists \(2 bytes\) and this call named no mode, so nothing was written\. .* Reply with path "own\/tool\.py", no content parameter and the mode you mean: "replace" if the content is the whole file written anew, "append" if it goes on from the file's end$/.test(unsure.content[0].text), unsure.content[0].text);
     holds("own/tool.py", "x\n");
     const sure = await answer(SERVERS.files, { method: "tools/call", params: { name: "write", arguments: { path: "own/tool.py", mode: "replace" } } });
     assert(!sure.isError && sure.content[0].text.startsWith("wrote 19 characters"), sure.content[0].text);

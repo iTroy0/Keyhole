@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.27 (2026-12-25)
 
 ### The engine (`engine/`)
 
@@ -115,6 +115,8 @@
   anew without a word. The write is now refused, its content remembered, until the model has read the file again. An edit is made, as the
   text it replaces is still there, and the model is told that the file has changed. Where the model would make a file that is there and that
   it has not read, it is told to read it first; the answer named a call that adds the text to the file's end, a second README under yours.
+- **A file that the model writes anew is not put under the old one.** Where its call named no mode, the new text went to the file's end if that file was the last one written, however
+  much had come in between, and the file held both. The model is now asked which it means.
 - **Edits go through at the first try more often**: where the model's quote of the old text differs from the file only in blank space at the
   ends of lines, in quotes, dashes and spaces made for print (’ for ', a no-break space) or by the line numbers it read, and the file
   has it once. A call that came without its new text took the old one out of the file; it is refused. On Windows an edit no longer gives

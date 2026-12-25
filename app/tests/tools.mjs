@@ -198,6 +198,23 @@ try {
         [{ file_path: "made/kept.js", mode: "replace" }, /^wrote 0 characters: .+ now holds 0 characters in 0 lines$/],
     ]);
     assert.deepStrictEqual(["~", "$HOME"].filter(name => fs.existsSync(name)), []);
+    { // A Write that names no mode is its file's next part right behind the call that wrote the file, in the same reply or in
+        // the next. With another call or a message in between the model is asked, and the content kept: a script written anew
+        // was put under the old one.
+        const site = "made/site.js", [old, more, anew] = ["/* Site interactions */\nlet a = 1;\n", "let b = 2;\n", "/* Site: interactions */\nlet a = 3;\nlet b = 4;\n"];
+        const which = size => `failed: ${site} exists (${size} bytes) and this call named no mode, so nothing was written. Do not send the content again, it is remembered. Reply with path "${site}", no content parameter and the mode you mean: "replace" if the content is the whole file written anew, "append" if it goes on from the file's end`;
+        assert.match((await reply(["Write", { file_path: site, content: old }], ["Write", { file_path: site, content: more }]))[1], /^appended 11 characters: .+ \(the call named no mode/);
+        fake.script.push({ blocks: [{ name: "Write", input: { file_path: "made/parts.js", content: old } }] }, { blocks: [{ name: "Write", input: { file_path: "made/parts.js", content: more } }] }, { blocks: [{ text: "ok" }] });
+        await side.turn("go");
+        holds("made/parts.js", old + more);
+        assert.strictEqual((await reply(["Write", { file_path: site, mode: "replace", content: old }], ["Read", { file_path: site }], ["Write", { file_path: site, content: anew }]))[2], which(old.length));
+        holds(site, old);
+        assert.match((await reply(["Write", { file_path: site, mode: "replace" }]))[0], /^wrote 47 characters/);
+        holds(site, anew);
+        assert.deepStrictEqual(await reply(["Write", { file_path: site, content: more }]), [which(anew.length)]); // a message came in between
+        assert.match((await reply(["Write", { file_path: site, mode: "append" }]))[0], /^appended 11 characters/);
+        holds(site, anew + more);
+    }
     { // a drive that is full in the middle of a write: no half of a new file, nor of what was to be added
         const write = fs.writeFileSync, full = () => { throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" }); };
         put("made/log.txt", "whole\n");

@@ -2,7 +2,7 @@
 // fails. A reply is streamed from the engine; a call runs after the person's word where `decide` wants it; the
 // conversation is summarised when the context would leave a reply too little room.
 import { file } from "../common.mjs";
-import { misplaced } from "../tools/files.mjs";
+import { elsewhere, misplaced } from "../tools/files.mjs";
 import { TOOLS } from "../tools/index.mjs";
 import { words as wordsOf } from "../tools/words.mjs";
 import { reply } from "../web/figures.js";
@@ -218,6 +218,7 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         const result = (content, bad) => ({ type: "tool_result", tool_use_id: call.id, content, ...(bad && { is_error: true }) });
         const failed = (words, state = "error") => { tally.failed[kind] = (tally.failed[kind] ?? 0) + 1; tell.patch(n, { state, result: words, ask: null }); return result(words, true); };
         tally.calls[kind] = (tally.calls[kind] ?? 0) + 1;
+        if (call.name !== "Write") elsewhere(); // a Write behind it is no next part of the file the last one wrote
         if (signal.aborted) return failed("stopped by the user before it ran", "denied");
         if ((!TOOLS[call.name] && !own) || (call.name === "Show" && !h.showing()) || (call.name === "Look" && !h.looking?.()) || (call.name === "Skill" && !h.picking?.())) return failed(`no such tool: ${call.name}`);
         if (call.name === "Show" && reply.shown) return failed("Show puts one file or page before the user a reply: the first one of this reply is shown, this one is not");
@@ -304,6 +305,7 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         const tally = (h.tally = { since: t0, requests: 0, written: 0, wrote: 0, calls: {}, failed: {}, asked: 0, denied: 0, compactions: 0, sheds: 0 });
         tell.told();
         tell.working(true);
+        elsewhere();
         try {
             await dropped;
             await mcp.prepare(signal); // the MCP servers switched on: started where they are not running, and what is offered of them

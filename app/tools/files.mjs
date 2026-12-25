@@ -28,6 +28,8 @@ const first = text => text.trimStart().split("\n", 1)[0].trim(); // a text's fir
 let tail = null;
 // The file the last call wrote: the one the model is in the middle of, if any.
 let last = null;
+/** The model has called another tool, or answers a new message (host/turn.mjs): it is in the middle of no file any more. */
+export const elsewhere = () => { last = null; };
 // The files that a write of this process made, or wrote whole: the model's own, which it may write anew; each with the
 // digest of what the model's last call left in it, by which the host knows whether another hand has changed it since.
 const made = new Map();
@@ -230,7 +232,9 @@ export function write(given, content, mode = "create", cut = "", known = null, c
     // A call that named no mode, for the file the last call wrote: that file's next part, unless the content starts as
     // the file does. The model left the mode out in 6 of 22 calls of one session, each the next part of the file it
     // was writing (results/clients.md). A file from before that exists is asked about, as a create over it is: content
-    // added by mistake to a file from before would have to be written again.
+    // added by mistake to a file from before would have to be written again. So is one where anything came in between
+    // (`elsewhere`): a script written anew a turn and 21 calls later, its first line worded a little otherwise, was put
+    // under the old one, and the file held both.
     const next = unsaid && last === fold(target) && there && !same;
     if (next) mode = "append";
     // A file that a write of this process made is the model's to write anew, by "create" as by "replace": refused, it
@@ -302,7 +306,8 @@ export function write(given, content, mode = "create", cut = "", known = null, c
         keep(false);
         // In the app a file from before that the model has not read is the person's, and what is in it decides what is right.
         // The answer was "exactly this call", mode "append": a second README under the one that is there.
-        const next = known && !own ? `You have not read it: Read it first. Do not send the content again, it is remembered: after that, a call with path "${given}", mode "replace" and no content parameter writes it in the file's place (mode "append": at its end)` : confirm(given, same);
+        const next = own ? `Do not send the content again, it is remembered. Reply with path "${given}", no content parameter and the mode you mean: "replace" if the content is the whole file written anew, "append" if it goes on from the file's end`
+            : known ? `You have not read it: Read it first. Do not send the content again, it is remembered: after that, a call with path "${given}", mode "replace" and no content parameter writes it in the file's place (mode "append": at its end)` : confirm(given, same);
         throw new Error(`${given} exists (${fs.statSync(target).size} bytes) and ${own ? "this call named no mode" : 'mode "create" never overwrites'}, so nothing was written. ${next}`);
     }
     if (tail?.chat === chat && tail.target === fold(target)) tail = null;
