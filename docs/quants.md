@@ -73,7 +73,7 @@ and UD-Q6_K_XL's the 8-bit file's. What each holds where the model's 8-bit file 
 
 As for every file of the model ([qwen4-35b.md](qwen4-35b.md), section 6): on each of the six files every one of the
 1,840 picks of the 46-token prose prompt is the lab's, the most likely token too at 46 of 46 positions, the KL about
-1e-9, and a step and a batch give the same bits. The hashes are in [docs/benchmarks.md](benchmarks.md) and
+1e-9, and a step and a batch give the same bits. The hashes are in [results/benchmarks.md](../results/benchmarks.md) and
 [benchmarks.md](benchmarks.md). The decoders were held to the lab's to the bit on real rows of every packing, and to
 the 8-bit file's weights through its own decoder: each tensor within its packing's rounding of the same weights.
 

@@ -718,7 +718,7 @@ time is its critical path, the lookers' two rounds of gate and up, which shared 
 task a thread shortens only once the other threads are there in time for it. From two experts on, a call is near
 RAM's rate (four of one input 54 to 58 GB/s) in every form.
 
-**The engine.** The code reply of record ([docs/benchmarks.md](../docs/benchmarks.md), `ENV` as given there), 3,000
+**The engine.** The code reply of record ([benchmarks.md](benchmarks.md#qwen4-35b-a3b), `ENV` as given there), 3,000
 tokens with `KEYHOLE_TIMES=1`, the build of `6c309e3` and this one in turn, before, after, after, before, in one rig
 job; in the first sitting the build with switches (above) set as built, in the second the build as committed:
 

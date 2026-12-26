@@ -10,48 +10,40 @@
 [![License](https://img.shields.io/github/license/iTroy0/Keyhole?style=flat-square)](LICENSE)
 <br>
 ![Windows 11](https://img.shields.io/badge/Windows_11-0078D4?style=flat-square&logo=windows11&logoColor=white)
-![Linux, a preview](https://img.shields.io/badge/Linux-preview-FCC624?style=flat-square&logo=linux&logoColor=black)
+![Linux](https://img.shields.io/badge/Linux-FCC624?style=flat-square&logo=linux&logoColor=black)
 ![Vulkan](https://img.shields.io/badge/Vulkan-AC162C?style=flat-square&logo=vulkan&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)
 [![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/itroy0)
 
-[**Download**](https://github.com/iTroy0/Keyhole/releases/latest) · [Quick start](#quick-start) · [Linux](#linux-a-preview) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Docs](docs/README.md)
+[**Download**](https://github.com/iTroy0/Keyhole/releases/latest) · [Quick start](#quick-start) · [Linux](#linux) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Docs](docs/README.md)
 
 </div>
 
-Keyhole is an inference engine, written from scratch in Rust, for mixture-of-experts models bigger than the GPU. On a
-16 GB Radeon with 32 GB of RAM it writes **309 tok/s** on Qwen4-35B-A3B and runs the 125-billion-weight
-Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.6 and 9.7 times llama.cpp's writing speed on the same PC.
-NemoChonk-Nano, 95 billion weights and new, writes **147 tok/s** there. The app downloads the model, starts the engine
-and lets the model work in your folder.
+**Keyhole runs AI models bigger than your graphics card, fast and exact.** It is an engine for mixture-of-experts models,
+written from scratch in Rust, with an app of its own: the app downloads the model, starts it and lets it work in your
+folder.
 
-- **Exact.** In the gates every expert pick matches a 32-bit reference of the model, at a KL of about 1e-9; drafting
-  never changes the most likely token, and a drawn reply keeps the model's own distribution
-  ([the gates](CONTRIBUTING.md#the-gates)).
+- **Fast.** On a 16 GB Radeon with 32 GB of RAM, Qwen4-35B-A3B writes **309 tok/s**, 5.6 times llama.cpp on the same PC.
+- **Big.** On that PC NemoChonk-Nano, 95 billion weights, writes **147 tok/s**, and Qwen3.8-Flash-Next, 125 billion weights in
+  a 102 GB file, **52 tok/s**.
+- **Exact.** In the gates every expert the model picks is the one a 32-bit reference of it picks, and drafting ahead does
+  not change what the model is likely to write ([the gates](CONTRIBUTING.md#the-gates)).
 - **Open.** Claude Code, OpenCode and any OpenAI or Anthropic client can use the engine too ([Use it from](#use-it-from)).
 
 ## Benchmarks
 
-One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same files: Keyhole 0.1.26 answering a
-1,354-token code prompt (Flash-Next: 0.1.15), against llama.cpp b13358 on Vulkan at its best placement. NemoChonk-Nano is
-0.1.28's, over five ordinary requests, and was not run on llama.cpp. Tokens a second:
+One PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of RAM, Windows 11. Tokens a second:
 
-| | Keyhole | llama.cpp | |
-|---|---:|---:|---:|
-| **Qwen4-35B-A3B**, writing: UD-IQ4_XS (32 GB) | **308.9** | 55.0 | **5.6x** |
-| UD-Q4_K_XL (36 GB) | **318.0** | 43.9 | **7.2x** |
-| UD-Q5_K_M (42 GB) | **272.2** | 36.8 | **7.4x** |
-| UD-Q6_K_XL (52 GB) | **224.9** | 34.3 | **6.5x** |
-| Reading a 100,000-token prompt, UD-IQ4_XS | **2,276** | 196.8 | **11.6x** |
-| Reading a tool's result, 150 to 300 tokens at a time, the four files | **953 to 1,511** | 139 to 442 | **2.9 to 7.0x** |
-| **NemoChonk-Nano-95B-A7B** (IQ3_XXS, 37 GB): writing | **147** | – | |
-| Reading a 6,500-token prompt | **1,352** | – | |
-| **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **52.3** | 5.4 | **9.7x** |
-| Writing, exact mode | **29.6** | 5.4 | **5.5x** |
-| Reading the prompt | **196 to 198** | 17.6 | **11x** |
+| Model | File | Writes | Reads a prompt | llama.cpp writes | Keyhole is |
+|---|---|---:|---:|---:|---:|
+| **Qwen4-35B-A3B** | UD-IQ4_XS, 32 GB | **309** | **2,276** | 55 | **5.6x** as fast |
+| **NemoChonk-Nano-95B-A7B** | GSQ-RCO-IQ3_XXS, 37 GB | **147** | **1,352** | not run | |
+| **Qwen3.8-Flash-Next** | IQ4_NL, 102 GB | **52** | **196** | 5.4 | **9.7x** as fast |
 
-Every Keyhole number is exact output except Flash-Next's default mode ([Models](#models)). Commands, and other PCs such
-as an RX 7900 XTX with a Ryzen 9 7950X at 418.8 tok/s: [docs/benchmarks.md](docs/benchmarks.md). llama.cpp's runs:
+The prompts have 100,000, 6,500 and 1,354 tokens. Every number is exact output but Flash-Next's, in its default mode; its
+exact mode writes 30. On an RX 7900 XTX with a Ryzen 9 7950X, Qwen4-35B-A3B writes 419.
+
+**Every other file, other PCs and the commands: [docs/benchmarks.md](docs/benchmarks.md).** llama.cpp's runs:
 [results/vs-llamacpp.md](results/vs-llamacpp.md#keyhole-and-llamacpp-on-the-same-pc-the-same-files-and-the-same-prompt-2026-12-05-and-2026-12-16-keyhole-also-2026-12-08-to-2026-12-23).
 
 ## The app
@@ -83,7 +75,7 @@ at 210.8 tok/s and read at 1,096), shown over a [scripted conversation](assets/s
 Best with a 16 GB card, 32 GB of RAM and an NVMe SSD. It has run on the RX 7900 GRE, RX 7900 XTX, RX 9070 XT, RTX 3090,
 RTX 4070, and on the integrated Radeon 890M and 880M. From source: [docs/setup.md](docs/setup.md).
 
-### Linux, a preview
+### Linux
 
 Unpack `Keyhole-X.Y.Z-linux-x64.tar.gz` (about 59 MB, in the same release) in your home folder, run `./Keyhole` and go
 on from step 3, or serve a model without the window: `./keyhole-cli serve qwen4-35b-iq4xs`. It needs Vulkan and
@@ -137,7 +129,6 @@ than wait. [docs/architecture.md](docs/architecture.md) follows a token through 
 
 ## Limits
 
-- **Linux is a preview**, run so far on AMD: an RX 9070 XT, the Radeon 890M and the 880M.
 - **One request at a time.**
 - **A long context costs speed**; with a context set past 131,072 tokens Qwen4-35B-A3B keeps its keys in 16 bits, which
   moves its output a little.

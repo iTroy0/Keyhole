@@ -163,8 +163,38 @@ pub(super) fn left_out(body: &Json) -> Vec<&'static str> {
     out.extend(["thread", "mcp_servers", "logit_bias"].into_iter().filter(|key| body.get(key).is_some_and(Json::truthy)));
     out.extend(["frequency_penalty", "presence_penalty"].into_iter().filter(|key| number(key)));
     out.extend(body.get("thinking").and_then(|t| t.get("budget_tokens")).map(|_| "thinking.budget_tokens"));
+    out.extend(effort(body).err());
     out.dedup();
     out
+}
+
+/// The reasoning effort a request asks for, in the words that every template's own `effort` takes (`qwen::effort_in`,
+/// `mistral::effort`): `none` where it turns the thinking off, None where it says nothing of it. Programs say it in several
+/// places, and either API takes them all: `reasoning_effort` (OpenAI's), `output_config.effort` (Anthropic's), `reasoning`
+/// {"effort", "enabled"} (OpenRouter's) and `chat_template_kwargs` {"reasoning_effort", "enable_thinking", "thinking"} (vLLM's and
+/// llama.cpp's), the first of them that is there; and `thinking` {"type": "disabled"} or `enable_thinking` false turn the
+/// thinking off whatever the word. Err, in words for the log's line, for a word that is none of the efforts: the request is
+/// answered at the model's default.
+pub(super) fn effort(body: &Json) -> Result<Option<&'static str>, &'static str> {
+    let at = |path: [&str; 2]| body.get(path[0]).and_then(|x| x.get(path[1])).filter(|x| **x != Json::Null);
+    let off = |x: Option<&Json>| x == Some(&Json::Bool(false));
+    if at(["thinking", "type"]).and_then(Json::str) == Some("disabled") || off(at(["reasoning", "enabled"])) || off(body.get("enable_thinking"))
+        || off(at(["chat_template_kwargs", "enable_thinking"])) || off(at(["chat_template_kwargs", "thinking"])) {
+        return Ok(Some("none"));
+    }
+    let said = body.get("reasoning_effort").filter(|x| **x != Json::Null).or_else(|| at(["output_config", "effort"])).or_else(|| at(["reasoning", "effort"])).or_else(|| at(["chat_template_kwargs", "reasoning_effort"]));
+    let Some(said) = said else { return Ok(None) };
+    match said.str().unwrap_or("?").trim().to_ascii_lowercase().as_str() {
+        "none" | "off" | "disabled" => Ok(Some("none")),
+        "minimal" => Ok(Some("minimal")),
+        "low" => Ok(Some("low")),
+        "medium" => Ok(Some("medium")),
+        "high" => Ok(Some("high")),
+        "xhigh" => Ok(Some("xhigh")),
+        "max" => Ok(Some("max")),
+        "" | "auto" | "default" => Ok(None),
+        _ => Err("an effort that it does not know, so the model's default"),
+    }
 }
 
 /// The request's messages and tools, as `format` renders them; text parts joined by nothing, as the templates
@@ -232,9 +262,8 @@ pub type Own<'a> = &'a mut dyn FnMut(&[u32], &Message) -> Option<Vec<u32>>;
 /// and `Cut` says what that made of it.
 pub fn prompt(tok: &Tokenizer, format: Format, body: &Json, own: Own, short: usize) -> Result<Rendered, String> {
     let (mut messages, tools) = conversation(body, format)?;
-    let effort = body.get("reasoning_effort").and_then(Json::str);
     let mut cut = shorten(&mut messages, short);
-    let prompt = format.render(tok, &messages, &tools, effort, answer_format(body), &mut after(own, short, &mut cut.at))?;
+    let prompt = format.render(tok, &messages, &tools, effort(body).unwrap_or(None), answer_format(body), &mut after(own, short, &mut cut.at))?;
     Ok((prompt, tools, cut))
 }
 

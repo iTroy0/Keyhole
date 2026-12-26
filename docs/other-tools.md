@@ -46,7 +46,9 @@ field that is not here is passed over.
 | no `tools` | no `tools` | taken | No call: a reply ends where the model would begin one |
 | `parallel_tool_calls` `false` | `disable_parallel_tool_use` in `tool_choice` | taken | One call at most: the reply ends behind its first |
 | `stream_options.include_usage` | | taken | The usage comes in a chunk of its own behind the last, with no choice. Without it, it is in the last chunk |
-| `reasoning_effort` | `output_config.effort`, `thinking` `{"type": "disabled"}` | taken | The model's own efforts, or no thinking (`none`, `disabled`) |
+| `reasoning_effort` | `output_config.effort` | taken | `none` (or `off`), `minimal`, `low`, `medium`, `high`, `xhigh` and `max`, each as the nearest of the model's own efforts ([modes.md](modes.md#effort-how-hard-a-reply-thinks)). Another word is answered at the model's default, and the log says so |
+| `reasoning` `{"effort": ...}`, `chat_template_kwargs` `{"reasoning_effort": ...}` | the same | taken | The same, where the field above is not there |
+| `thinking` `{"type": "disabled"}`, `reasoning` `{"enabled": false}`, `enable_thinking` `false`, alone or in `chat_template_kwargs` | the same | taken | No thinking, whatever the effort. NemoChonk-Nano always thinks: its lowest effort |
 | `seed` | | taken | |
 | `temperature`, `top_p`, `top_k` | the same | taken, or not | Where `KEYHOLE_SAMPLING=model` is set, as the app and the launchers set it, the model's own hold whatever a request asks (above) |
 | `min_p` | the same | taken, or not | The same. A number from 0 (none) to 1: only the tokens that are at least this share as likely as the most likely one can be drawn, before the temperature. The drafting head then drafts without knowing the draws ahead, which can make writing slower (not measured) |

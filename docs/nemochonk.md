@@ -438,7 +438,7 @@ The chat format is Mistral's (`engine/src/mistral.rs`): marks that are tokens of
 does; the header of `mistral.rs` lists the places where it differs on purpose. A mark spelled out in a message is text and not a mark.
 
 The model always thinks. Its template has three efforts: low, high (the default) and max. A request's `none`, `minimal`
-and `low` give low, `medium` and `high` high, `xhigh` and `max` max. The file asks for temperature 1, top_p 1 and min_p
+and `low` give low, `medium`, `high` and any word that is no effort high, `xhigh` and `max` max. The file asks for temperature 1, top_p 1 and min_p
 0.005.
 
 The pre-tokenizer is `tekken-num3` (`engine/src/tokenizer/tekken.rs`), which groups digits in threes from the right.
@@ -653,7 +653,8 @@ context, parked and kept, a file that cannot be read, twenty pictures at once, a
 - A processor without AVX-512 as such. The unit tests run the AVX2 and the plain path on one that has all three.
 - Texts of more than 4,096 tokens against the reference, and languages other than English.
 - Answers to tasks: only the numbers were compared, not how good the model is, in any of its files.
-- The GSQ-RCO files `IQ3_S`, `IQ2_S` and `IQ2_XS`: their headers alone were read.
+- The GSQ-RCO files `IQ3_S`, `IQ2_S` and `IQ2_XS`: their headers alone were read. The engine has every packing that they hold, and the app downloads and starts them; it recommends
+  none of them, since none has a speed.
 - That the reference agrees with the makers' own program. It was held against llama.cpp's, whose source and the file's are what
   sections 3 to 7 rest on.
 

@@ -348,7 +348,7 @@ same shapes by itself on NVIDIA's cards. Every run of the engine below wrote the
 
 ### What it measured
 
-The engine's runs had the app's settings for UD-IQ4_XS (`docs/benchmarks.md`, "Qwen4-35B-A3B") with `--ctx 32768 --ram-gb 8`:
+The engine's runs had the app's settings for UD-IQ4_XS ([benchmarks.md](benchmarks.md#qwen4-35b-a3b)) with `--ctx 32768 --ram-gb 8`:
 a reply of 1,500 tokens to the code prompt, the 1,200-token wiki text in pieces of 300, and 8,192 tokens of the documents read at
 once. Tokens a second:
 

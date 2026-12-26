@@ -712,12 +712,16 @@ impl Store {
                 return Ok(0);
             }
             (self.budget, self.lent_bytes) = (there - some, all - (there - some));
+            // A read on its way into a slot that has to go may have failed: the call says so, once the bytes are the system's.
+            let mut failed = None;
             while self.taken > self.budget {
                 let next = self.next_with_pages(None);
-                self.empty(next)?;
-                self.settle(next, None)?;
+                match self.empty(next) {
+                    Ok(()) => self.settle(next, None)?,
+                    Err(e) => failed = failed.or(Some(e)),
+                }
             }
-            return Ok(some);
+            return failed.map_or(Ok(some), Err);
         }
         let one = self.slot_bytes();
         let most = if self.rooms.is_empty() { (self.slots / 4).saturating_sub(self.lent.len()) } else { 0 };

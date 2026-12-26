@@ -24,6 +24,7 @@ topic's page: change what holds now, and move the section it replaces to the arc
 | [cards.md](cards.md) | other cards and PCs, Linux, processors without AVX-512 |
 | [clients.md](clients.md) | the server and what coding programs ask of it |
 | [vs-llamacpp.md](vs-llamacpp.md) | beside llama.cpp, and each release's own runs |
+| [benchmarks.md](benchmarks.md) | every number of [docs/benchmarks.md](../docs/benchmarks.md) with its command and record, and what explains the differences between PCs |
 
 ## The names the commands use
 

@@ -45,7 +45,7 @@ export const takes = (item, word) => !item.only || item.only.words.includes(word
 function defaultOf(item, at) {
     if (item.key === "ramGb" || item.key === "vramGb") return at.auto[item.key] ?? null;
     if (item.key === "shedWhole") return at.ctxNow >= 131072 ? 4 : 2;
-    if (item.key === "think") return F.EFFORTS.includes(at.s.effort) ? F.reply(at.ctxNow, at.s.effort) / 2 : null;
+    if (item.key === "think") return F.EFFORTS.includes(at.s.effort) ? F.reply(at.ctxNow, F.effortOf(at.word, at.s.effort)) / 2 : null;
     return typeof item.default === "number" ? item.default : null;
 }
 const shown = (item, v) => (v === true ? "on" : v === false ? "off" : v == null || v === "" ? "none" : Array.isArray(v) ? (v.length ? v.length + " switches" : "none")

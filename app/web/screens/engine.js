@@ -287,19 +287,19 @@ function choices(app) {
     const at = scope(app, draft.mode, ctx), item = key => (app.schema ?? []).find(i => i.key === key), altered = changed(at);
     const rows = [["ramGb", "RAM"], ["vision", "Vision"], ["lora", "LoRA"], ["lora35", "LoRA"]].map(([key, short]) => [item(key), short]).filter(([i]) => i && takes(i, draft.mode));
     const set = (name, value) => { draft = { ...draft, [name]: value }; again(); };
-    const recent = (s.recent ?? []).filter(dir => dir !== draft.folder);
+    const recent = (s.recent ?? []).filter(dir => dir !== draft.folder), effort = F.effortOf(draft.mode, draft.effort);
     return card("What to start", null, el("div", { class: "choose" },
         picker(app, files, set),
         el("div", { class: "form" },
             el("div", { class: "field-row" }, el("span", {}, "Effort"), el("div", { class: "segments", role: "group", "aria-label": "Effort" },
-                F.EFFORTS.map(e => el("button", { type: "button", "data-name": "effort-" + e, "aria-pressed": String(draft.effort === e), onclick: () => set("effort", e) }, e)))),
+                F.efforts(draft.mode).map(e => el("button", { type: "button", "data-name": "effort-" + e, "aria-pressed": String(effort === e), onclick: () => set("effort", e) }, e)))),
             el("label", { class: "field-row" }, el("span", {}, "Context"), el("select", { "data-name": "context", onchange: e => set("context", Number(e.target.value)) },
                 // A context of 0 is "auto": the chosen file's longest exact one on this PC, reckoned at each start (app/fit.mjs).
                 // Of a file whose keys are in 32 bits at every length (`atOnce`) all of them are exact.
                 el("option", { value: "0", selected: !draft.context }, `Auto: ${(auto.context ?? 32768) / 1024}k tokens`),
                 contextsOf(app, draft.mode).map(n => el("option", { value: String(n), selected: draft.context === n },
                     `${n / 1024}k tokens` + (auto.atOnce ? "" : n === auto.context ? " (longest exact)" : n > 262144 ? " (16-bit keys, old ones in RAM)" : n > 131072 ? " (16-bit keys)" : ""))))),
-            el("p", { class: "hint-line muted small" }, `${F.effort(draft.effort, ctx)}. ${F.context(ctx, draft.effort, draft.mode)}.`),
+            el("p", { class: "hint-line muted small" }, `${F.effort(effort, ctx)}. ${F.context(ctx, effort, draft.mode)}.`),
             rows.map(([i, short]) => settingRow(i, at, short)),
             left.length > 0 && el("p", { class: "mode-left notice warm" }, el("b", {}, "Left out for this mode: "), left.join("; "), "."),
             el("div", { class: "field-row" }, el("span", {}, "Folder"), el("div", { class: "folder-row" },

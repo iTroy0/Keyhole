@@ -502,7 +502,7 @@ after a pair, are cut as before. The server's calls take the same pieces two at 
 cuts the same tokens, and the next call's n-gram rows are read ahead for the pieces it will run. `KEYHOLE_EVEN=0`
 cuts as before.
 
-**The speed**, UD-IQ4_XS as the app starts it (`ENV` of [docs/benchmarks.md](../docs/benchmarks.md)), the first N
+**The speed**, UD-IQ4_XS as the app starts it (`ENV` of [benchmarks.md](benchmarks.md#qwen4-35b-a3b)), the first N
 tokens of the chat prompt from position 0 (`head -c $((4*N)) $C/qwen-keep/chat.bin`), two runs each in turn in one
 rig job, the release 0.1.9 engine and this build:
 
@@ -1445,7 +1445,7 @@ the session before 7.0% less at its speeds by size, and 1.8% more than the sessi
 
 #### The README's reads on the mended build
 
-The README's read rows (docs/benchmarks.md, "Qwen4-35B-A3B": its commands and `ENV`, each file as the app starts it),
+The README's read rows (results/benchmarks.md, "Qwen4-35B-A3B": its commands and `ENV`, each file as the app starts it),
 release 0.1.11's own engine and the mended build back to back in one sitting, each file a rig job, the order turned
 from one file to the next; one run each, but the pieces of 150 on UD-Q5_K_M three times each, alternating:
 

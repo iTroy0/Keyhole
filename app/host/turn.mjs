@@ -51,9 +51,8 @@ const FULL = 0.9, CLEAR = 0.8;
  *  (`chats`), the engine's calls (`link`), the MCP servers (`mcp`), the conversations' logs (`keep`, where the
  *  engine has a log) and the record of what the calls did to files (`changes`). */
 export function turns(h, { tell, chats, link, mcp, keep, changes }) {
-    // A reply may be a quarter of the context, as the Start page says; at xhigh and max effort twice the effort's
-    // cap on thinking, which the engine holds to half of a reply's room, and never more than half of the context
-    // (`reply`). The summary's room is never given to a reply, so that a compaction always has it; the last turns, up
+    // A reply may be a quarter of the context, as the Start page says; at the model's highest effort 65,536 tokens, of which the
+    // engine lets the thinking have half, and never more than half of the context (`reply`). The summary's room is never given to a reply, so that a compaction always has it; the last turns, up
     // to KEEP tokens, stay word for word, and with the summary are what the engine reads again afterwards, at about
     // 100 tokens a second. A compaction comes when a reply would have less than LEAST: the thinking's cap at medium
     // effort, and a call after it; nearer the end, a reply at a higher effort thinks at most half of the room it has.

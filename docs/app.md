@@ -150,8 +150,8 @@ and **Dismiss**; and a line where the settings' file could not be taken whole, w
   `keyhole-cli serve NAME`; its files are checked
   again first, and a start that would stop says why and does not begin. A check that said a start would stop holds
   the button.
-- **Beside the list**: the effort (low, medium, high, xhigh, max), the context, a line of what they give (how long a
-  reply may think and be), the **RAM for experts**, **Vision** and the mode's **LoRA adapter** (the Settings screen's
+- **Beside the list**: the effort (the chosen model's own three: low, high and xhigh for Qwen4-35B-A3B, low, high and max for
+  NemoChonk-Nano), the context, a line of what they give (how long a reply may think and be), the **RAM for experts**, **Vision** and the mode's **LoRA adapter** (the Settings screen's
   rows, here as well), a line naming any setting the chosen mode's engine does not take,
   the folder the model works in (typed, or chosen in Windows' folder dialog, with the folders used before), and **All
   settings** with how many are changed. What the effort and the context do is in [modes.md](modes.md), "Effort" and
@@ -291,7 +291,7 @@ start. A measurement stopped (its Stop, the window closed, a restart) asks its e
 app's own engine is asked, and ends it 3 s later only if it is still there; if the host itself is gone, the engine does
 not run on and the rig is freed at once (`app/engine/watch.mjs`). About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
 seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
-says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.26's, the README's:
+says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.26's:
 [benchmarks.md](benchmarks.md), "Other PCs"), with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this
@@ -696,8 +696,8 @@ be undone.
 ### The context
 
 The context is chosen on the Start page; what each size costs, and what changes past 131,072, is in
-[modes.md](modes.md), "Context". A reply may be a quarter of the context; at the effort xhigh at least 16,384 tokens and
-at max 32,768; never more than half of the context. The engine closes its thinking at half of that room unless the
+[modes.md](modes.md), "Context". A reply may be a quarter of the context; at the model's highest effort (xhigh or
+max) at least 65,536 tokens; never more than half of the context. The engine closes its thinking at half of that room unless the
 setting **Thinking cap** says otherwise ([modes.md](modes.md), "Effort"). Every request also carries the system text,
 about 1,500 characters, and the tools' definitions, about 4,800 characters as JSON with the default settings
 (`app/host/folder.mjs`, `app/tools/index.mjs`); the MCP servers add their own. The meter in the side panel shows how full

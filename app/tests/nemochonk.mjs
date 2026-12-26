@@ -26,6 +26,7 @@ import { removed, scratch, sparse } from "./scratch.mjs";
 const WORD = "nemochonk-q4kxl", file = FILES.find(f => f.kind === "nemo"), others = KNOWN.filter(s => s.file.kind !== "nemo");
 const GGUF = "models/NemoChonk-Nano-95B-A7B-Preview-GGUF/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf", GIB = 2 ** 30;
 const [head, eyes, ...more] = MODELS.find(m => m.id === file.model).extras, [HEAD, EYES] = [head, eyes].map(x => GGUF.replace(/[^/]+$/, x.shards[0].name));
+delete process.env.KEYHOLE_NO_GPU; // for the engine's unit tests alone, set for every job on GitHub: the starts below are held to their variables, one by one
 const box = await scratch("keyhole-nemochonk-");
 let host = null, page = null;
 try {
@@ -190,7 +191,7 @@ try {
     await silent("the chat");
     // The side bar: its short name, its file's type, and the pills of the drafting head and of pictures.
     assert.deepStrictEqual(await page.run(`[document.querySelector(".run-model").textContent, document.querySelector(".run-file").textContent, document.querySelector(".run-mode").textContent, [...document.querySelectorAll(".run-pill")].map(p => p.textContent)]`),
-        ["NemoChonk-Nano", "UD-Q4_K_XL", "Exact", ["medium effort", "head 3 drafts", "vision"]]);
+        ["NemoChonk-Nano", "UD-Q4_K_XL", "Exact", ["high effort", "head 3 drafts", "vision"]]);
     await shot("nemo-chat");
     const [begun] = box.starts(), given = begun.args.map(a => a.replaceAll("\\", "/"));
     assert.ok(given[0].endsWith(GGUF.replace(/^models/, "")), given[0]);

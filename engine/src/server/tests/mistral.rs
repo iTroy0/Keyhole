@@ -327,13 +327,17 @@ fn the_settings_of_a_request() {
     let effort = |word: &str| format!(r#"{{"reasoning_effort": "{word}"}}"#);
     for (word, says) in [("none", "low"), ("minimal", "low"), ("low", "low"), ("medium", "high"), ("high", "high"), ("xhigh", "max"), ("max", "max")] {
         assert_eq!(settings(Chat, &format!(r#", "reasoning_effort": "{word}""#)), effort(says), "{word}");
-        if !matches!(word, "none" | "minimal") {
-            assert_eq!(settings(Messages, &format!(r#", "output_config": {{"effort": "{word}"}}"#)), effort(says), "{word}");
-        }
+        assert_eq!(settings(Messages, &format!(r#", "output_config": {{"effort": "{word}"}}"#)), effort(says), "{word}");
     }
     assert_eq!((settings(Chat, ""), settings(Messages, "")), (effort("high"), effort("high")));
     assert_eq!(settings(Messages, r#", "thinking": {"type": "disabled"}, "output_config": {"effort": "max"}"#), effort("low"));
-    assert!(s.chat("Hello.", r#", "reasoning_effort": "huge""#).get("error.message").contains("not huge"));
+    // As other programs say it, by either API; and a word that is no effort is the model's default, not a refusal.
+    for by in [Chat, Messages] {
+        assert_eq!(settings(by, r#", "reasoning": {"effort": "xhigh"}"#), effort("max"));
+        assert_eq!(settings(by, r#", "chat_template_kwargs": {"reasoning_effort": "low"}"#), effort("low"));
+        assert_eq!(settings(by, r#", "chat_template_kwargs": {"enable_thinking": false}"#), effort("low"));
+        assert_eq!(settings(by, r#", "reasoning_effort": "huge""#), effort("high"));
+    }
 
     let schema = r#"{"type": "object", "properties": {"title": {"type": "string"}}}"#;
     let with = |schema: &str| format!(r#"{{"json_schema": {schema}, "reasoning_effort": "high"}}"#);

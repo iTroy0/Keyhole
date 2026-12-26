@@ -153,18 +153,27 @@ export const FULL = {
     qwen: { 32768: [2748, 0], 49152: [2426, 2], 65536: [2129, 5], 98304: [1510, 11], 131072: [893, 21] },
 };
 
-/** The efforts, in the order the start screen offers them: the model's template tells it how hard to think (docs/modes.md,
- *  "Effort"); none caps the thinking, which the engine lets run up to half of the reply's room. */
+/** Every word for an effort that the app and the clients' APIs know. A model has three of its own (`efforts`). */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+/** The efforts that a model's makers gave it, in the order the start screen offers them, by a start's word or the model's name:
+ *  its template tells it how hard to think, in these words alone (docs/modes.md, "Effort"). None of them caps the
+ *  thinking, which the engine lets run up to half of the reply's room. */
+export const efforts = model => (exactAlone(model) ? ["low", "high", "max"] : /^qwen(?!4)/i.test(model ?? "") ? ["low", "medium", "xhigh"] : ["low", "high", "xhigh"]);
+/** The model's own effort that any effort's word means to it, as the engine takes the word (engine/src/qwen/template.rs,
+ *  engine/src/mistral/template.rs). The settings keep the word that was chosen, whichever model it was chosen for. */
+export const effortOf = (model, word) => {
+    const [low, middle, top] = efforts(model);
+    return { [low]: low, [middle]: middle, [top]: top }[word] ?? { low, medium: middle }[word] ?? top;
+};
 
-/** The room the app gives a reply, in tokens (app/host): a quarter of the context; at xhigh and max at least 16,384 and
- *  32,768 tokens, so that they may think longer; and never more than half of the context, so that a reply that long
+/** The room the app gives a reply, in tokens (app/host): a quarter of the context; at a model's highest effort at least 65,536
+ *  tokens, so that it may think longer; and never more than half of the context, so that a reply that long
  *  still fits beside a summary after a compaction. */
-export const reply = (context, effort) => Math.min(Math.max(context >> 2, { xhigh: 16384, max: 32768 }[effort] ?? 0), context >> 1);
+export const reply = (context, effort) => Math.min(Math.max(context >> 2, effort === "xhigh" || effort === "max" ? 65536 : 0), context >> 1);
 
 /** An effort as one short line: how long a reply may think, half of its room, where the engine closes the thinking. */
 export const effort = (e, context) => `Thinking up to ${(reply(context, e) / 2).toLocaleString("en-US")} tokens`
-    + ({ low: ": fastest", high: ": slower", xhigh: ": slower still", max: ": slowest" }[e] ?? "");
+    + ({ low: ": fastest", xhigh: ": slowest", max: ": slowest" }[e] ?? "");
 
 /** A context's longest reply at an effort (`reply`); a larger context costs speed only as it fills (docs/modes.md): by
  *  Qwen3.8-Flash-Next's default mode's measure, or a mode of another model's own. */

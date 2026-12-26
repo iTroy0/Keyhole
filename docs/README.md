@@ -12,7 +12,7 @@ topic, each opening with what holds now.
 | [other-tools.md](other-tools.md) | Other programs on the engine (VS Code, Cline, Continue, Aider, OpenCode, Claude Code): what each needs set, why one conversation at a time, and what a program that starts the engine itself reads | how things are |
 | [modes.md](modes.md) | The modes (`qwen`, `qwen-exact`, `qwen4-35b-iq4xs`, ...): what each does to speed and to the output | how things are |
 | [architecture.md](architecture.md) | How a token is computed, GPU, CPU and drive, with the file that does each part | how things are |
-| [benchmarks.md](benchmarks.md) | The numbers a reader repeats, Qwen4-35B-A3B's first, each with its command and record | how things are |
+| [benchmarks.md](benchmarks.md) | The speeds, model by model, and those of other people's PCs; the commands and records behind them are in [results/benchmarks.md](../results/benchmarks.md) | how things are |
 | [limits.md](limits.md) | What it cannot do, what was never tried, and what is known to be weak | how things are |
 | [negative-results.md](negative-results.md) | What was tried and did not pay, with numbers: read it before proposing an idea | record |
 | [qwen4exp.md](qwen4exp.md) | Qwen3.8-Flash-Next's architecture as the engine reads it | reference |

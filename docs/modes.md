@@ -255,19 +255,25 @@ to a start; `chat.sh` leaves out an adapter whose file name says Flash-Next on a
 
 ## Effort: how hard a reply thinks
 
-The model thinks before it answers or calls a tool. The effort is what the model's template tells it:
-Qwen4-35B-A3B's takes low ("keep your thinking brief"), high (its default) and xhigh ("think carefully through the
-task, validate key assumptions"); medium is high there, max is xhigh. Flash-Next's takes low, medium and xhigh, high and
-max being xhigh (`engine/src/qwen/template.rs`). NemoChonk-Nano's takes low, high (its default) and max: medium is high there,
-xhigh is max (`engine/src/mistral/template.rs`). None of the app's five efforts turns thinking off. The models' makers
+The model thinks before it answers or calls a tool. The effort is what the model's template tells it, and each model has
+three of its makers' own, which are the ones the app offers. Any other word that a client sends is taken as the nearest of them
+(`engine/src/qwen/template.rs`, `engine/src/mistral/template.rs`):
+
+| Model | Its own efforts | none | minimal, low | medium | high | xhigh, max | nothing, or a word that is no effort |
+|---|---|---|---|---|---|---|---|
+| Qwen4-35B-A3B | low, high, xhigh | no thinking | low | high | high | xhigh | high |
+| NemoChonk-Nano | low, high, max | low: it always thinks | low | high | high | max | high |
+| Qwen3.8-Flash-Next | low, medium, xhigh | no thinking | low | medium | xhigh | xhigh | xhigh |
+
+Where a client may say it is in [other-tools.md](other-tools.md#what-a-request-may-ask). None of the app's efforts turns thinking off. The models' makers
 set no cap on thinking: Qwen4-35B-A3B's card recommends thinking for coding and agentic work and allows up to 262,144
 tokens of reasoning. So the server closes the thinking only where it reaches half of the reply's room (its
 `max_tokens`, or the context left), leaving the other half to act, or where it only repeats itself; `KEYHOLE_THINK`
 (the app's "Thinking cap") sets another cap. At that point the server writes the end of thinking as if the model had,
 and the model goes on to its answer or its call (`results/clients.md`, "The effort's caps taken out", which also says
 what the earlier caps by effort did). Claude Code's room is a quarter of the context (`code.sh`), so its replies think
-up to an eighth of it: 4,096 tokens at 32,768, 32,768 at 262,144. The app gives a reply a quarter of the context, at
-xhigh and max at least 16,384 and 32,768 tokens, up to half of the context (`app/web/figures.js`).
+up to an eighth of it: 4,096 tokens at 32,768, 32,768 at 262,144. The app gives a reply a quarter of the context, and at a model's highest
+effort at least 65,536 tokens, up to half of the context (`app/web/figures.js`): at 131,072 a reply thinks up to 16,384 tokens, and up to 32,768 at the highest.
 
 On five small tasks the effort made little difference: all solved at every effort (`results/quality.md`, "Tasks
 answered").

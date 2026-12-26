@@ -499,6 +499,30 @@ fn any_calls_where_as_many_fit() {
     any_calls("experts-any-filled", |what| Store::open_as(Experts { rooms: Rooms::Filled, ..what }, 6 * (UP + DOWN) * PAGE, None).unwrap());
 }
 
+/// Bytes lent while reads that fail are on their way into the slots that go: the call is an error, and the bytes are the system's
+/// all the same, so that the store holds no more than it has left. (On a slow drive the calls above came to this by chance.)
+#[test]
+fn bytes_lent_behind_a_read_that_fails() {
+    let (made, what) = Made::write("experts-lent-cut", false, 6 * size(2, 2) + 3 * PAGE + size(2, 1));
+    let mut store = Store::open_as(Experts { rooms: Rooms::Filled, ..what }, 14 * (UP + DOWN) * PAGE, None).unwrap();
+    let (bad, good): (Vec<u32>, Vec<u32>) = (0..ALL).partition(|&id| store.get(&[id]).is_err());
+    assert!(bad.len() > 1 && good.len() > 10, "{bad:?}");
+    while store.settled().is_err() {}
+    (0..store.slots).filter(|&s| store.owner[s] != super::NONE).map(|s| store.owner[s]).collect::<Vec<_>>().into_iter().for_each(|id| {
+        store.pin(id).unwrap();
+        store.give(id);
+    });
+    // The first in are the first to go, and thirteen of the fourteen there is room for are more than what has to stay.
+    store.prefetch(&[&bad[..2], &good[..11]].concat()).unwrap();
+    let before = store.taken;
+    assert!(store.lend(before).is_err());
+    assert!(store.taken <= store.budget && store.taken < before, "{} bytes of {}, {before} before", store.taken, store.budget);
+    while store.settled().is_err() {}
+    assert_eq!(store.take_back(), 0);
+    store.get(&good[..11]).unwrap();
+    held(&store).iter().for_each(|&id| made.check(&store, id));
+}
+
 fn any_calls(name: &str, open: impl Fn(Experts) -> Store) {
     let (made, what) = Made::write(name, false, 6 * size(2, 2) + 3 * PAGE + size(2, 1));
     let mut store = open(what);
@@ -562,7 +586,7 @@ fn any_calls(name: &str, open: impl Fn(Experts) -> Store) {
         pinned.iter().for_each(|&id| made.check(&store, id));
         let owned: Vec<u32> = (0..store.slots).filter(|&s| store.owner[s] != super::NONE).inspect(|&s| assert_eq!(store.slot_of[store.owner[s] as usize], s as u32, "step {step}")).map(|s| store.owner[s]).collect();
         assert_eq!(owned.len(), held(&store).len(), "step {step}");
-        assert!(store.taken <= store.budget || done.is_err(), "step {step}: {} bytes of {}", store.taken, store.budget);
+        assert!(store.taken <= store.budget, "step {step}: {} bytes of {}", store.taken, store.budget);
     }
     assert!(errors > 300 && store.from_vram > 300, "{errors} errors, {} from VRAM's layout", store.from_vram);
 }

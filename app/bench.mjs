@@ -140,7 +140,7 @@ export function report({ word, got, pc, ram = null, extra = [], why = [], shapes
         `- This PC: ${pcLine(pc)}${ram ? `; ${ram} GB of RAM locked for experts` : ""}`,
         `- Settings beyond the app's own: ${extra.length ? extra.join(", ") : "none"}`,
         ...(shapes ? [`- Kernel shapes: ${shapes.words}`] : []),
-        `- The reference PC: ${REFERENCE.pc}, Keyhole ${ref?.version ?? REFERENCE.version} (${count.code === testOf("").count.code ? 'README.md, "Benchmarks"' : 'docs/benchmarks.md'})`,
+        `- The reference PC: ${REFERENCE.pc}, Keyhole ${ref?.version ?? REFERENCE.version} (docs/benchmarks.md)`,
         ...(why.length ? ["", "**Where the time goes**, from the same runs:", "", ...why.map(line => `- ${line}`)] : []),
     ].join("\n");
     return { title, text, url: `${ISSUES}?${new URLSearchParams({ template: "benchmark.md", title, body: text })}` };

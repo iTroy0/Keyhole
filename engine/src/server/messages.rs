@@ -23,10 +23,8 @@
 //! wrote it and the context keeps its tokens. The kept tokens are `usage.cache_read_input_tokens` and the
 //! tokens run `input_tokens`, as the API counts them: the prompt is the sum of the two.
 //!
-//! Choices: output_config.effort low and medium go to Flash-Next's reasoning effort as they are, high, xhigh and
-//! max as xhigh, none given as xhigh (its template's default), and to Qwen4-35B-A3B's as `qwen::effort_in` maps
-//! them, the word being the template's instruction alone, with no cap of its own (`server.rs`); `thinking`
-//! {"type": "disabled"} turns the
+//! Choices: output_config.effort is read as chat completions' reasoning_effort is (`request::effort`), the word being the
+//! template's instruction alone, with no cap of its own (`server.rs`); `thinking` {"type": "disabled"} turns the
 //! reasoning off. A tool result with is_error starts with "Error: ".
 //! tool_choice is taken as in server.rs, any as OpenAI's "required" and tool as a named function.
 //! Ignored: thinking (but for Qwen's off), context_management, metadata, cache_control, and the model's

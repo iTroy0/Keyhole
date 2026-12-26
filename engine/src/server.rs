@@ -167,7 +167,8 @@
 //! Flash-Next, reasoning_effort xhigh, medium and low are the template's own, high
 //! and max are taken as xhigh, minimal as low, none turns the reasoning off, and none given is the template's
 //! default, xhigh. Qwen4-35B-A3B's template takes xhigh, high and low (`qwen::effort_in`),
-//! NemoChonk-Nano's low, high and max, and it always thinks (`mistral::effort`).
+//! NemoChonk-Nano's low, high and max, and it always thinks (`mistral::effort`). Where a request may say it, and the words it may use:
+//! `request::effort`.
 //!
 //! The effort's word is the template's instruction alone: the models' makers set no cap on thinking (Qwen4-35B-A3B's
 //! card: up to 262,144 tokens of reasoning), and the effort's own caps of before (1,024 tokens at low to 16,384 at

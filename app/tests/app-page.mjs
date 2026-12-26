@@ -153,7 +153,7 @@ try {
     assert.deepStrictEqual(await page.run(`[${LISTED}, ${field("file")}.value, ${MODES}, document.querySelectorAll("[data-name=mode] input").length, document.querySelector(".file-facts .muted").textContent, document.querySelector(".segments [aria-pressed=true]").textContent,
         /tok\\/s/.test(document.querySelector(".choose").textContent), /^Auto: \\d+k tokens$/.test(document.querySelector("[data-name=context]").selectedOptions[0]?.textContent ?? "")]`),
         [[["Qwen4-35B-A3B", ["Qwen4-35B-A3B-UD-IQ4_XS"]], ["Qwen3.8-Flash-Next", ["Qwen3.8-Flash-Next-IQ4_NL"]]], "Qwen4-35B-A3B-UD-IQ4_XS",
-            [["Exact", true, true]], 0, "32 GB · experts IQ4_XS and Q4_K, the rest Q8_0, Q6_K and Q5_K", "medium", false, true]);
+            [["Exact", true, true]], 0, "32 GB · experts IQ4_XS and Q4_K, the rest Q8_0, Q6_K and Q5_K", "high", false, true]);
     // The experts' row's word on the drive by this PC's defaults (app/fit.mjs), and the two tags of the records where it has them.
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".spread-source .fit")].every(m => /^(Fits this PC: no token reads the drive\\. |Reads up to \\d+ GB from the drive\\. |Needs \\d+ GB more RAM to load\\. )$/.test(m.textContent)), [...document.querySelectorAll(".file-facts .tag.good")].every(t => /^(fastest|nearest the 8-bit file)$/.test(t.textContent))]`), [true, true]);
     assert.deepStrictEqual(SPREAD_OK(await page.run(SPREAD)), [true, true, true]);
@@ -532,7 +532,7 @@ try {
     // pixels wide: the files and the choices beside them are two columns, the choices pinned in view while the page
     // scrolls, and the effort's last choice is in view and takes a click.
     assert.deepStrictEqual(await page.run(`(() => {
-        const max = ${field("effort-max")};
+        const max = ${field("effort-xhigh")};
         max.scrollIntoView({ block: "center" });
         const r = max.getBoundingClientRect(), there = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), form = document.querySelector(".choose > .form");
         return [getComputedStyle(document.querySelector(".choose")).gridTemplateColumns.split(" ").length, getComputedStyle(form).position, max.contains(there), r.right <= max.closest(".card").getBoundingClientRect().right];
@@ -619,7 +619,7 @@ try {
     await shown("NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL");
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".model tr.file")].map(r => [r.className, r.querySelector(".file-pick b").textContent, r.querySelector(".file-size").textContent, r.querySelector(".file-near").textContent, r.querySelector(".file-do").textContent]),
         document.querySelectorAll(".model tr.file .btn, .file-panel .btn").length, document.querySelector(".file-panel .file-state").textContent, [...document.querySelectorAll(".panel-facts dt")].map(t => t.textContent), document.querySelector(".model-about").textContent.startsWith("A preview by Mistral and NVIDIA: 95 billion weights")]`),
-        [[["file chosen", "UD-Q4_K_XL", "53 GB", "as released", "Download"], ["file", "GSQ-RCO-IQ3_XXS", "37 GB", "99.8%", "Download"], ["file checking", "GSQ-RCO-IQ3_S", "40 GB", "99.9%", "being checked"], ["file checking", "GSQ-RCO-IQ2_S", "34 GB", "98.7%", "being checked"], ["file checking", "GSQ-RCO-IQ2_XS", "31 GB", "95.0%", "being checked"], ["file", "GSQ-RCO-IQ2_XXS", "28 GB", "95.8%", "Download"]], 4, "Download", ["Size on disk", "To download", "Score kept", "Speed", "Packing", "Start word", "From"], true]);
+        [[["file chosen", "UD-Q4_K_XL", "53 GB", "as released", "Download"], ["file", "GSQ-RCO-IQ3_XXS", "37 GB", "99.8%", "Download"], ["file", "GSQ-RCO-IQ3_S", "40 GB", "99.9%", "Download"], ["file", "GSQ-RCO-IQ2_S", "34 GB", "98.7%", "Download"], ["file", "GSQ-RCO-IQ2_XS", "31 GB", "95.0%", "Download"], ["file", "GSQ-RCO-IQ2_XXS", "28 GB", "95.8%", "Download"]], 7, "Download", ["Size on disk", "To download", "Score kept", "Speed", "Packing", "Start word", "From"], true]);
     await family("qwen4-35b");
     const stateOf = async id => { await shown(id); return page.run(`document.querySelector(".file-panel .file-state").textContent`); };
     assert.deepStrictEqual([await stateOf("mtp-Qwen4-35B-A3B-Q4_0"), await stateOf("Qwen4-35B-A3B-Q8_0-experts-IQ4_NL"), await page.run(`[document.querySelector("[data-name='sort-near']").textContent, ...["Qwen4-35B-A3B-Q8_0-experts-IQ4_NL", "Qwen4-35B-A3B-Q8_0", "Qwen4-35B-A3B-UD-IQ4_XS"].map(id => document.querySelector("[data-file='" + id + "'] .file-do").textContent)]`)],

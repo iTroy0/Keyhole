@@ -47,7 +47,7 @@ pub fn effort(word: Option<&str>) -> Result<Option<&'static str>, String> {
         None | Some("xhigh" | "high" | "max") => Ok(Some("xhigh")),
         Some("medium") => Ok(Some("medium")),
         Some("low" | "minimal") => Ok(Some("low")),
-        Some("none") => Ok(None),
+        Some("none" | "off") => Ok(None),
         Some(w) => Err(format!("the reasoning effort is none, minimal, low, medium, high, xhigh or max, not {w}")),
     }
 }

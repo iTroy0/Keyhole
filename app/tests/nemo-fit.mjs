@@ -62,7 +62,7 @@ assert.deepStrictEqual([["AMD Radeon 890M Graphics", 8], ["AMD Radeon(TM) 780M",
 // The longest context that a card loads a file at, said where the one asked for is longer; and none.
 assert.deepStrictEqual([[8, "UD-Q4_K_XL"], [8, "GSQ-RCO-IQ2_XXS"], [4, "GSQ-RCO-IQ2_XXS"]].map(([card, name]) => { const f = fit(of(name), pc(card, 32), 262144); return [f.short > 0, f.loadsAt]; }), [[true, 65536], [true, 131072], [true, 0]]);
 
-// 4. The picks: of the files that are not being checked now, by PC. The one to begin with keeps 99% of the full model's score where this PC holds
+// 4. The picks: of the files whose speed was measured, by PC. The one to begin with keeps 99% of the full model's score where this PC holds
 // such a file; a file being checked, or one that does not load, is never picked; every one picked is said for the PC it is on.
 const name = id => id?.slice(NAME.length) ?? null, picked = (at, ctx = 0) => { const p = fits(at, ctx).picks.nemochonk; return { ...p, ...Object.fromEntries(["begin", "fastest", "nearest", "smallest", "nearer"].map(k => [k, name(p[k])])), least: p.least.map(name) }; };
 for (const [at, want] of [
@@ -70,7 +70,7 @@ for (const [at, want] of [
     [pc(16, 64), { begin: X3, fastest: X2, nearest: UD, smallest: X2 }], [pc(8, 32), { begin: X2, nearer: X3 }], [pc(12, 32), { begin: X2, nearer: X3 }],
     [pc(16, 16), { begin: X2, least: [X2, X3, UD] }], [shared(32), { begin: X2, least: [X2, X3] }], [shared(64), { begin: X3, fastest: X2, nearest: UD, smallest: X2 }], [pc(4, 32), {}],
 ]) assert.deepStrictEqual(picked(at), { begin: null, fastest: null, nearest: null, smallest: null, nearer: null, least: [], keeps: want.begin === X3, ...want }, `${Math.round(at.gpu.bytes / GIB)} GB beside ${Math.round(at.ram / GIB)} GB`);
-assert.ok(!ALL.some(f => f.checking && Object.values(picked(pc(16, 64))).flat().includes(name(f.id))));
+assert.ok(!ALL.some(f => !f.fit.tps && Object.values(picked(pc(16, 64))).flat().includes(name(f.id))));
 // Where the one to begin with keeps less than 99% and no nearer one loads, nothing says that it keeps them.
 const alone = picked(pc(10.6, 32), 262144);
 assert.deepStrictEqual([alone.begin, alone.nearer, alone.keeps], [X2, null, false]);

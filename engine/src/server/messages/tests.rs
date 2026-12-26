@@ -1,5 +1,5 @@
 use super::*;
-use super::convert::{effort, thinks};
+use crate::server::request::effort;
 use super::super::{format::Format, generate::Answer, Rendered};
 use crate::qwen;
 use crate::sampling::Sampling;
@@ -244,13 +244,12 @@ fn blocks_errors_and_choices() {
     assert_eq!(effort(&body), Ok(Some("low")));
     let refused = |text: &str| conversation(&Json::parse(text).unwrap()).err().expect("refused");
     assert!(refused(r#"{"messages": [{"role": "tool", "content": "x"}]}"#).contains("role"));
-    assert!(effort(&Json::parse(r#"{"output_config": {"effort": "huge"}}"#).unwrap()).is_err());
     assert_eq!(Refusal::new(400, "no").body(Api::Messages).to_string(), r#"{"type":"error","error":{"type":"invalid_request_error","message":"no"}}"#);
 }
 
 #[test]
 fn efforts_for_each_model() {
-    let qwen_effort = |body: &Json, template| qwen::effort_in(template, thinks(body)?);
+    let qwen_effort = |body: &Json, template| qwen::effort_in(template, effort(body).unwrap());
     let flash = |text: &str| qwen_effort(&Json::parse(text).unwrap(), qwen::Template::FlashNext).unwrap();
     assert_eq!(flash(AFTER_CALL), Some("xhigh")); // Claude Code's xhigh, with thinking adaptive
     assert_eq!(flash("{}"), Some("xhigh"));
@@ -259,7 +258,31 @@ fn efforts_for_each_model() {
     assert_eq!(flash(r#"{"output_config": {"effort": "high"}}"#), Some("xhigh"));
     assert_eq!(flash(r#"{"output_config": {"effort": "max"}}"#), Some("xhigh"));
     assert_eq!(flash(r#"{"output_config": {"effort": "low"}, "thinking": {"type": "disabled"}}"#), None);
-    assert!(qwen_effort(&Json::parse(r#"{"output_config": {"effort": "none"}}"#).unwrap(), qwen::Template::FlashNext).is_err(), "not a word of this API");
+    assert_eq!(flash(r#"{"output_config": {"effort": "none"}}"#), None);
+}
+
+/// Every place where programs say the effort, the words they use, and which of them holds where a request says it twice.
+#[test]
+fn the_effort_as_programs_say_it() {
+    let of = |text: &str| effort(&Json::parse(text).unwrap());
+    for word in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
+        for body in [format!(r#"{{"reasoning_effort": "{word}"}}"#), format!(r#"{{"output_config": {{"effort": "{word}"}}}}"#), format!(r#"{{"reasoning": {{"effort": "{word}"}}}}"#), format!(r#"{{"chat_template_kwargs": {{"reasoning_effort": "{word}"}}}}"#)] {
+            assert_eq!(of(&body), Ok(Some(word)), "{body}");
+        }
+    }
+    for body in [r#"{"thinking": {"type": "disabled"}}"#, r#"{"enable_thinking": false}"#, r#"{"reasoning": {"enabled": false}}"#, r#"{"chat_template_kwargs": {"enable_thinking": false}}"#, r#"{"chat_template_kwargs": {"thinking": false}}"#,
+        r#"{"reasoning_effort": "off"}"#, r#"{"reasoning_effort": "high", "chat_template_kwargs": {"enable_thinking": false}}"#] {
+        assert_eq!(of(body), Ok(Some("none")), "{body}");
+    }
+    for body in ["{}", r#"{"reasoning_effort": null}"#, r#"{"reasoning_effort": "auto"}"#, r#"{"reasoning": {"max_tokens": 2000}}"#, r#"{"reasoning": null, "chat_template_kwargs": {}}"#, r#"{"thinking": {"type": "adaptive"}}"#, r#"{"enable_thinking": true}"#] {
+        assert_eq!(of(body), Ok(None), "{body}");
+    }
+    assert_eq!(of(r#"{"reasoning_effort": " XHigh "}"#), Ok(Some("xhigh")));
+    assert_eq!(of(r#"{"reasoning_effort": "low", "reasoning": {"effort": "max"}}"#), Ok(Some("low")));
+    // No effort at all: the model's default, and the log says so without the request's own word.
+    for body in [r#"{"reasoning_effort": "ultra"}"#, r#"{"output_config": {"effort": 3}}"#] {
+        assert_eq!(left_out(&Json::parse(body).unwrap()), ["an effort that it does not know, so the model's default"], "{body}");
+    }
 }
 
 /// Qwen4-35B-A3B's file chooses its own template by its text (`qwen::Template::Qwen4`), with its own efforts. The

@@ -10,7 +10,7 @@ use crate::tokenizer::Tokenizer;
 /// It has no word that turns thinking off, so none is low.
 pub fn effort(word: Option<&str>) -> Result<&'static str, String> {
     match word {
-        Some("none" | "minimal" | "low") => Ok("low"),
+        Some("none" | "off" | "minimal" | "low") => Ok("low"),
         None | Some("medium" | "high") => Ok("high"),
         Some("xhigh" | "max") => Ok("max"),
         Some(w) => Err(format!("the reasoning effort is none, minimal, low, medium, high, xhigh or max, not {w}")),

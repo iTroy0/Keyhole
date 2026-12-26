@@ -19,30 +19,33 @@ const [whole, one, two] = [places(0), places(1), places(2)];
 const file = (id) => ({ k: keyhole.files[`qwen4-35b-${id}`], l: llamacpp.files[`qwen4-35b-${id}`] });
 const [xs, q4, q5, q6] = ['iq4xs', 'q4kxl', 'q5km', 'q6kxl'].map(file), all = [xs, q4, q5, q6];
 const faster = (f, what) => one(f.k[what] / f.l[what]);
-/** The least and the most of what `of` gives for each file, in pieces of 150 and of 300. */
-const range = (of) => { const v = all.flatMap((f) => ['p150', 'tool'].map((what) => of(f, what))); return [Math.min(...v), Math.max(...v)]; };
-const [ours, theirs, times] = [range((f, w) => f.k[w]), range((f, w) => f.l[w]), range((f, w) => f.k[w] / f.l[w])];
 
-/** A place: `find` finds its words whatever numbers stand between them, `now` is what it must be. */
-const at = (words, ...numbers) => ({
+/** A place: `find` finds its words whatever numbers stand between them, `now` is what it must be. A value given as { raw } is words
+ *  too. */
+const at = (given, ...all) => {
+  const words = [given[0]], numbers = [];
+  all.forEach((v, i) => { if (v?.raw != null) words[words.length - 1] += v.raw + given[i + 1]; else { numbers.push(v); words.push(given[i + 1]); } });
+  return place(words, numbers);
+};
+const place = (words, numbers) => ({
   find: new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\d.,-]+'), 'g'),
   now: words.reduce((text, w, i) => text + w + (numbers[i] ?? ''), ''),
 });
 
 const PAGES = {
   'README.md': [
-    at`it writes **${whole(xs.k.writing)} tok/s** on Qwen4-35B-A3B`,
-    at`at **52 tok/s**: ${faster(xs, 'writing')} and 9.7 times llama.cpp's writing speed`,
-    at`the same files: Keyhole ${version} answering a`,
-    at`writing: UD-IQ4_XS (32 GB) | **${one(xs.k.writing)}** | ${one(xs.l.writing)} | **${faster(xs, 'writing')}x** |`,
-    at`| UD-Q4_K_XL (36 GB) | **${one(q4.k.writing)}** | ${one(q4.l.writing)} | **${faster(q4, 'writing')}x** |`,
-    at`| UD-Q5_K_M (42 GB) | **${one(q5.k.writing)}** | ${one(q5.l.writing)} | **${faster(q5, 'writing')}x** |`,
-    at`| UD-Q6_K_XL (52 GB) | **${one(q6.k.writing)}** | ${one(q6.l.writing)} | **${faster(q6, 'writing')}x** |`,
-    at`| Reading a 100,000-token prompt, UD-IQ4_XS | **${whole(xs.k.deep)}** | ${one(xs.l.deep)} | **${faster(xs, 'deep')}x** |`,
-    at`the four files | **${whole(ours[0])} to ${whole(ours[1])}** | ${whole(theirs[0])} to ${whole(theirs[1])} | **${one(times[0])} to ${one(times[1])}x** |`,
+    at`Qwen4-35B-A3B writes **${whole(xs.k.writing)} tok/s**, ${faster(xs, 'writing')} times llama.cpp on the same PC`,
+    at`| UD-IQ4_XS, 32 GB | **${whole(xs.k.writing)}** | **${whole(xs.k.deep)}** | ${whole(xs.l.writing)} | **${faster(xs, 'writing')}x** as fast |`,
     at`VRAM holds the ${whole(xs.k.vram)} most used of the 10,240 experts`,
   ],
   'docs/benchmarks.md': [
+    at`Keyhole ${version} and llama.cpp b13358 (Vulkan`,
+    ...[['**UD-IQ4_XS**, 32 GB', xs], ['UD-Q4_K_XL, 36 GB', q4], ['UD-Q5_K_M, 42 GB', q5], ['UD-Q6_K_XL, 52 GB', q6]].map(([name, f]) =>
+      at`| ${{ raw: name }} | **${whole(f.k.writing)}** | ${whole(f.l.writing)} | **${faster(f, 'writing')}x** | **${whole(f.k.tool)}** | ${whole(f.l.tool)} | **${faster(f, 'tool')}x** | **${whole(f.k.deep)}** |`),
+    at`UD-IQ4_XS, so Keyhole is **${faster(xs, 'deep')}x** as fast there`,
+    at`the reference PC | **${whole(xs.k.writing)}** | ${whole(xs.k.prompt)} | ${whole(xs.k.tool)} | ${whole(xs.k.long)} | ${version} |`,
+  ],
+  'results/benchmarks.md': [
     at`Release ${version}'s engine (${date}), each file as the app starts it`,
     ...all.map((f) => ({
       find: new RegExp(`\\| ${f.k.name} \\| \\*\\*[\\d.,]+\\*\\* \\| [\\d,]+ \\| [\\d.,]+ / [\\d.,]+ \\| \\**[\\d.,]+\\** \\|`, 'g'),
@@ -64,7 +67,7 @@ ran)`,
 UD-Q5_K_M ${two(q5.k.long)} with ${whole(q5.k.longVram)}, UD-Q6_K_XL ${two(q6.k.long)} with ${whole(q6.k.longVram)}.`,
     at`--draft 8   # ${two(xs.k.writing)} tok/s on ${version}`,
   ],
-  'docs/app.md': [at`stand beside the reference PC's (release ${version}'s, the README's:`],
+  'docs/app.md': [at`stand beside the reference PC's (release ${version}'s:`],
   'results/vs-llamacpp.md': [
     at`- On UD-IQ4_XS release ${version} writes ${two(xs.k.writing)} tok/s where llama.cpp b13358's best placement writes ${two(xs.l.writing)}, ${faster(xs, 'writing')} times as fast, and reads 100,000 tokens ${faster(xs, 'deep')} times as fast`,
   ],

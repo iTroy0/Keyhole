@@ -39,6 +39,7 @@ import { parts, watch as pcWatch } from "./pc.mjs";
 import { resets, wevtutil } from "./resets.mjs";
 import { tuner } from "./tune.mjs";
 import { ADVANCED, AUTO, CONTEXTS, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
+import { effortOf } from "./web/figures.js";
 
 /** The catalog as the page shows it: each model and its files, their packing, modes and flags, without the shards' hashes
  *  (`sums`: whether every shard has one, so that it can be checked). */
@@ -503,7 +504,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     /** A saved model of one's own by its id, or a refusal. */
     const ownOf = id => settings.get().own.find(p => p.id === id) ?? (() => { throw refuse(400, "there is no model of one's own by that id"); })();
     /** Checks a start's choices, each by its rule; a mode must be one of the modes' words, or `own` with the id of a
-     *  model of one's own (`own`, else the one the settings have chosen). */
+     *  model of one's own (`own`, else the one the settings have chosen). `effort` is the word chosen, which the settings keep, and
+     *  `thinks` the model's own effort by it. */
     function choose(b) {
         const mode = String(b.mode ?? "");
         if (mode !== OWN && !modes.some(m => m.word === mode)) throw refuse(400, "a mode is one of the launch script's words");
@@ -511,7 +513,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
         const effort = b.effort ?? settings.get().effort, context = b.context ?? settings.get().context;
         if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) throw refuse(400, "the effort is low, medium, high, xhigh or max");
         if (context !== AUTO && !takes.includes(context)) throw refuse(400, `the context of ${own ? own.name : mode} is one of ${takes.join(", ")}, or 0 for this PC's longest`);
-        return { mode, effort, context, folder: real(b.folder ?? settings.get().folder), ...(own && { own: { id: own.id, name: own.name } }) };
+        return { mode, effort, thinks: effortOf(own ? own.family : mode, effort), context, folder: real(b.folder ?? settings.get().folder), ...(own && { own: { id: own.id, name: own.name } }) };
     }
 
     /** Checks a model of one's own with the engine (`inspect`), one check at a time. With `id`, a saved one: the family
@@ -550,7 +552,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     async function beginning(choice, mine, held) {
         settings.set({ mode: choice.mode, effort: choice.effort, context: choice.context, folder: choice.folder, ...(choice.own && { ownId: choice.own.id }) });
         hooks.move(choice.folder);
-        hooks.effort(choice.effort);
+        hooks.effort(choice.thinks);
         [phase, ran, why, holder, said, winpid, since, load, tail, size, usage, advised] = ["starting", choice, "", "", [], 0, Date.now(), null, [], -1, null, null];
         const gone = () => mine !== attempt || mine.abort.signal.aborted;
         tell(); // the page hears of the start before its answer comes back

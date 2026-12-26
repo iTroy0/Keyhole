@@ -1,6 +1,6 @@
 // The files of NemoChonk-Nano picked for this PC out of the reckoned figures of each (app/fit.mjs, `fits`): the one to begin with, the
 // fastest, the nearest the full model and the smallest, of those whose experts VRAM and RAM hold or nearly hold; where they hold none
-// so, those that load and read the least from the drive. A file being checked, or one that does not load here, is never picked.
+// so, those that load and read the least from the drive. A file being checked, one whose speed was not measured, or one that does not load here, is never picked.
 // Two things order them: `tps`, the tok/s a file wrote on the reference PC over ordinary requests, where the drive was hardly read; and `score`,
 // which is its makers' own and was not measured here.
 
@@ -16,7 +16,7 @@ export const KEEPS = 99;
 export function picksOf(files, by) {
     const size = f => f.shards.reduce((n, s) => n + s.size, 0), first = (list, better) => [...list].sort(better)[0]?.id ?? null;
     const near = (a, b) => nearnessOf(b) - nearnessOf(a), quick = (a, b) => (b.fit.tps ?? 0) - (a.fit.tps ?? 0) || near(a, b);
-    const loads = files.filter(f => !f.checking && by[f.id]?.fits != null && !(by[f.id].short > 0) && !(by[f.id].more > 0));
+    const loads = files.filter(f => !f.checking && f.fit.tps && by[f.id]?.fits != null && !(by[f.id].short > 0) && !(by[f.id].more > 0));
     const held = loads.filter(f => by[f.id].fits || by[f.id].nearly);
     if (held.length) {
         const keep = held.filter(f => nearnessOf(f) >= KEEPS), others = keep.length ? [] : loads.filter(f => nearnessOf(f) >= KEEPS);

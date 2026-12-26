@@ -28,7 +28,7 @@ import { toolJob } from "../tools/job.mjs";
 import { listening, listeners, told as portLine } from "../tools/listening.mjs";
 import { rooted } from "../tools/loaded.mjs";
 import { scale } from "../tools/sizes.mjs";
-import { EFFORTS, reply } from "../web/figures.js";
+import { EFFORTS, effortOf, efforts, reply } from "../web/figures.js";
 import { apply, call, empty, listen } from "../web/state.js";
 import { difference, inline, paint, parse, partial, visible } from "../web/text.js";
 
@@ -538,8 +538,12 @@ try {
     assert.deepStrictEqual([keptItems[0].at, keptItems[3].at, keptItems[3].end], [sentAt, items[3].at, turnEnd]);
     const [first, second] = fake.seen;
     assert.deepStrictEqual([first.max_tokens, first.output_config, first.stream, first.tools.map(t => t.name)], [8192, { effort: "medium" }, true, ["Read", "Write", "Edit", "Bash", "Stop", "Glob", "Grep", "WebSearch", "WebFetch", "Show", "Ask"]]);
-    // A reply's room by the effort, low to max: at xhigh and max twice the effort's cap, never more than half of the context.
-    assert.deepStrictEqual([32768, 65536, 131072].map(c => EFFORTS.map(e => reply(c, e))), [[8192, 8192, 8192, 16384, 16384], [16384, 16384, 16384, 16384, 32768], [32768, 32768, 32768, 32768, 32768]]);
+    // A reply's room by the effort, low to max: more at xhigh and max, the highest of the models', and never more than half of the context.
+    assert.deepStrictEqual([32768, 65536, 131072].map(c => EFFORTS.map(e => reply(c, e))), [[8192, 8192, 8192, 16384, 16384], [16384, 16384, 16384, 32768, 32768], [32768, 32768, 32768, 65536, 65536]]);
+    // Each model's own efforts, and what every word means to it: as the engine's templates have it (engine/src/server/messages/tests.rs, tests/mistral.rs).
+    for (const [models, own, says] of [[["nemochonk-q4kxl", "NemoChonk-Nano-95B-A7B-Preview"], ["low", "high", "max"], ["low", "high", "high", "max", "max"]], [["qwen4-35b-iq4xs", "Qwen4-35B-A3B", ""], ["low", "high", "xhigh"], ["low", "high", "high", "xhigh", "xhigh"]],
+        [["qwen", "qwen-exact", "Qwen3.8-Flash-Next"], ["low", "medium", "xhigh"], ["low", "medium", "xhigh", "xhigh", "xhigh"]]])
+        for (const model of models) assert.deepStrictEqual([efforts(model), EFFORTS.map(e => effortOf(model, e))], [own, says], model);
     assert.deepStrictEqual(Object.keys(first.tools[1].input_schema.properties), ["file_path", "mode", "content", "cut_by_limit"]); // the path and the mode before the content; the engine's mark declared
     assert.ok(first.system.includes(`Your working folder is ${root} `) && /Today is \d{4}-\d\d-\d\d\.$/.test(first.system));
     assert.strictEqual(first.system, instructions(root, /Today is (\S+)\.$/.exec(first.system)[1])); // nothing in it but the folder and the day

@@ -19,6 +19,9 @@
   It was left out before, and only the log said so. One outside 0 to 1 is refused, and a model file that sets one (`general.sampling.min_p`) has it where a request gives none.
   With `KEYHOLE_SAMPLING=model`, which the app and the launchers set, the model's own settings hold as before
   ([docs/other-tools.md](docs/other-tools.md#what-a-request-may-ask)).
+- **The effort is taken however a program says it**, by both APIs: also in `reasoning` and `chat_template_kwargs`, with
+  `off` as well as `none`. Each word is the nearest effort that the model's makers gave it, medium being high and max being xhigh for Qwen4-35B-A3B; one that is no
+  effort is answered at the model's default, where it was refused before ([docs/modes.md](docs/modes.md#effort-how-hard-a-reply-thinks)).
 - **More files of Qwen4-35B-A3B load**: those whose n-gram table is in Q4_1 or Q5_0, or whose embedding is in Q4_0. `keyhole-engine inspect` also says now
   what only the load said before: that a file has some layers' experts in Q8_0 and others in a K-quant, which the engine does not take together.
 
@@ -28,6 +31,9 @@
   a line that says which PC it is for, and **Measure this PC** measures them.
 - **AtomicChat's uncensored files of Qwen4-35B-A3B** are in the list, under **Qwen4 Uncensored**: AD-IQ2_XXS, IQ2_XS, IQ3_S, IQ4_XS, Q4_K_M and Q5_K_M, 23 to 44 GB. Their
   headers were checked and no file was run ([docs/qwen4-35b.md](docs/qwen4-35b.md#10-an-uncensored-copy)).
+- **The Start page offers the efforts that the model has**, three of them: low, high and xhigh for Qwen4-35B-A3B, low, high and max for NemoChonk-Nano. It
+  showed five, of which some did the same. The effort chosen before stays, as the nearest of them.
+- **A reply at the highest effort may think twice as long** in a context of 131,072: up to 32,768 tokens.
 - **The Models screen's tabs name their model**: **Qwen4 Uncensored**, **Qwen4 Swift** and **Qwen4 GSQ-RCO**, where they said "Uncensored", "Swift" and "GSQ-RCO" alone.
 - **A chat longer than the context goes on.** Opened after a start at a shorter context, it ended at the next message with "prompt is too long". Its older
   part is summarised now from as far back as fits.

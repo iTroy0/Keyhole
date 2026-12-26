@@ -9,15 +9,6 @@ use crate::tokenizer::Tokenizer;
 /// needs one, but Claude Code was seen to take and return a block that has one.
 const SIGNATURE: &str = "keyhole";
 
-/// The reasoning effort `output_config.effort` asks for, checked; None if it asks for none.
-pub(super) fn effort(body: &Json) -> Result<Option<&str>, String> {
-    match body.get("output_config").and_then(|c| c.get("effort")) {
-        None | Some(Json::Null) => Ok(None),
-        Some(Json::String(e)) if matches!(e.as_str(), "low" | "medium" | "high" | "xhigh" | "max") => Ok(Some(e)),
-        Some(e) => Err(format!("output_config.effort is low, medium, high, xhigh or max, not {e}")),
-    }
-}
-
 /// `text` after what `to` holds, a newline between, as `request::text` joins parts.
 fn add(to: &mut String, text: &str) {
     if !to.is_empty() {
@@ -121,18 +112,12 @@ pub(super) fn conversation(body: &Json, format: Format) -> Result<(Vec<Message>,
     Ok((messages, tools))
 }
 
-/// The reasoning effort for a request's prompt (`Format::render`): the word it gives, or `none` where `thinking` is disabled.
-pub(super) fn thinks(body: &Json) -> Result<Option<&str>, String> {
-    let word = effort(body)?;
-    Ok(if body.get("thinking").and_then(|t| t.get("type")).and_then(Json::str) == Some("disabled") { Some("none") } else { word })
-}
-
 /// The prompt of a Messages request in tokens, with the turns `own` gives, and the tools it declares. Its
 /// first `short` steps are in the short form (`shed::shorten`; 0: the conversation as it was sent).
 pub(in crate::server) fn prompt(tok: &Tokenizer, format: Format, body: &Json, own: Own, short: usize) -> Result<Rendered, String> {
     let (mut messages, tools) = conversation(body, format)?;
     let mut cut = shorten(&mut messages, short);
-    let prompt = format.render(tok, &messages, &tools, thinks(body)?, request::answer_format(body), &mut after(own, short, &mut cut.at))?;
+    let prompt = format.render(tok, &messages, &tools, request::effort(body).unwrap_or(None), request::answer_format(body), &mut after(own, short, &mut cut.at))?;
     Ok((prompt, tools, cut))
 }
 
