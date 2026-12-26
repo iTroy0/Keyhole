@@ -77,7 +77,7 @@ try {
     assert.strictEqual(await page.run(`fetch("/api/app/settings", { method: "POST", headers: { authorization: "Bearer " + sessionStorage.getItem("keyhole"), "content-type": "application/json" }, body: JSON.stringify({ set: { context: 0 } }) }).then(r => r.status)`), 200);
     const tiles = `[...document.querySelectorAll(".model-pick")].map(p => [p.querySelector(".pick-kind").textContent, p.querySelector(".pick-name").textContent])`;
     await page.until(`${tiles}.length === 3`, "the picks at Auto");
-    assert.deepStrictEqual(await page.run(tiles), [["Least from the drive", "GSQ-RCO-IQ2_XXS"], ["Nearer the full model", "GSQ-RCO-IQ3_XXS"], ["Nearest of the three", "UD-Q4_K_XL"]].map(([kind, name]) => [kind, `NemoChonk-Nano-95B-A7B-Preview-${name}`]));
+    assert.deepStrictEqual(await page.run(tiles), [["Least from the drive", "GSQ-RCO-IQ2_XXS"], ["Nearer the full model", "GSQ-RCO-IQ2_S"], ["Nearest of the three", "GSQ-RCO-IQ3_XXS"]].map(([kind, name]) => [kind, `NemoChonk-Nano-95B-A7B-Preview-${name}`]));
     await page.run(`document.querySelector("[data-name=family-qwen4-35b]").click()`);
     await page.until(`${tiles}[0]?.[1].startsWith("Qwen4-")`, "Qwen4's picks");
     assert.deepStrictEqual(await page.run(tiles), [["Fits this PC", "Qwen4-35B-A3B-UD-IQ2_XXS"], ["Nearer the 8-bit file", "Qwen4-35B-A3B-UD-Q2_K_XL"], ["Nearest of the three", "Qwen4-35B-A3B-UD-Q3_K_XL"]]);

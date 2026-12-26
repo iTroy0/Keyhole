@@ -36,11 +36,14 @@ Keyhole 0.1.28, exact, with its drafting head. Not run on llama.cpp.
 | File | Writes | Slowest to fastest request | Reads 1,060 tokens | Reads 6,579 | Reads 12,177 |
 |---|---:|---:|---:|---:|---:|
 | **GSQ-RCO-IQ3_XXS**, 37 GB | **147** | 128 to 167 | 1,061 | **1,352** | 1,373 |
+| GSQ-RCO-IQ3_S, 40 GB | **127** | 108 to 142 | 923 | **1,388** | 1,419 |
+| GSQ-RCO-IQ2_S, 34 GB | **156** | 139 to 171 | 1,120 | **1,379** | 1,405 |
+| GSQ-RCO-IQ2_XS, 31 GB | **164** | 148 to 176 | 1,225 | **1,407** | 1,427 |
 | GSQ-RCO-IQ2_XXS, 28 GB | **171** | 154 to 192 | 1,237 | **1,395** | 1,413 |
 | UD-Q4_K_XL, 53 GB | **63** | 55 to 72 | 325 | **1,230** | 1,347 |
 
 Writes: five ordinary requests, among them a class, a page written with a tool and a review of two files. **Measure this PC** gives
-149, 198 and 71 for the three files.
+149 for IQ3_XXS, 198 for IQ2_XXS and 71 for UD-Q4_K_XL.
 
 ## Qwen3.8-Flash-Next
 

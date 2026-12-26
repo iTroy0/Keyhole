@@ -220,9 +220,12 @@ each, drawn at temperature 1.
 |---|---:|---:|---:|---:|---:|
 | IQ3_XXS | **146.9** | 128.2 to 166.6 | 1.78 | 1,325 | 4,865 and 9,018 |
 | IQ2_XXS | **171.3** | 153.8 to 192.4 | 1.78 | 1,360 | 6,721 and 11,978 |
+| IQ2_XS | **164.1** | 147.5 to 175.6 | 1.84 | 1,378 | 5,947 and 10,770 |
+| IQ2_S | **156.0** | 139.1 to 170.6 | 1.82 | 1,315 | 5,345 and 9,823 |
+| IQ3_S | **127.2** | 108.0 to 142.0 | 1.85 | 1,329 | 4,331 and 8,327 |
 | UD-Q4_K_XL | **63.0** | 55.3 to 72.4 | 1.82 | 1,092 | 2,801 and 6,267 |
 
-The model has 14,336 experts and the drafting head 512. VRAM and RAM hold 94 of 100 of them in IQ3_XXS, all in IQ2_XXS and 61 of 100 in UD-Q4_K_XL, whose others are read from the drive as a
+The model has 14,336 experts and the drafting head 512. VRAM and RAM hold 94 of 100 of them in IQ3_XXS, 85 in IQ3_S, all in the three files of 2 bits and 61 of 100 in UD-Q4_K_XL, whose others are read from the drive as a
 token picks them: that is what makes it slower.
 
 A processor without AVX-512 takes longer for the experts in RAM, with the same text: over the class, the page and the review IQ3_XXS writes 131 tokens a second for 148 where the same Ryzen 7 7800X3D is held to AVX2
@@ -254,6 +257,15 @@ env KEYHOLE_SPARE_GB=0.6 $E run $MN $F/nemo-warm-1200.bin PROMPT.bin --tokens 30
 | IQ2_XXS (28.1 GB) | 1,060 | 1,237.0 | 149.8 | 1.39 |
 |  | 6,579 | 1,394.7 | 220.9 | 3.03 |
 |  | 12,177 | 1,412.9 | 179.1 | 2.10 |
+| IQ2_XS (31.1 GB) | 1,060 | 1,224.9 | 149.5 | 1.47 |
+|  | 6,579 | 1,407.5 | 205.8 | 2.91 |
+|  | 12,177 | 1,426.9 | 168.8 | 2.00 |
+| IQ2_S (34.1 GB) | 1,060 | 1,120.2 | 145.9 | 1.58 |
+|  | 6,579 | 1,379.5 | 193.1 | 3.00 |
+|  | 12,177 | 1,405.4 | 162.6 | 2.13 |
+| IQ3_S (40.0 GB) | 1,060 | 923.2 | 116.4 | 1.44 |
+|  | 6,579 | 1,388.1 | 153.0 | 3.00 |
+|  | 12,177 | 1,418.6 | 129.9 | 1.99 |
 | UD-Q4_K_XL (53.4 GB) | 1,060 | 324.9 | 62.9 | 1.65 |
 |  | 6,579 | 1,229.8 | 72.8 | 3.00 |
 |  | 12,177 | 1,347.3 | 65.0 | 2.04 |

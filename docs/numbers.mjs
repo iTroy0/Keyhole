@@ -34,8 +34,8 @@ const place = (words, numbers) => ({
 
 const PAGES = {
   'README.md': [
-    at`Qwen4-35B-A3B writes **${whole(xs.k.writing)} tok/s**, ${faster(xs, 'writing')} times llama.cpp on the same PC`,
-    at`| UD-IQ4_XS, 32 GB | **${whole(xs.k.writing)}** | **${whole(xs.k.deep)}** | ${whole(xs.l.writing)} | **${faster(xs, 'writing')}x** as fast |`,
+    at`Qwen4-35B-A3B writes **${whole(xs.k.writing)} tok/s**.`,
+    at`UD-IQ4_XS, 32 GB | **${whole(xs.k.writing)} tok/s** | **${whole(xs.k.deep)} tok/s** |`,
     at`VRAM holds the ${whole(xs.k.vram)} most used of the 10,240 experts`,
   ],
   'docs/benchmarks.md': [

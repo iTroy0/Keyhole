@@ -66,9 +66,9 @@ assert.deepStrictEqual([[8, "UD-Q4_K_XL"], [8, "GSQ-RCO-IQ2_XXS"], [4, "GSQ-RCO-
 // such a file; a file being checked, or one that does not load, is never picked; every one picked is said for the PC it is on.
 const name = id => id?.slice(NAME.length) ?? null, picked = (at, ctx = 0) => { const p = fits(at, ctx).picks.nemochonk; return { ...p, ...Object.fromEntries(["begin", "fastest", "nearest", "smallest", "nearer"].map(k => [k, name(p[k])])), least: p.least.map(name) }; };
 for (const [at, want] of [
-    [pc(16, 32), { begin: X3, fastest: X2, nearest: X3, smallest: X2 }], [pc(24, 32), { begin: X3, fastest: X2, nearest: X3, smallest: X2 }], [pc(8, 48), { begin: X3, fastest: X2, nearest: X3, smallest: X2 }],
-    [pc(16, 64), { begin: X3, fastest: X2, nearest: UD, smallest: X2 }], [pc(8, 32), { begin: X2, nearer: X3 }], [pc(12, 32), { begin: X2, nearer: X3 }],
-    [pc(16, 16), { begin: X2, least: [X2, X3, UD] }], [shared(32), { begin: X2, least: [X2, X3] }], [shared(64), { begin: X3, fastest: X2, nearest: UD, smallest: X2 }], [pc(4, 32), {}],
+    [pc(16, 32), { begin: X3, fastest: X2, nearest: X3, smallest: X2 }], [pc(24, 32), { begin: X3, fastest: X2, nearest: "GSQ-RCO-IQ3_S", smallest: X2 }], [pc(8, 48), { begin: X3, fastest: X2, nearest: "GSQ-RCO-IQ3_S", smallest: X2 }],
+    [pc(16, 64), { begin: X3, fastest: X2, nearest: UD, smallest: X2 }], [pc(8, 32), { begin: X2, nearer: X3 }], [pc(12, 32), { begin: X2, fastest: X2, nearest: X2, smallest: X2, nearer: X3 }],
+    [pc(16, 16), { begin: X2, least: [X2, "GSQ-RCO-IQ2_S", X3] }], [shared(32), { begin: X2, least: [X2, "GSQ-RCO-IQ2_S", X3] }], [shared(64), { begin: X3, fastest: X2, nearest: UD, smallest: X2 }], [pc(4, 32), {}],
 ]) assert.deepStrictEqual(picked(at), { begin: null, fastest: null, nearest: null, smallest: null, nearer: null, least: [], keeps: want.begin === X3, ...want }, `${Math.round(at.gpu.bytes / GIB)} GB beside ${Math.round(at.ram / GIB)} GB`);
 assert.ok(!ALL.some(f => !f.fit.tps && Object.values(picked(pc(16, 64))).flat().includes(name(f.id))));
 // Where the one to begin with keeps less than 99% and no nearer one loads, nothing says that it keeps them.

@@ -87,7 +87,8 @@ resizes:
   expressions for it do (`src/llama-vocab.cpp`), with its table of characters' categories
   (`engine/src/tokenizer/cats.rs`, from Python's Unicode data, the same at every character). **Sharkjpg** wrote it
   (#32), with the texts and the lengths of their pieces that its test reads
-  (`engine/fixtures/tekken-pieces.json`).
+  (`engine/fixtures/tekken-pieces.json`). The rest of that pull request, the model's math and its chat format worked out
+  before we had begun, was read as a guide beside the file itself and llama.cpp; the engine's code for them is our own.
 - The lab's roundings in `lab/qwen4_lossy.py` follow llama.cpp's `quantize_row_q4_0_ref`,
   `quantize_row_q8_0_ref` and `quantize_row_iq4_nl_impl`; `lab/qwen4_finer.py` searches a block's
   scale the same way; and `lab/qwen4.py`'s `q8` rounds a product's input as ggml-cpu's

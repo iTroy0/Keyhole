@@ -23,7 +23,7 @@
 written from scratch in Rust, with an app of its own: the app downloads the model, starts it and lets it work in your
 folder.
 
-- **Fast.** On a 16 GB Radeon with 32 GB of RAM, Qwen4-35B-A3B writes **309 tok/s**, 5.6 times llama.cpp on the same PC.
+- **Fast.** On a 16 GB Radeon with 32 GB of RAM, Qwen4-35B-A3B writes **309 tok/s**.
 - **Big.** On that PC NemoChonk-Nano, 95 billion weights, writes **147 tok/s**, and Qwen3.8-Flash-Next, 125 billion weights in
   a 102 GB file, **52 tok/s**.
 - **Exact.** In the gates every expert the model picks is the one a 32-bit reference of it picks, and drafting ahead does
@@ -32,19 +32,20 @@ folder.
 
 ## Benchmarks
 
-One PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of RAM, Windows 11. Tokens a second:
+On an RX 7900 GRE 16 GB with a Ryzen 7 7800X3D, 32 GB of RAM and Windows 11, but for the row that names another card, in
+tokens a second (tok/s):
 
-| Model | File | Writes | Reads a prompt | llama.cpp writes | Keyhole is |
-|---|---|---:|---:|---:|---:|
-| **Qwen4-35B-A3B** | UD-IQ4_XS, 32 GB | **309** | **2,276** | 55 | **5.6x** as fast |
-| **NemoChonk-Nano-95B-A7B** | GSQ-RCO-IQ3_XXS, 37 GB | **147** | **1,352** | not run | |
-| **Qwen3.8-Flash-Next** | IQ4_NL, 102 GB | **52** | **196** | 5.4 | **9.7x** as fast |
+| Model | Writes | Reads a prompt |
+|---|---:|---:|
+| **Qwen4-35B-A3B**<br>UD-IQ4_XS, 32 GB | **309 tok/s** | **2,276 tok/s** |
+| **Qwen4-35B-A3B** on an RX 7900 XTX 24 GB<br>UD-IQ4_XS, 32 GB, by [aejii](https://github.com/iTroy0/Keyhole/issues/29#issuecomment-8074948712) | **419 tok/s** | **2,989 tok/s** |
+| **NemoChonk-Nano-95B-A7B**<br>GSQ-RCO-IQ3_XXS, 37 GB | **147 tok/s** | **1,352 tok/s** |
+| **Qwen3.8-Flash-Next**<br>IQ4_NL, 102 GB | **52 tok/s** | **196 tok/s** |
 
-The prompts have 100,000, 6,500 and 1,354 tokens. Every number is exact output but Flash-Next's, in its default mode; its
-exact mode writes 30. On an RX 7900 XTX with a Ryzen 9 7950X, Qwen4-35B-A3B writes 419.
+The prompts have 100,000, 16,384, 6,500 and 1,354 tokens, row by row. aejii's PC has a Ryzen 9 7950X and 64 GB of RAM. Every
+number is exact output but Flash-Next's, in its default mode; its exact mode writes 30 tok/s.
 
-**Every other file, other PCs and the commands: [docs/benchmarks.md](docs/benchmarks.md).** llama.cpp's runs:
-[results/vs-llamacpp.md](results/vs-llamacpp.md#keyhole-and-llamacpp-on-the-same-pc-the-same-files-and-the-same-prompt-2026-12-05-and-2026-12-16-keyhole-also-2026-12-08-to-2026-12-23).
+**Every other file, other PCs and the commands: [docs/benchmarks.md](docs/benchmarks.md).**
 
 ## The app
 
@@ -90,7 +91,7 @@ WebKitGTK 4.1 (Ubuntu 24.04, Fedora 40, Debian 13 or newer) and updates itself f
 | **Qwen4-35B-A3B under 4 bits** | for a PC that holds no 4-bit file: unsloth's UD-Q3_K_XL, UD-Q2_K_XL and UD-IQ2_XXS (23 to 31 GB), and ISTA-DASLab's eight GSQ-RCO builds of 2.75 to 4.5 bits a weight (35 to 43 GB with their 8-bit n-gram table) |
 | **Swift-Qwen4-35B-A3B** | ukisai's fine-tune: the same six 4- to 6-bit files and an 8-bit one (32 to 60 GB) |
 | **Qwen4-35B-A3B-Uncensored** | OpenUncensored's 8-bit download and a file with 4-bit experts made from it, and AtomicChat's AD files of 2 to 5 bits: IQ2_XXS, IQ2_XS, IQ3_S, IQ4_XS, Q4_K_M and Q5_K_M (23 to 44 GB) |
-| **NemoChonk-Nano-95B-A7B** | a preview by Mistral AI and NVIDIA with 95 billion weights: unsloth's UD-Q4_K_XL (53 GB) and ISTA-DASLab's five GSQ-RCO files of 2.25 to 3.25 bits a weight (28 to 40 GB), with its drafting head and vision file. IQ3_XXS (37 GB), the one for a 16 GB card and 32 GB of RAM, writes **147** tokens a second on the PC above. Read [its licence](docs/nemochonk.md#1-the-model-and-its-licence) first |
+| **NemoChonk-Nano-95B-A7B** | a preview by Mistral AI and NVIDIA with 95 billion weights: unsloth's UD-Q4_K_XL (53 GB) and ISTA-DASLab's five GSQ-RCO files of 2.25 to 3.25 bits a weight (28 to 40 GB), with its drafting head and vision file. IQ3_XXS (37 GB), the one for a 16 GB card and 32 GB of RAM, writes **147 tok/s** on the PC above. Read [its licence](docs/nemochonk.md#1-the-model-and-its-licence) first |
 | **Qwen3.8-Flash-Next** | IQ4_NL (102 GB), with its drafting head and vision file |
 
 **Exact** mode gives each file's own output. Flash-Next's default, **Never waiting**, keeps the same most likely token
@@ -146,7 +147,7 @@ All of them: [docs/limits.md](docs/limits.md). What did not pay, with numbers:
 
 ## Contributors
 
-<a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards, a token's host time, contexts past 262,144, parked conversations, other people's GGUF files, the first NVIDIA card, the Linux port (#1 to #10, #16, #23)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
+<a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards, a token's host time, contexts past 262,144, parked conversations, other people's GGUF files, the first NVIDIA card, the Linux port, NemoChonk-Nano's tokenizer and the first work on that model (#1 to #10, #16, #23, #32)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
 <a href="https://github.com/edfriedman1996" title="edfriedman1996: the Linux port (#16)"><img src="https://github.com/edfriedman1996.png?size=96" width="48" height="48" alt="edfriedman1996"></a>
 <a href="https://github.com/Kyszi" title="Kyszi: a checkpoint where prompts part (#16), skills read again only when they change, files written whole (#26)"><img src="https://github.com/Kyszi.png?size=96" width="48" height="48" alt="Kyszi"></a>
 <a href="https://github.com/julianxhokaxhiu" title="julianxhokaxhiu: the RX 9070 XT's and the Radeon 890M's measurements, the reports behind the VS Code fixes, the Linux port's tests (#11 to #15, #17)"><img src="https://github.com/julianxhokaxhiu.png?size=96" width="48" height="48" alt="julianxhokaxhiu"></a>

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **NemoChonk-Nano's other three GSQ-RCO files were run and measured**: IQ3_S (40 GB) writes 127 tokens a second, IQ2_S (34 GB) 156 and IQ2_XS (31 GB) 164 on an RX 7900 GRE with 21 GB of RAM for
+  experts, each exact against a reference made from the file itself ([docs/benchmarks.md](docs/benchmarks.md#nemochonk-nano-95b-a7b)). The app recommends them now where they suit the PC.
+
 ## 0.1.28 (2026-12-26)
 
 ### The engine (`engine/`)

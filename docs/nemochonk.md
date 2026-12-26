@@ -102,8 +102,7 @@ What the files hold:
 | BF16 | the attention's key and value, the indexer's matrices, the DeltaProduct's `alpha` and `beta`, the embedding |
 | F32 | the routers, norms, convolutions and small vectors, as in the file above |
 
-`IQ3_XXS` and `IQ2_XXS` were downloaded and run. The other three were not: they have no packing that these two have not, and the app
-offers them once each has been.
+All five were downloaded and run (section 12).
 
 The load holds the header to what the kernels compute, before it takes any memory: every setting, and every tensor by its
 name, shape and type (`nemo/shape.rs`). A file that says anything else is refused in a sentence that names the setting or
@@ -313,6 +312,9 @@ head computes with as many of its 512 experts in VRAM as another stage has; the 
 | UD-Q4_K_XL | 4.50 GB | 3.34 MB | 2,801 and 1,970 | 6,267 | 61% |
 | `IQ3_XXS` | 2.64 GB | 2.30 MB | 4,865 and 3,622 | 9,018 | 94% |
 | `IQ2_XXS` | 2.31 GB | 1.69 MB | 6,721 and 5,043 | 11,978 | all |
+| `IQ2_XS` | 2.34 GB | 1.89 MB | 5,947 and 4,444 | 10,770 | all |
+| `IQ2_S` | 2.51 GB | 2.09 MB | 5,345 and 3,972 | 9,823 | all |
+| `IQ3_S` | 2.73 GB | 2.51 MB | 4,331 and 3,202 | 8,327 | 85% |
 
 The figures below are the 53 GB file's.
 
@@ -475,8 +477,15 @@ $E verify $MN $F/nemo-warm-1200.bin $C/nemo/check-46.bin --vram-gb 4 --ram-gb 4 
 # logits and z hash to 20b6a7219fc3935f          (three times: a token at a time, in runs of up to 16, and at once)
 ```
 
-The two smaller files that were run, each against a reference made from the file itself: all 1,288 picks the same, KL 3.2e-12 on average and 2.5e-11 at most for
-`IQ3_XXS` (`968cf8e459cd6fd1`), 4.3e-12 and 4.1e-11 for `IQ2_XXS` (`e97cb96c442ea183`), in runs of 1, 4 and 46.
+The five smaller files, each against a reference made from the file itself, in runs of 1, 4 and 46: all 1,288 picks and the likeliest token at 46 of 46 positions the same, and one hash each.
+
+| File | KL on average | At most | Hash |
+|---|---:|---:|---|
+| `IQ3_S` | 7.1e-12 | 2.1e-10 | `1a84e15c98822f46` |
+| `IQ3_XXS` | 3.2e-12 | 2.5e-11 | `968cf8e459cd6fd1` |
+| `IQ2_S` | 4.5e-12 | 9.5e-11 | `30e0d4987781e515` |
+| `IQ2_XS` | 2.8e-12 | 4.1e-11 | `7d5a0eee48c1f1a0` |
+| `IQ2_XXS` | 4.3e-12 | 4.1e-11 | `e97cb96c442ea183` |
 
 **Long runs on the real files.** The logits behind a prompt have one hash however it was cut and whichever processor computed its experts. The first 1,060 tokens of a recorded
 coding session with `IQ3_XXS`: `2ed8bcfd24136690` in one run, in runs of 333 and in runs of 100, which have every expert that VRAM lacks on the CPU
@@ -653,8 +662,6 @@ context, parked and kept, a file that cannot be read, twenty pictures at once, a
 - A processor without AVX-512 as such. The unit tests run the AVX2 and the plain path on one that has all three.
 - Texts of more than 4,096 tokens against the reference, and languages other than English.
 - Answers to tasks: only the numbers were compared, not how good the model is, in any of its files.
-- The GSQ-RCO files `IQ3_S`, `IQ2_S` and `IQ2_XS`: their headers alone were read. The engine has every packing that they hold, and the app downloads and starts them; it recommends
-  none of them, since none has a speed.
 - That the reference agrees with the makers' own program. It was held against llama.cpp's, whose source and the file's are what
   sections 3 to 7 rest on.
 
