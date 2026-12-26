@@ -31,6 +31,7 @@ fn products_of(kind: Kq) -> &'static str {
         Kq::Iq2s => "IQ2_S products",
         Kq::Iq1s => "IQ1_S products",
         Kq::Iq1m => "IQ1_M products",
+        Kq::Mxfp4 => "MXFP4 products",
     }
 }
 

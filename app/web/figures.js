@@ -4,8 +4,12 @@
 // load's own line instead (the host keeps the last one per mode and context).
 
 /** The model a mode's word runs. */
-export const MODEL = word => (/^qwen4-35b/.test(word) ? "Qwen4-35B-A3B" : /^qwen/.test(word) ? "Qwen3.8-Flash-Next"
+export const MODEL = word => (/^qwen4-35b/.test(word) ? "Qwen4-35B-A3B" : /^qwen/.test(word) ? "Qwen3.8-Flash-Next" : /^nemochonk/.test(word) ? "NemoChonk-Nano-95B-A7B-Preview"
     : word);
+/** Whether a start's model, by its word or its file's name, has exact mode alone (NemoChonk-Nano): the page then says nothing
+ *  of picks stood in for, and lists no setting that such a start does not take. The engine has no
+ *  pictures for it either. */
+export const exactAlone = word => /^nemochonk/i.test(word ?? "");
 
 /** A start's word as the catalog names it: its file, its mode, its model (the app's `modes`). */
 export const startOf = (app, word) => app?.modes?.find(m => m.word === word) ?? null;
@@ -40,8 +44,20 @@ export function ramTakes(fit, n, own) {
     return bytes + left * fit.slot;
 }
 
-/** All the experts there are: 48 layers of 512 (docs/architecture.md). The SSD holds every one. */
+/** The bytes of RAM an expert of NemoChonk-Nano's file takes on average: of the model's own (`own`), and with its drafting head's
+ *  among them (`all`). VRAM holds about as many experts of each layer, so RAM has as many of each too, and the engine's line
+ *  at a load counts its room so ("room for 9018 in RAM", of IQ3_XXS in 21 GB). */
+export function evenly(fit) {
+    const own = fit.sizes ? fit.sizes.reduce((sum, [size, layers]) => sum + size * layers, 0) / fit.sizes.reduce((sum, [, layers]) => sum + layers, 0) : fit.slot;
+    return { own, all: (own * fit.experts + fit.head.slot * fit.head.experts) / (fit.experts + fit.head.experts) };
+}
+/** How many experts RAM of `bytes` holds of such a file, as the engine's line says it. */
+export const holdsEvenly = (fit, bytes) => Math.max(0, Math.floor(bytes / evenly(fit).all));
+
+/** All the experts there are: Flash-Next's 48 layers of 512 (docs/architecture.md). The SSD holds every one. */
 export const EXPERTS = 48 * 512;
+/** The experts in all of the model whose file the log names, where the catalog has no start's word for it. */
+export const expertsOf = model => (/^Qwen4-35B/.test(model ?? "") ? 40 * 256 : /^NemoChonk/.test(model ?? "") ? 28 * 512 : EXPERTS);
 
 /** RAM's room, by the engine's rule (engine/src/store.rs): an expert's three matrices, each of 921,600 bytes rounded
  *  up to whole pages of 4,096, so 2,777,088 bytes an expert. 24 GB hold 8,642 and 20 GB 7,201, as measured
@@ -154,7 +170,7 @@ export const effort = (e, context) => `Thinking up to ${(reply(context, e) / 2).
  *  Qwen3.8-Flash-Next's default mode's measure, or a mode of another model's own. */
 export const context = (n, e, mode) => {
     return `Replies up to ${reply(n, e).toLocaleString("en-US")} tokens` // no speed here: the Start page gives none (the Engine screen shows this PC's)
-        + (n > 131072 ? "; the attention's keys and values in 16 bits, to fit VRAM: a little further from exact" : "")
+        + (n > 131072 && !exactAlone(mode) ? "; the attention's keys and values in 16 bits, to fit VRAM: a little further from exact" : "")
         + (n > 262144 ? "; the old ones in RAM, 9 GB of the RAM for experts" : "");
 };
 

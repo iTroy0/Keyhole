@@ -72,14 +72,15 @@ export function tell(h) {
     // finished reply's by its usage, the one being written by the engine's log, which says so about twice a second);
     // how long its replies were being written, by this program's clock from a reply's first block to its end (the
     // engine picks the first token with the prompt's last step, so that is the engine's own measure, to a token);
-    // while the engine reads the prompt of the request in flight, how many of its tokens it reads; and once it has
+    // while the engine reads the prompt of the request in flight, how many of its tokens it reads and, once it has read a piece
+    // of them, about how many seconds the rest takes; and once it has
     // ended, how long it took and how it ended. `h.flying`: the request in flight, by the id its stream carries.
     const turnView = () => {
         const { tally, flying } = h;
         if (!tally) return null;
         const live = h.status.live(), mine = !!flying && live.id === flying.id;
         return { since: tally.since, written: tally.written + (mine ? live.written : 0), wrote: tally.wrote,
-            ...(mine && !flying.begun && live.reading && { reading: live.reading }), ...(tally.took !== undefined && { took: tally.took, how: tally.how }) };
+            ...(mine && !flying.begun && live.reading && { reading: live.reading, ...(live.left != null && { left: Math.round(live.left) }) }), ...(tally.took !== undefined && { took: tally.took, how: tally.how }) };
     };
     const told = () => { const now = JSON.stringify(turnView()); if (now !== h.toldTurn) emit({ type: "turn", turn: JSON.parse((h.toldTurn = now)) }); };
 

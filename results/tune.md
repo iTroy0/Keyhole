@@ -10,6 +10,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - Where one part loses and another gains, the one that gains is judged once more alone ([since 0.1.25](#judged-once-more-the-part-that-gains-where-another-loses-2026-12-23)).
 - Every shape is checked against the kernel as built, so a tune never changes the output.
 - On the RX 7900 GRE the defaults are the best found ([there](#the-placed-kernels-and-the-experts-by-expert-2026-12-19)). The Radeon 890M has a set of its own: its tunes gained 25 to 29% of the GPU's time in reading ([its set](#the-radeon-890ms-built-in-set-2026-12-21)).
+- NemoChonk-Nano's tune is of its products alone, and finds the defaults best on the RX 7900 GRE too, in 74 s ([its record](#nemochonk-nanos-products-2026-12-26)).
 
 ## Tune for this card: `keyhole-engine tune` on the reference PC
 
@@ -439,3 +440,30 @@ both judgings, a re-check of two steps, a stop during the second judging that ch
 **Not checked**: an 880M, or any card where a search's own proposals lose in one part and gain in another; a second judging
 of `--check` on a GPU (its steps are checked on the scripted engine); one with the long pieces among the parts, but in the
 unit tests; how often noise alone brings a second judging about.
+
+## NemoChonk-Nano's products (2026-12-26)
+
+NemoChonk-Nano's kernels add in an order that follows from a matrix's rows alone, so a shape changes no bit, and its tune has one kind of kernel to look at, the products of
+the fixed weights (`engine/src/nemo/tune.rs`; the shapes and the commands: [docs/setup.md](../docs/setup.md#tune-for-this-card)).
+
+```
+KEYHOLE_SPARE_GB=0.6 KEYHOLE_TUNE_FILE=T.json $E tune $MN --ram-gb 21 --ctx 32768
+```
+
+On the RX 7900 GRE (driver 26.12.1), whose measured shapes are the defaults, 74 s in all:
+
+- **The race**, some 17 s: 248 kernels, twelve sizes of matrix at eight lengths of run, by the card's clock. Every shape had the bits of the kernels' twin on the CPU. For runs of 1
+  to 4 positions two shapes beat the default by the 3% it takes, of 48 cells: `m3` on 4,096 rows of 3,072 weights at three positions (27.2 us for 28.2) and `m4` on 3,072 rows of 768 at four (6.2 for
+  6.5). For 64 and more none did but on the four rows of the indexer's heads. Between, where the defaults go by few sizes, several did: at 5 to 8 positions `m8` on
+  4,096 rows of 3,072 took 28.9 us for 36.3, `row` on the routers' 512 rows 9.8 for 18.5, and at 16 to 63 `m8` there 14.4 for 22.7.
+- **The verdict**, 44 s of session behind a load of 15.5 s: writing +0.0% (noise 0.0%: 11.985 ms of the GPU's own work a run with the defaults, 11.971 with the proposals, 11.976
+  with the defaults again, 96 runs of 1 to 4 positions), reading +0.1% (noise 1.0%, 12 pieces of 24, 96 and 256). So the defaults stay. The session
+  times no run of 5 to 15 positions, so what won there was not judged; what won at 16 to 63 is little of what a piece of 24 takes.
+
+That a verdict sees a difference: with shapes known to be slower on the largest of the matrices that every block has (18,528 rows: `16x1`, `16x2` and `m8`), `--part verdict` alone says writing -3.6%
+(noise 1.6%, 11.990, 12.394 and 11.986 ms) and reading -18.7% (noise 8.4%, 207.6, 252.0 and 207.2 ms).
+
+The six gates of the model with an odd shape forced on eleven of the twelve sizes at every length (`KEYHOLE_PRODUCT_SHAPES`) print the hashes they print without: `20b6a7219fc3935f`,
+and `0a210e0d63a0f8e4` for the attention's choice.
+
+Not checked: any other card. No tune of this model has kept a shape on a real card yet; that a load takes a kept one is checked by unit tests alone.

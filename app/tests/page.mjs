@@ -136,6 +136,18 @@ try {
     const faces = await page.run(`[".reply p", ".reply h4", ".reply strong", ".reply li", ".reply th", ".reply td", ".reply .code code", ".reply li code", ".tool .about", ".tool .verb", ".top-state .state", ".new", ".user-text", ".box"].map(part => getComputedStyle(document.querySelector(part)).fontFamily.split(",")[0].replaceAll('"', ""))`);
     assert.deepStrictEqual([new Set(faces.slice(0, 6)).size, new Set(faces.slice(6, 9)).size, faces[0] !== faces[6], new Set([faces[0], ...faces.slice(9)]).size], [1, 1, true, 1], faces.join(" | "));
     assert.ok(await page.run(`document.querySelector(".reply p").getBoundingClientRect().width <= 820 - 48 + 1`), "a reply's lines are no longer than its measure");
+    // A formula is drawn by the browser itself, in a line and on a line of its own: a fraction stands taller than the line's letters, its own line is
+    // set wide and centred, and a command that is not known stands as it was written.
+    assert.deepStrictEqual(await page.run(`(async () => {
+        const { prose } = await import("/ui/blocks.js"), box = document.querySelector(".log").appendChild(Object.assign(document.createElement("div"), { className: "reply" }));
+        prose(box, String.raw\`A half is $\\frac{1}{2}$, water \\(\\ce{H2O}\\) and
+
+$$ \\sum_{i=1}^n i $$\`);
+        const height = part => box.querySelector(part).getBoundingClientRect().height, sum = box.querySelector(".formula math").getBoundingClientRect(), own = box.querySelector(".formula").getBoundingClientRect();
+        const seen = [height("p mfrac") > 1.5 * height("p mfrac mn"), height("munderover") > 2 * height("munderover mn"), Math.abs((sum.left + sum.right) - (own.left + own.right)) < 3, box.querySelector("code.tex").textContent, box.querySelectorAll("*").length < 40];
+        box.remove();
+        return seen;
+    })()`), [true, true, true, String.raw`\(\ce{H2O}\)`, true]);
     for (const width of [1920, 1240]) { // the message box and its status line stand where the conversation does, in a window with room to spare and in one without
         await page.resize(width, 860);
         assert.strictEqual(await page.run(`(edges => JSON.stringify(edges(".entry")) === JSON.stringify(edges(".reply .code")) && JSON.stringify(edges(".status-line")) === JSON.stringify(edges(".entry")))(part => { const r = document.querySelector(part).getBoundingClientRect(); return [r.left, r.right].map(Math.round); })`), true, `at ${width} pixels`);
@@ -621,6 +633,18 @@ try {
         await page.click("New chat");
         await page.until(`!document.querySelector(".user")`, "a new conversation");
         assert.deepStrictEqual([await page.run(`document.querySelectorAll(".pane-ask").length`), fs.readFileSync("ground.css", "utf8")], [0, "b\n"]);
+        // A file of the folder named by its whole path is shown by its path in the folder, the whole one its title: the row cuts
+        // a long line where the name is. One outside keeps its path, and a command its words. A summary that was not
+        // finished says so, and the engine's state is not "Making room" for it.
+        const whole = path.join(fs.realpathSync(folder), "sub", "deep.css"), other = path.join(path.dirname(fs.realpathSync(folder)), "else.css"), paths = "abc999-00000001";
+        const read = (id, name, input) => ({ t: "tool", id, name, input, state: "done", result: "1\ta" });
+        fs.writeFileSync(path.join(home, "chats", paths + ".json"), JSON.stringify({ v: 1, id: paths, title: "Paths", created: 1, updated: 1, folder: fs.realpathSync(folder), undo: {},
+            messages: [{ role: "user", content: [{ type: "text", text: "Read them" }] }], items: [{ t: "user", text: "Read them", at: 1765000000000 }, read("p1", "Read", { file_path: whole }), read("p2", "Read", { file_path: other }), read("p3", "Bash", { command: "cat " + whole }),
+                { t: "note", kind: "compact", state: "done", failed: true, text: "", from: 9000, room: 4096, keep: 500 }] }));
+        assert.strictEqual(await page.run(OPEN(paths)), 200);
+        await page.until(`document.querySelectorAll(".tool").length === 3 && document.querySelector(".note.compact")`, "the rows of the paths");
+        assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".tool .about")].map(a => [a.textContent, a.getAttribute("title")]), document.querySelector(".note.compact summary").textContent, document.querySelector(".top-state .state").textContent]`),
+            [[["sub/deep.css", whole], [other, null], ["cat " + whole, null]], "The context is nearly full, and no summary of the earlier conversation was finished: it is as it was. The next message asks for one again.", "Ready"]);
         // A message whose reply never came (the app ended first), opened again: Try again under it, on a line of its own.
         const alone = "abc999-00000000";
         fs.writeFileSync(path.join(home, "chats", alone + ".json"), JSON.stringify({ v: 1, id: alone, title: "Alone", created: 1, updated: 1, folder: fs.realpathSync(folder), undo: {},

@@ -4,7 +4,7 @@ import { keyOf, previewOf, relative } from "../pane/paths.js";
 import { difference, partial } from "../text.js";
 import { coloured, prose } from "./blocks.js";
 import { copyButton } from "./copy.js";
-import { el, exact, fill, number } from "./dom.js";
+import { el, exact, fill, lasting, number } from "./dom.js";
 import { page, post, redraw } from "./page.js";
 import { question } from "./question.js";
 import { ended, stamp } from "./stamp.js";
@@ -25,6 +25,13 @@ function fold(n, part, open, summary, ...body) {
 // What a call is about, in one line, and how it went.
 const about = (name, a) => ({ Bash: a.command, Glob: a.pattern, Grep: a.pattern, WebSearch: a.query, WebFetch: a.url, Look: a.url ?? a.path ?? a.file_path, Show: a.url ?? a.file_path ?? a.path, Ask: a.question, Skill: a.name, Stop: a.job != null ? `background job ${a.job}` : "" }[name]
     ?? (name.startsWith("mcp__") ? served(name, a) : a.file_path ?? a.path) ?? "");
+/** The same as a row shows it: a file or folder of the conversation's folder that the model named by its whole path, by its
+ *  path in that folder, since the row cuts a long line at its end, where the file's name is; the whole path is its title. */
+function aboutShown(name, a) {
+    const line = String(about(name, a)).split("\n")[0], whole = ["Read", "Write", "Edit", "Show", "Look"].includes(name) && /^([a-z]:[\\/]|\/)/i.test(line);
+    const inside = whole && relative(line, page.state.chat.folder || page.state.folder);
+    return inside ? { text: inside, title: line } : { text: line, title: null };
+}
 // An MCP server's tool: the server, then the tool it runs with its arguments, the tool it reads about, or the words it
 // looks for. The search across servers (mcp__keyhole__...) names a tool as mcp__SERVER__TOOL: its server and tool.
 function served(name, a) {
@@ -68,7 +75,7 @@ const VERBS = { Read: "Read", Write: "Write", Edit: "Edit", Bash: "Run", Glob: "
 export function writing(node, item) {
     const a = partial(item.json ?? ""), pre = node.querySelector(".live");
     const words = item.name === "Write" ? a.content : item.name === "Edit" ? a.new_string : item.name === "Bash" ? a.command : undefined;
-    fill(node.querySelector(".about"), exact(String(about(item.name, a)).split("\n")[0]));
+    fill(node.querySelector(".about"), exact(aboutShown(item.name, a).text));
     if (!node.querySelector(".open-file")) { const open = opener(item); if (open) node.querySelector("summary").append(open); }
     if (!pre || words === undefined) return;
     const end = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 3;
@@ -81,7 +88,7 @@ export function writing(node, item) {
  *  takes. The engine writes at about the speed of its last reply (35 tokens a second if none is known) and reads again
  *  at about 120. */
 function room(item, n) {
-    const took = ms => `${Math.round(ms / 1000)} s`, lasting = s => (s < 90 ? `${Math.max(5, Math.round(s / 5) * 5)} s` : `${Math.round(s / 60)} minutes`);
+    const took = ms => `${Math.round(ms / 1000)} s`;
     const writes = parseFloat(page.state.status.speed) || 35, again = tokens => lasting(Math.max(0, tokens) / 120), busy = item.state !== "done";
     if (item.kind === "shed") {
         const became = `${number(item.from)} tokens became ${number(item.to)}`, steps = `${number(item.steps)} older step${item.steps === 1 ? "" : "s"}`;
@@ -90,6 +97,7 @@ function room(item, n) {
                 : `The engine made room: ${became}${item.read_ms != null ? ` (${took(item.read_ms)} to read again)` : ""}`,
             el("div", { class: "think-text" }, `The engine holds ${steps} of this conversation in a short form from here on. This page still shows them whole.`));
     }
+    if (item.failed) return fold(n, "note compact", false, "The context is nearly full, and no summary of the earlier conversation was finished: it is as it was. The next message asks for one again.", el("div", { class: "think-text" }, item.text));
     const said = item.state === "summarising" ? `Making room. The context is nearly full, so the model is writing a summary of the earlier conversation: up to ${lasting((item.room ?? 4096) / writes)}. `
             + `Then the engine reads the summary and the last turns again, about ${again((item.keep ?? 0) + (item.room ?? 4096) / 2)}, and your task goes on by itself.`
         : item.state === "reading" ? `Summarised in ${took(item.ms)}. The engine is reading the shortened conversation again${item.to ? ` (${number(item.to)} tokens, about ${again(item.to - 1000)})` : ""}; then your task goes on by itself.`
@@ -161,7 +169,8 @@ function call(item, n) {
         if (item.undone) body.push(el("p", { class: "ask-why" }, "Undone: the file is as it was before this call. The model is told with your next message."));
     }
     const verb = item.name.startsWith("mcp__") ? "MCP" : VERBS[item.name] ?? item.name;
-    const line = [el("span", { class: "verb", "data-verb": verb }, verb), el("span", { class: "about" }, exact(String(about(item.name, a)).split("\n")[0])),
+    const shown = aboutShown(item.name, a);
+    const line = [el("span", { class: "verb", "data-verb": verb }, verb), el("span", { class: "about", title: shown.title }, exact(shown.text)),
         el("span", { class: "went " + (item.job && item.state === "done" ? jobKind(item.job) : item.state) + (item.undone ? " undone" : "") }, outcome(item)), opener(item)];
     // Open by itself: a question, a failure, a command while it runs (in the background too), a file while the model writes it.
     const live = item.job?.state === "running";

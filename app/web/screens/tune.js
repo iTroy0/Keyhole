@@ -19,6 +19,9 @@ const day = date => { const d = new Date(`${date}T12:00:00`); return Number.isNa
 const pct = x => `${x >= 0 ? "+" : ""}${(100 * x).toFixed(1)}%`;
 const upper = text => String(text ?? "").replace(/^./, c => c.toUpperCase());
 
+/** The files a tune may cover, by their names: Qwen4-35B-A3B's and NemoChonk-Nano's (app/tune.mjs). */
+const MAY = /Qwen4-35B-A3B|NemoChonk/;
+
 /** What is known of the tune of `word`'s file: { file, state, entry, covers, note }; null where nothing is. */
 export function tuneOf(app, word) {
     const file = fileOf(app, word);
@@ -26,8 +29,8 @@ export function tuneOf(app, word) {
     const known = app.tune?.files?.[file.id] ?? null, served = page.state.status?.served?.tune;
     const live = app.phase === "ready" && fileOf(app, app.ran?.mode)?.id === file.id && typeof served === "string" ? served : null;
     if (!known && !live) return null;
-    // A running engine says none or unverified only of a file a tune covers.
-    return { file, state: live ?? known.state, entry: known?.entry ?? null, covers: known ? known.covers : true, note: known?.note ?? null };
+    // A running engine says none or unverified only of a file a tune covers, but built-in of any.
+    return { file, state: live ?? known.state, entry: known?.entry ?? null, covers: known ? known.covers : MAY.test(file.id), note: known?.note ?? null };
 }
 
 /** The driver change the load's line names ("the driver changed since this card was tuned (A to B)"), or "". */
@@ -36,7 +39,7 @@ const driverChange = note => /the driver changed since this card was tuned \(([^
 /** The state in one line, as the Settings row says it. */
 export function stateWords(t) {
     if (!t) return "";
-    if (!t.covers) return "A tune is of Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS (unsloth's): this file takes the engine's own shapes.";
+    if (!t.covers) return "A tune is of Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS (unsloth's) and of NemoChonk-Nano's: this file takes the engine's own shapes.";
     const e = t.entry, v = e?.verdict;
     if (t.state === "built-in") return "Built-in shapes for this card's family: a tune may still find faster ones for this card.";
     if (t.state === "tuned") return e ? `Tuned on ${day(e.date)}, driver ${e.driver}: writing ${pct(v.writes)}, reading ${pct(v.reads)} of the GPU's time.` : "Tuned: this card's own shapes run.";
@@ -165,12 +168,12 @@ export function tuneLine(app, word, again) {
  *  and a run's progress or verdict under them. */
 export function tuneRow(app, word, again) {
     const t = tuneOf(app, word), file = fileOf(app, word), job = app.tune?.job, under = !!job && ["waiting", "running"].includes(job.state);
-    const here = !!file && (app.models ?? []).some(i => i.id === file.id && i.here), covered = here && t?.covers !== false && /Qwen4-35B-A3B/.test(file.id);
+    const here = !!file && (app.models ?? []).some(i => i.id === file.id && i.here), covered = here && t?.covers !== false && MAY.test(file.id);
     // Re-check judges a tune that runs or that a driver update left unverified; a checked entry runs as it is, and one the
     // engine's defaults outgrew has nothing left to judge (the engine forgets it). Forget takes any entry out.
     const saved = !!t?.entry, checkable = saved && ["tuned", "unverified"].includes(t.state), off = under || !!app.tune?.forgetting || !covered;
     const other = under && job.file !== file?.id ? el("p", { class: "tune-said small", "data-name": "tune-elsewhere" }, `A tune of ${job.file} is under way: these wait for it.`) : null;
-    const words = !file ? "Choose a file on the Engine screen first." : !here ? `${file.id} is not on this PC.` : !/Qwen4-35B-A3B/.test(file.id) ? "A tune is of Qwen4-35B-A3B's files: this one takes its maker's shapes." : stateWords(t);
+    const words = !file ? "Choose a file on the Engine screen first." : !here ? `${file.id} is not on this PC.` : !MAY.test(file.id) ? "A tune is of Qwen4-35B-A3B's files and NemoChonk-Nano's: this one takes its maker's shapes." : stateWords(t);
     const row = el("div", { class: "setting kind-tune", "data-key": "tune", title: "This card's own kernel shapes for the file, kept where a session writes or reads faster with them than with the defaults" },
         el("span", { class: "setting-name" }, el("span", { class: "setting-label", "data-text": "Tune this card" }, "Tune this card"), file && el("span", { class: "setting-was" }, file.id)),
         el("span", { class: "setting-control" },

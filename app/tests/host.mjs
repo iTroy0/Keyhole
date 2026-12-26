@@ -197,7 +197,7 @@ try {
     // together and no line twice, `--` between groups; ten lines around a match at the most, and 400 lines in all.
     assert.strictEqual(await run("Grep", { pattern: "line (5|6|20)$", path: "lines.txt", context: 1 }),
         "lines.txt-4- line 4\nlines.txt:5: line 5\nlines.txt:6: line 6\nlines.txt-7- line 7\n--\nlines.txt-19- line 19\nlines.txt:20: line 20\nlines.txt-21- line 21");
-    assert.strictEqual(await run("Grep", { pattern: "^line 1$|teal = 1;$", context: 99 }), [...Array.from({ length: 11 }, (x, i) => `lines.txt${i ? "-" : ":"}${i + 1}${i ? "-" : ":"} line ${i + 1}`), "--", "sub/x.js:1: const teal = 1;"].join("\n"));
+    assert.strictEqual(await run("Grep", { pattern: "^line 1$|teal = 1;$", context: 99 }), [...Array.from({ length: 11 }, (x, i) => `lines.txt${i ? "-" : ":"}${i + 1}${i ? "-" : ":"} line ${i + 1}`), "--", "sub/x.js:1: const teal = 1;", "[context is 10 lines at most: for more of a file, Read it from an offset]"].join("\n"));
     assert.match(await run("Grep", { pattern: "0$", path: "lines.txt", context: 2 }), /^lines\.txt-8- line 8\n[^]*\n\[more matches: narrow the pattern, the path or the glob\]$/);
     assert.ok((await run("Grep", { pattern: "0$", path: "lines.txt", context: 2 })).split("\n").length <= 406);
     assert.throws(() => run("Grep", { pattern: "(" }), /not a regular expression/);
@@ -1086,6 +1086,14 @@ try {
     await q.until(s => s.status.counts.requests === 3, "the line of a request its client left");
     assert.deepStrictEqual([q.state.status.state, q.state.status.speed, q.state.status.used, q.state.status.rows.find(([name]) => name === "Last reply")[1]],
         ["Idle", "", 5243, "read 1,024 at 512 tok/s, interrupted"]);
+    // The pictures new in a request are encoded before its prompt is read. It may end there, with no line of record: refused, or its client gone.
+    for (const end of ["the vision part could not encode a picture: the PC has 0.4 GB of RAM free, and looking at a picture takes 0.5; the request is refused, and the engine goes on\na request refused: its 2 pictures could not be seen",
+        "the client went away while its pictures were encoded, 1 of 2 done"]) {
+        fs.appendFileSync(log, "now chatcmpl-4: looking at 2 new pictures\n");
+        await q.until(s => s.status.state === "Looking at pictures" && s.status.now === "2 new", "the pictures being encoded");
+        fs.appendFileSync(log, `chatcmpl-4: ${end}\n`);
+        await q.until(s => s.status.state === "Idle" && s.status.now === "", "the end of a request at its pictures");
+    }
     assert.deepStrictEqual([q.state.status.counts.rate, q.state.status.counts.speeds.at(-1).r, q.state.status.counts.speeds.at(-1).w], [22.7, 512, null]);
     fake.script.push({ blocks: [{ name: "Read", input: { file_path: "dot.png" } }] }, { blocks: [{ text: "a dot" }] });
     items = await q.turn("what is this?", [], { images: [{ media_type: "image/png", data: PNG.toString("base64") }] });
@@ -1174,9 +1182,12 @@ try {
     const flying = `msg_${fake.seen.length}`;
     fs.appendFileSync(log, `now ${flying}: reading 1500 of 9000 prompt tokens\n`);
     await q.until(s => s.turn.reading === 1500, "the prompt's tokens being read");
-    fs.appendFileSync(log, `now ${flying}: read 1024 of 1500 in 9.8 s\nnow msg_77: written 5000 in 60.0 s\n`); // another request's line: not this turn's
+    assert.ok(!("left" in q.state.turn)); // nothing of it is read yet
+    fs.appendFileSync(log, `now ${flying}: read 1024 of 1500 in 9.8 s\n`);
+    await q.until(s => s.turn.left === 5, "the seconds that the rest of the prompt takes"); // 476 tokens at 104 a second
+    fs.appendFileSync(log, `now msg_77: written 5000 in 60.0 s\n`); // another request's line: not this turn's
     await q.until(s => s.chat.items.at(-1).text === "counted", "the reply's first block");
-    assert.deepStrictEqual([q.state.turn.reading, q.state.turn.written], [undefined, 0]);
+    assert.deepStrictEqual([q.state.turn.reading, q.state.turn.left, q.state.turn.written], [undefined, undefined, 0]);
     fs.appendFileSync(log, `now ${flying}: written 120 in 1.0 s\n`);
     await q.until(s => s.turn.written === 120, "the log's count of the reply being written");
     await q.until(s => !s.busy, "the turn's end");
@@ -1291,6 +1302,58 @@ try {
     await r.turn("one more");
     assert.strictEqual(r.items()[r.state.last].text, "one more");
     r.close();
+
+    // 11a. A conversation from a longer context than the engine has now: the part to be summarised is longer than the whole
+    // context, so its request begins where it fits, after the person's messages of what is left out, with room for the
+    // summary, and no result parted from its call. (It ended in the engine's refusal, "prompt is too long".)
+    const roomy = await begin(), w = await page(roomy);
+    await w.post("/api/allow", { all: true });
+    for (let i = 1; i <= 12; i++) {
+        fake.script.push({ blocks: [{ thinking: "step " + i }, { name: "Read", input: { file_path: "long.txt", limit: 40 } }] }, { blocks: [{ text: "answer " + i }] });
+        await w.turn("long question " + i);
+    }
+    const long11 = w.state.chat.id, sizeOf = body => Math.ceil(JSON.stringify([body.system, body.tools, body.messages]).length / 4);
+    assert.ok(sizeOf(fake.seen.at(-1)) > 4500 && !w.items().some(item => item.kind === "compact"), "the conversation is not longer than the shorter context");
+    w.close();
+    const tight = await begin({ ctx: 4096 }), v = await page(tight), since11a = fake.seen.length;
+    assert.strictEqual((await v.post("/api/open", { id: long11 })).status, 200);
+    await v.until(s => s.chat.id === long11, "the long conversation opened");
+    fake.script.push({ blocks: [{ text: "gone on with" }] });
+    await v.turn("the next question");
+    const [asks11, goes11] = fake.seen.slice(since11a);
+    assert.ok(sizeOf(asks11) + 512 <= 4096 && sizeOf(asks11) > 2000, `the summary's request holds ${sizeOf(asks11)} tokens`);
+    assert.match(asks11.messages[0].content[0].text, /^\[The conversation's first part is longer than the context holds now\.[^\n]+\]\n\nThe person wrote:\nlong question 1\n\n/);
+    assert.ok(asks11.messages.every((message, i) => message.role === (i % 2 ? "assistant" : "user")) && asks11.messages.flatMap(message => message.content).filter(b => b.type === "tool_result").every(b => asks11.messages.some(message => message.content.some(c => c.type === "tool_use" && c.id === b.tool_use_id))), "a result was parted from its call");
+    assert.deepStrictEqual([goes11.messages[0].content[0].text.endsWith("THE SUMMARY"), v.items().at(-1).text, v.items().some(item => item.kind === "error")], [true, "gone on with", false]);
+    v.close();
+
+    // A summary that is stopped or refused ends its note, which says that the conversation is as it was; so does a kept
+    // one's that was left open by an earlier version, and a call that the window's close cut short. The next message asks for the summary again.
+    const halt = await begin({ ctx: 4096 }), u = await page(halt);
+    assert.strictEqual((await u.post("/api/open", { id: long11 })).status, 200);
+    await u.until(s => s.chat.id === long11, "the conversation opened again");
+    for (let i = 1; i <= 12 && !u.items().some(item => item.failed); i++) {
+        fake.summary = { blocks: [{ text: "no" }], refuse: "refused for the check" };
+        fake.script.push({ blocks: [{ name: "Read", input: { file_path: "long.txt", limit: 40 } }] }, { blocks: [{ text: "filled " + i }] });
+        await u.post("/api/allow", { all: true });
+        await u.turn("fill it once more, " + i);
+    }
+    fake.script.length = 0;
+    const ended11 = u.items().filter(item => item.kind === "compact").at(-1);
+    assert.deepStrictEqual([ended11.state, ended11.failed, u.items().some(item => item.state === "summarising"), u.items().at(-1).text], ["done", true, false, "refused for the check"]);
+    fake.summary = { blocks: [{ text: "THE SUMMARY" }] };
+    fake.script.push({ blocks: [{ text: "now it is made" }] });
+    await u.turn("again");
+    assert.deepStrictEqual([u.items().filter(item => item.kind === "compact").at(-1).failed, u.items().at(-1).text], [undefined, "now it is made"]);
+    u.close();
+    const file11 = path.join(chats, long11 + ".json"), kept11 = JSON.parse(fs.readFileSync(file11, "utf8"));
+    kept11.items.push({ t: "tool", id: "toolu_cut", name: "Bash", input: { command: "sleep 9" }, state: "running" }, { t: "note", kind: "compact", state: "summarising", text: "", from: 5, room: 5, keep: 5 });
+    fs.writeFileSync(file11, JSON.stringify(kept11));
+    const old11 = await begin({ ctx: 4096 }), o = await page(old11);
+    assert.strictEqual((await o.post("/api/open", { id: long11 })).status, 200);
+    await o.until(s => s.chat.id === long11, "the kept conversation opened");
+    assert.deepStrictEqual([o.items().at(-1).state, o.items().at(-1).failed, o.items().at(-2).state, o.items().at(-2).result], ["done", true, "denied", "not finished: the window was closed"]);
+    o.close();
 
     // 11b. An engine that makes room by itself (started with --shed): its count is of the shed prompt, so the host starts
     // no summary for a context the engine has brought down; the host changes no message, and the page gets one note

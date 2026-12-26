@@ -77,7 +77,7 @@ export function messages(h, { tell, chats, turns, changes }) {
         if (!chat.items.slice(0, last.n).some(item => item.t === "user")) chat.title = ""; // the first message gives it
         h.notes = h.notes.filter(note => !calls.has(note.call));
         tell.drop(last.n);
-        for (const item of gone) if (item.kind === "compact" && item.state !== "summarising") tell.add(item);
+        for (const item of gone) if (item.kind === "compact" && item.state !== "summarising" && !item.failed) tell.add(item);
         tell.emit({ type: "files", files: changes.summary() });
     }
 

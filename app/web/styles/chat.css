@@ -95,6 +95,21 @@
 .reply td { border-top: 1px solid var(--line); }
 .reply tr:first-child > td { border-top: 0; }
 .reply th + th, .reply td + td { border-left: 1px solid var(--line); }
+/* A formula: drawn by the browser in a face made for mathematics, in a line of text or centred on a line of its own, which scrolls
+   sideways where it is wider than the column. One that is not drawn stands as it was written, as code does. */
+.reply math { color: var(--text); font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", "TeX Gyre Termes Math", "DejaVu Math TeX Gyre", math; font-size: 1.12em; }
+.reply .formula { display: block; padding: 4px 0; overflow: auto hidden; }
+.reply > .formula { max-width: 70ch; }
+.reply .tex { white-space: pre-wrap; }
+.tex-l { text-align: left; }
+.tex-r { text-align: right; }
+.tex-aligned mtd { padding-inline: 0; }
+.tex-aligned .tex-l + .tex-r { padding-left: 2em; }
+.tex-over { padding-top: 0.12em; border-top: 1px solid; }
+.tex-under { padding-bottom: 0.12em; border-bottom: 1px solid; }
+.tex-boxed { padding: 0.35em 0.5em; border: 1px solid; }
+.tex-cancel { background: linear-gradient(to top right, transparent calc(50% - 0.6px), currentcolor calc(50% - 0.6px) calc(50% + 0.6px), transparent calc(50% + 0.6px)); }
+.tex-room { padding-inline: 0.4em; }
 /* A code block: a bar with its language and its buttons over the code. */
 figure.code { border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); overflow: hidden; }
 figure.code figcaption { display: flex; justify-content: space-between; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--line); background: var(--raised); color: var(--muted); font: 500 var(--small) var(--mono); }

@@ -11,6 +11,7 @@ Where a section further down says otherwise, this list is the later word. What w
 - At 524,288 a session on UD-IQ4_XS wrote 157.6 tok/s from 262,144 to 388,292 tokens ([that session](#longer-contexts-524288-and-1048576)).
 - The keys take VRAM from the experts: 4,952 of UD-IQ4_XS's stay at 262,144 where the code reply at 32,768 has 6,386 ([what that costs](writing.md#a-long-runs-commands-the-moves-gaps-and-a-draft-step-without-its-checks-2026-12-22)).
 - Two other conversations are parked in RAM (`KEYHOLE_PARK=2`): two taking turns took 30.92 s for 118.35 ([parking](archive/long-context-history.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone)). Contexts whose old keys are in RAM are parked too.
+- NemoChonk-Nano's conversations are parked and kept too: one of 11,000 tokens came back in 0.12 s, from the drive after a restart in 0.11, where reading it took 30 ([its times](#nemochonk-nano-parked-and-kept-2026-12-25)).
 - **Keep long chats ready** (`KEYHOLE_SAVED`, off unless set): 125,193 tokens read in 62.0 s came back in 0.91 s after a restart; 100,000 tokens take 2.7 GB past 131,072 and 5.0 up to there ([the times](#time), [the room](#size)).
 - At most eight checkpoints of the recurrent state are kept, and going back to one is exact wherever a read repeats to the bit ([checkpoints](#the-context-goes-back-checkpoints-of-the-recurrent-state)).
 
@@ -983,7 +984,7 @@ NTFS), UD-IQ4_XS in exact mode with its drafting head and the app's switches.
 - **While it runs.** `POST /keyhole/saved {"gb": N}` sets the room, or with 0 stops keeping, with the context as it is;
   `POST /keyhole/forget {"chat": ID}` drops one. Both answer this PC's own programs alone.
 
-`engine/src/qwen4/saved.rs` has a context as bytes of files and back, `engine/src/server/saved.rs` the entries.
+`engine/src/qwen4/saved.rs`, and `engine/src/nemo/saved.rs` for NemoChonk-Nano, has a context as bytes of files and back, `engine/src/server/saved.rs` the entries.
 
 ### Size
 
@@ -992,9 +993,11 @@ NTFS), UD-IQ4_XS in exact mode with its drafting head and the app's switches.
 | Qwen4-35B-A3B, past 131,072 | 16 bits | 2.7 GB |
 | Qwen4-35B-A3B, up to 131,072 | 32 bits | 5.0 GB |
 | Qwen3.8-Flash-Next, 32,768 | 32 bits | 6.1 GB |
+| NemoChonk-Nano, with its drafting head | 32 bits | 2.5 GB |
+| NemoChonk-Nano without it | 32 bits | 2.2 GB |
 
 These are the engine's own figures at its start (its log's line "chats are kept on the drive"), five states of 66 MB
-(Qwen4-35B-A3B) among them.
+(Qwen4-35B-A3B; NemoChonk-Nano's are 32 MB) among them.
 
 ### Time
 
@@ -1053,6 +1056,49 @@ gathers a chunk's blocks (`k::save`, `qwen4_kernels/kvram.rs`).
   went on from it: four replies of four the same.
 - **Qwen3.8-Flash-Next**, exact with its drafting head (3,478 tokens): both replies the same, 0.46 GB taken back in 0.20 s,
   the message answered after 1.71 s where the read took 15.8.
+
+### NemoChonk-Nano, parked and kept (2026-12-25)
+
+Its texts are copied by code of their own (`engine/src/nemo/park.rs`, `saved.rs`), under the same server. A position is 20,480
+bytes, in 32 bits whatever the context (23,040 with the drafting head's own block, which these runs were without), and a place the text can go back to 31.7 MB. A parked conversation has every such place
+it had, those inside its last run too; a kept one has its checkpoints that stay and its end.
+
+`engine serve` on UD-Q4_K_XL at a context of 32,768 with 21 GB of RAM for experts, `KEYHOLE_PARK=2` and `KEYHOLE_SAVED`, the machine
+to itself: two chats, on `docs/architecture.md` and `docs/negative-results.md` cut to 39,000 characters each, in turn, at temperature 0, 120 tokens a reply
+at most; then the engine stopped and started, and both opened again.
+
+| | tokens read | the switch | first token after |
+|---|---:|---:|---:|
+| A's first message, 11,003 tokens | 11,003 | | 30.0 s |
+| B's first, 12,709 tokens | 12,696 | 0.08 s, A parked (0.42 GB) | 33.0 s, 0.88 of them A's first save |
+| A's second, 11,136 tokens | 13 | 0.12 s | 0.48 s |
+| B's second, 12,840 tokens | 11 | 0.14 s | 0.37 s |
+| the engine's end | | | 1.25 s |
+| A's third after the start, 11,267 tokens | 11 | 0.11 s, 0.33 GB from the drive | 0.45 s |
+| B's third, 12,969 tokens | 9 | 0.12 s, 0.37 GB from the drive | 0.48 s |
+| A's fourth, after a short chat C, 11,380 tokens | 9 | 0.03 s | 0.16 s |
+
+The same chats one behind the other in an engine that parks and keeps nothing, so that none ever leaves: the first tokens of the
+first messages after 29.1 and 32.6 s, of the later ones after 0.11 to 0.27 s, and the seven replies are the same, word for word. With neither, a
+chat that comes back is read again from the first token the two do not share: the 30 and 32 s of its first message, and more as it
+grows. The gates print what they printed, and so does `trace` over 4,096 positions of each of its two texts.
+
+The unit tests hold the bits (`cargo test --release --offline --manifest-path engine/Cargo.toml --lib -- nemo::tests::kept server::tests::nemo`): on small
+made-up models, on the CPU's twins and on the GPU, a text of 1 to 2,060 positions with steps back and runs of every kind in it is parked, or
+written as files and written again as it grows and goes back, another text is run, and it is taken back. Its rows and
+states are then the same bytes, and from its end and from every place it can go back to, the logits behind the next seven tokens are
+those of a text that never left. Files are also read back by a load with another context and other experts in VRAM, and a read that
+fails in the middle leaves an empty text.
+
+**A chat of 63,767 tokens** (2026-12-26, the same engine at a context of 65,536, 21 GB of RAM for experts, on the PC of 32 GB with nothing
+else open: 25.9 GB free before the start, 3.9 GB once loaded). Its first 44,194 tokens were read in 111 s, kept as the engine
+stopped, and taken back by the next start in 0.33 s (1.02 GB). Grown to 63,767, it was parked in 0.30 to 0.42 s, in 1.69 GB: 1.31 of
+rows, the rest the places it can go back to. It came back from behind a chat of 4,167 tokens in 0.15 to 0.16 s, three times, and the same question asked
+again, or an earlier one after another had been asked in its place, had the same reply. The least free RAM was 2.1 GB, and the page file's use did not grow (`typeperf`, once a second: 3.3 to 3.4% throughout). So one chat of this length parks there, and two
+do not: with 2.3 GB free beside the first, the second's 1.69 would leave less than the 1.5 GB that a park leaves free, and the log then says that it is
+not parked. Taken in turn, two such chats need **Keep long chats ready**, or are read again.
+
+Not checked: two chats of that length in turn; a PC with less RAM free; Linux.
 
 ### Not checked
 

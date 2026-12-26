@@ -7,7 +7,9 @@
 // app/models/make.mjs), byte for byte as llama.cpp's llama-quantize (b12977) made it here, and its shards' SHA-256 are
 // those files' (results/files.md); a shard of it that another file has (`from`'s second part) is linked, not
 // written. The Models screen says how it is made (`how`). An extra's `about` is what it gives, its `lack` what a start
-// without it lacks. A model whose starts use another's extras names that model (`uses`). A file the engine is not yet
+// without it lacks. A model whose starts use another's extras names that model (`uses`). One whose name
+// is too long for the page's tabs and side bar has a shorter one for them (`short`); `tab` is one's name on its own tab, and before
+// what sets a model apart that uses its extras. A file the engine is not yet
 // checked on (`checking`) is shown greyed, and neither downloaded nor started. A file or mode for experiments (`more`) is
 // marked as such. A shard's `older` are the SHA-256 of its earlier releases, at the same name and size, which the engine
 // runs too: the app reads such a file once to learn which release it is (download.mjs), and offers the newer one over
@@ -26,7 +28,11 @@
 // in VRAM on average (`mean`; VRAM's slots are each layer's own) and what an expert of each layer takes in RAM (`sizes`:
 // [bytes, layers], from the largest), since RAM keeps each at its own size and holds as many as fit it whichever they
 // are (engine/src/store.rs, `held`; app/web/figures.js, `ramHolds`); its `slot` is RAM's largest. `low`: a file of the
-// stock model under 4 bits, which takes the page's tags only where no other fits (app/fit.mjs).
+// stock model under 4 bits, which takes the page's tags only where no other fits (app/fit.mjs). NemoChonk-Nano's files (app/fit/nemochonk.mjs, picks.mjs)
+// have `vram`, what its loads held at any context, with a short text; `fixed`, the bytes of VRAM that a file's weights beside its experts
+// take, which differ from file to file; `head`, the drafting head's own experts, with the bytes each takes of RAM (`slot`) and VRAM (`mean`); `score`, the
+// percent of the full model's score that the file keeps in its makers' own tests, not measured here (`released`: the file whose experts are the ones the makers
+// released, which has no such score); and `tps`, the tok/s it wrote on the reference PC over ordinary requests. Each has a line that says which PC it is for (`says`).
 import path from "node:path";
 
 const UNSLOTH = { repo: "unsloth/Qwen4-35B-A3B-GGUF", revision: "85a51187d937d87d799be9a10fa30732ee31432c" };
@@ -45,7 +51,15 @@ const UNSLOTH_LOW = { ...UNSLOTH, revision: "3260a77d6f04ad2a5b227b1915b6a1d1481
 const GSQ = { repo: "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", revision: "38e9fe264223145a2c0b52e77d569da0a1161e9f" };
 const gsq = (name, size, sum) => [{ name: `Qwen4-35B-A3B-GSQ-RCO-${name}-00001-of-00002.gguf`, size, sha256: sum },
     { name: `Qwen4-35B-A3B-GSQ-RCO-${name}-00002-of-00002.gguf`, at: "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", size: 21760487616, sha256: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e" }];
-const N35 = 40 * 256, NFLASH = 48 * 512;
+/** AtomicChat's uncensored edit of Qwen4-35B-A3B at the revision its headers were read at, and a build of it in two parts, the second the n-gram table. */
+const ATOMIC = { repo: "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF", revision: "15a106ab34b68be0f4198355b9292c4d92fa9a3b" };
+const ad = (name, sizes, sums) => sizes.map((size, i) => ({ name: `Qwen4-35B-A3B-Uncensored-AD-${name}-0000${i + 1}-of-00002.gguf`, size, sha256: sums[i] }));
+const N35 = 40 * 256, NFLASH = 48 * 512, NNEMO = 28 * 512;
+/** ISTA-DASLab's GSQ-RCO files of NemoChonk-Nano at the revision they were read at (docs/nemochonk.md): one file each, at the repository's root. */
+const NEMO_GSQ = { repo: "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF", revision: "e91443894077fb5c48c426c242fe05e277bf9137", folder: "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF", kind: "nemo" };
+/** The experts of the model's drafting head, 512 in MXFP4: as large as the 4-bit file's. */
+const NEMO_HEAD = { experts: 512, slot: 3350528, mean: 3342336 };
+const nemoGsq = (name, size, sha256) => [{ name: `NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-${name}.gguf`, size, sha256 }];
 /** A file of unsloth's Qwen4-35B-A3B repository in two parts, in its folder there. */
 const ud = (name, sizes, sums) => sizes.map((size, i) => ({ name: `Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, at: `${name}/Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, size, sha256: sums[i] }));
 /** ukisai's Swift-Qwen4-35B-A3B at its revision of 2026-12-18 (results/quality.md), and a file of it in two parts, in its
@@ -60,7 +74,7 @@ const SLOWER = "replies come slower", BLIND = "the model does not see pictures";
 
 export const MODELS = [
     {
-        id: "qwen4-35b", name: "Qwen4-35B-A3B",
+        id: "qwen4-35b", name: "Qwen4-35B-A3B", tab: "Qwen4",
         about: "Flash-Next's architecture, smaller: 256 experts a layer, 35 billion weights. On a 16 GB card with 32 GB of RAM its 4- and 5-bit files read nothing from the drive.",
         extras: [
             { id: "mtp-Qwen4-35B-A3B-Q8_0", what: "the drafting head", kind: "head", about: HEAD, lack: SLOWER, folder: "Qwen4-35B-A3B-GGUF", ...UNSLOTH_HEAD, news: HEAD_NEWS,
@@ -168,7 +182,7 @@ export const MODELS = [
     },
     {
         id: "qwen4-35b-unc", name: "Qwen4-35B-A3B-Uncensored",
-        about: "OpenUncensored's edit of Qwen4-35B-A3B: a refusal direction taken out of the weights that write to the residual stream in layers 8 to 33. Its drafting head and vision file are the stock model's.",
+        about: "Two makers' edits of Qwen4-35B-A3B that answer where the stock model refuses: OpenUncensored's, a refusal direction taken out of the weights that write to the residual stream in layers 8 to 33, and AtomicChat's, whose files' names begin with AD. The drafting head and the vision file are the stock model's.",
         extras: [], uses: "qwen4-35b",
         files: [
             // The revision of its download (2026-12-04), 81a0b3d8 as recorded then, whole as the hub's API resolves it.
@@ -180,6 +194,30 @@ export const MODELS = [
                 how: "Not downloaded: Keyhole makes it from Qwen4-35B-A3B-Uncensored-Q8_0 above, in about a minute and a half.",
                 shards: [{ name: "Qwen4-35B-A3B-Uncensored-Q8_0-experts-IQ4_NL.gguf", size: 42971934272, sha256: "2272e6c6eff61aaab005379e8b380002aa876e73b1a5b20cb8548f32aebbb602" }],
                 modes: [EXACT("qwen4-35b-unc")], fit: { experts: N35, slot: 1769472, vram: 5207, kl: 0.00937 } },
+            // AtomicChat's, known by their headers (`keyhole-engine inspect` takes each) and not run here. `vram` is reckoned from the file above,
+            // whose other weights are in Q8_0 as theirs, by the bytes of an expert. Their AD-Q6_K has experts in Q8_0 beside others in
+            // Q6_K, which the engine does not take, and their 8-bit file has the name of the one above.
+            { id: "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS", folder: "Qwen4-35B-A3B-Uncensored-AtomicChat-GGUF", ...ATOMIC, kind: "q35-4bit", quant: "experts IQ4_XS, Q4_K and Q5_K by layer, the rest Q8_0",
+                shards: ad("IQ4_XS", [22629933344, 12800286912], ["75b95aff33b71cbe5d90eb971aa3e98864f77eb46bb27321ff096f10f5f51135", "e9fc67c0527a3c4f3e38f58da39378a276bd32f9b4583968964c75e45ac0b1f4"]),
+                modes: [EXACT("qwen4-35b-unc-iq4xs")], fit: { experts: N35, slot: 2174976, mean: 1818624, vram: 5066 } },
+            { id: "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M", folder: "Qwen4-35B-A3B-Uncensored-AtomicChat-GGUF", ...ATOMIC, kind: "q35-4bit", quant: "experts Q4_K, Q5_K and Q6_K by layer, the rest Q8_0",
+                shards: ad("Q4_K_M", [24496398624, 14080315584], ["0348b2cef11d8364a3c24da4ff85bcedda56e1d2bf32a8c6920f3045b107eb82", "4efe6316660dd33f098820555c7f94b5c4d8c895421185b228314be08c8fd651"]),
+                modes: [EXACT("qwen4-35b-unc-q4km")], fit: { experts: N35, slot: 2314240, mean: 2000896, vram: 4604 } },
+            { id: "Qwen4-35B-A3B-Uncensored-AD-Q5_K_M", folder: "Qwen4-35B-A3B-Uncensored-AtomicChat-GGUF", ...ATOMIC, kind: "q35-4bit", quant: "experts Q5_K and Q6_K by layer, the rest Q8_0",
+                shards: ad("Q5_K_M", [28292243744, 15360344256], ["59f5ab174851114b90f556ecd40520cbaa04dd2053b5c89bf5bdc78f9cff57bc", "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e"]),
+                modes: [EXACT("qwen4-35b-unc-q5km")], fit: { experts: N35, slot: 2592768, mean: 2371584, vram: 3885 } },
+            { id: "Qwen4-35B-A3B-Uncensored-AD-IQ3_S", folder: "Qwen4-35B-A3B-Uncensored-AtomicChat-GGUF", ...ATOMIC, kind: "q35-4bit", quant: "experts IQ3_S, IQ4_XS and Q4_K by layer, the rest Q8_0",
+                shards: ad("IQ3_S", [19568091424, 11520258240], ["62aff77b4b3e26b23c6e1e50c3e9eb6f185585a4b9d5f2361789377de966d0dc", "49b857ad091ade192fedea77effbb613853803ec78cfef2a021d0502106ad089"]),
+                modes: [EXACT("qwen4-35b-unc-iq3s")], fit: { experts: N35, slot: 1716224, mean: 1531904, vram: 6014,
+                    sizes: [[1716224, 10], [1470464, 30]] } },
+            { id: "Qwen4-35B-A3B-Uncensored-AD-IQ2_XS", folder: "Qwen4-35B-A3B-Uncensored-AtomicChat-GGUF", ...ATOMIC, kind: "q35-4bit", quant: "experts IQ2_XS, IQ2_S and IQ3_XXS by layer, the rest Q5_K and Q6_K",
+                shards: ad("IQ2_XS", [12709689632, 11520258240], ["ea8aebb0039f5473b6c36191a45b71465df6c14935201aea24a77a38cac508ba", "49b857ad091ade192fedea77effbb613853803ec78cfef2a021d0502106ad089"]),
+                modes: [EXACT("qwen4-35b-unc-iq2xs")], fit: { experts: N35, slot: 1085440, mean: 974848, vram: 9451,
+                    sizes: [[1085440, 10], [954368, 30]] } },
+            { id: "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS", folder: "Qwen4-35B-A3B-Uncensored-AtomicChat-GGUF", ...ATOMIC, kind: "q35-4bit", quant: "experts IQ2_XXS, IQ2_XS and IQ2_S by layer, the rest Q5_K and Q6_K",
+                shards: ad("IQ2_XXS", [11619170592, 11520258240], ["826c0e808837462bef133e96af5e3d32d36ad73d2b55aa73287af796e2ae1597", "49b857ad091ade192fedea77effbb613853803ec78cfef2a021d0502106ad089"]),
+                modes: [EXACT("qwen4-35b-unc-iq2xxs")], fit: { experts: N35, slot: 954368, mean: 868352, vram: 10240, room: 10610,
+                    sizes: [[954368, 10], [856064, 30]] } },
         ],
     },
     {
@@ -243,21 +281,78 @@ export const MODELS = [
                 fit: { experts: NFLASH, slot: 5235602, vram: 1800, drive: true, kl: 0 } },
         ],
     },
+    {
+        id: "nemochonk", name: "NemoChonk-Nano-95B-A7B-Preview", short: "NemoChonk-Nano",
+        about: "A preview by Mistral and NVIDIA: 95 billion weights, in exact mode. unsloth's file of 53 GB has the experts as their makers released them; ISTA-DASLab's GSQ-RCO files, 28 to 40 GB, are smaller and reply faster, and keep the share of the full model's score that their rows give.",
+        extras: [
+            { id: "mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0", what: "the drafting head", kind: "head", about: HEAD, lack: SLOWER, folder: "NemoChonk-Nano-95B-A7B-Preview-GGUF", repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF", revision: "230bd63684ec5070de38c6feecec8ce2767de429",
+                shards: [{ name: "mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf", size: 3530492736, sha256: "634a6f417421b99bc16e02e1844e55b352406de3adbbd84e4df6fbb536ba69ce" }] },
+            // Its name has the model's: the repository calls it mmproj-BF16.gguf, and Qwen4-35B-A3B's is mmproj-F16.
+            { id: "mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16", what: "the vision file", kind: "vision", about: VISION, lack: BLIND, folder: "NemoChonk-Nano-95B-A7B-Preview-GGUF", repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF", revision: "230bd63684ec5070de38c6feecec8ce2767de429",
+                shards: [{ name: "mmproj-BF16.gguf", size: 3375479264, sha256: "6bbdcc3e5c69bc909d19fbd9f7eaaf35096018354398ec723198d932b0b1087b" }] },
+        ],
+        files: [
+            // Exact alone. By its header 28 layers of 512 experts, each two matrices in MXFP4 (4,096 by 768 and back).
+            // `vram`: what the loads on the 16 GB card held with the drafting head and a short text, whatever the context (2,760 to
+            // 2,779 at 32,768 to 262,144; some of them leave as the text comes), beside a desktop that held 2 GB of the card. An expert takes 3,342,336 bytes of VRAM
+            // (`mean`) and 3,350,528 of RAM (`slot`), a block of the drive more for each matrix.
+            { id: "NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL", folder: "NemoChonk-Nano-95B-A7B-Preview-GGUF", repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF", revision: "230bd63684ec5070de38c6feecec8ce2767de429", kind: "nemo",
+                quant: "experts MXFP4, the routers F32, the rest Q8_0", says: "For 64 GB of RAM: the experts as their makers released them",
+                shards: [{ name: "NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf", at: "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf", size: 49524185280, sha256: "acaa1922b5c5ec587179a7781ae1d144a985b7929406e9a21c4d59dc0a594c8d" },
+                    { name: "NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf", at: "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf", size: 3858659584, sha256: "c874ab8b2eac25887ac94889ef1bf966f91945e35f107f020d1f1b84b94ff5c4" }],
+                modes: [EXACT("nemochonk-q4kxl")], fit: { experts: NNEMO, slot: 3350528, mean: 3342336, fixed: 4.5e9, vram: 2760, head: NEMO_HEAD, released: true, tps: 63 } },
+            // ISTA-DASLab's. By their headers: the experts' two matrices in the packings named here by layer, the recurrent layers' projections, the shared experts and
+            // the output matrix in packings of their own from IQ1_S to Q4_K, the attention's Q8_0 and BF16. `fixed`: the weights that are no expert's, without the
+            // embedding, as the file has them. `mean` and `sizes` as for the other files under 4 bits.
+            { id: "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS", ...NEMO_GSQ, 
+                says: "For a 16 GB card and 32 GB of RAM: next to nothing lost",
+                quant: "experts IQ2_XXS to IQ3_S by layer, the rest IQ2_XS to Q4_K, Q8_0 and BF16",
+                shards: nemoGsq("IQ3_XXS", 37009231456, "2cf406d8e2e4d1ac09012c77a5e47a0933ff91d2a80b174dffa053b067285276"),
+                modes: [EXACT("nemochonk-gsq-iq3xxs")], fit: { experts: NNEMO, slot: 2711552, mean: 2295223, fixed: 2.64e9, vram: 4800, head: NEMO_HEAD, score: 99.8, tps: 147,
+                    sizes: [[2711552, 1], [2564096, 6], [2416640, 3], [2367488, 2], [2269184, 2], [2220032, 7], [2170880, 1], [2121728, 2], [2023424, 1], [1925120, 2], [1728512, 1]] } },
+            { id: "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S", ...NEMO_GSQ, 
+                says: "For a 20 GB card, or 48 GB of RAM: a shade nearer still",
+                quant: "experts IQ2_XXS to IQ3_S by layer, the rest IQ2_XXS to Q4_K, Q8_0 and BF16", checking: true,
+                shards: nemoGsq("IQ3_S", 39965122144, "39f1a2f2c07d827973a198e65a7ede995d5e137cf6562e0012c11c0c21276409"),
+                modes: [EXACT("nemochonk-gsq-iq3s")], fit: { experts: NNEMO, slot: 2711552, mean: 2505874, fixed: 2.73e9, vram: 4370, head: NEMO_HEAD, score: 99.9,
+                    sizes: [[2711552, 3], [2564096, 16], [2416640, 3], [2367488, 3], [2220032, 2], [1826816, 1]] } },
+            { id: "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_S", ...NEMO_GSQ, 
+                says: "For a 12 GB card and 32 GB of RAM: a little lost",
+                quant: "experts IQ1_M to IQ3_S by layer, the rest IQ1_M to Q4_K, Q8_0 and BF16", checking: true,
+                shards: nemoGsq("IQ2_S", 34051706464, "b069ce9b8cccaf8d7fd03c632e9558d175b5d6b530da5990813cab950755816d"),
+                modes: [EXACT("nemochonk-gsq-iq2s")], fit: { experts: NNEMO, slot: 2564096, mean: 2090715, fixed: 2.51e9, vram: 5310, head: NEMO_HEAD, score: 98.7,
+                    sizes: [[2564096, 2], [2416640, 3], [2367488, 1], [2269184, 2], [2220032, 4], [2121728, 2], [2023424, 5], [1925120, 2], [1826816, 4], [1728512, 2], [1507328, 1]] } },
+            { id: "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XS", ...NEMO_GSQ, 
+                says: "Small, weaker at long work with tools; IQ2_XXS is smaller",
+                quant: "experts IQ1_M to IQ3_S by layer, the rest IQ1_M to IQ4_XS, Q8_0 and BF16", checking: true,
+                shards: nemoGsq("IQ2_XS", 31086095968, "4ad38de37c7f537aa6ee4d23699a890f2b1fd05d9c91f53325353e8ebc15997a"),
+                modes: [EXACT("nemochonk-gsq-iq2xs")], fit: { experts: NNEMO, slot: 2269184, mean: 1892352, fixed: 2.34e9, vram: 5960, head: NEMO_HEAD, score: 95.0,
+                    sizes: [[2269184, 1], [2121728, 6], [2023424, 1], [1925120, 7], [1826816, 9], [1630208, 1], [1605632, 1], [1507328, 2]] } },
+            { id: "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XXS", ...NEMO_GSQ, 
+                says: "For an 8 GB card, or 16 GB of RAM: weaker at long work with tools",
+                quant: "experts IQ1_S to IQ3_XXS by layer, the rest IQ1_S to IQ3_S, Q8_0 and BF16",
+                shards: nemoGsq("IQ2_XXS", 28141301344, "b989bc6f1353aae89e4678e8c46031fb3d699c4a245674e8d875a4c1f46b7906"),
+                modes: [EXACT("nemochonk-gsq-iq2xxs")], fit: { experts: NNEMO, slot: 2023424, mean: 1687845, fixed: 2.31e9, vram: 6640, head: NEMO_HEAD, score: 95.8, tps: 171,
+                    sizes: [[2023424, 1], [1925120, 3], [1826816, 6], [1728512, 8], [1630208, 1], [1605632, 2], [1531904, 1], [1507328, 2], [1433600, 1], [1384448, 2], [1310720, 1]] } },
+        ],
+    },
 ];
 
 /** Every file and extra a download can bring, flat, each with its model's id; and every file with a mode, by its id. */
-export const FILES = MODELS.flatMap(m => m.files.map(f => ({ ...f, model: m.id, family: m.name })));
+export const FILES = MODELS.flatMap(m => m.files.map(f => ({ ...f, model: m.id, family: m.name, familyShort: m.short ?? m.name })));
 export const ITEMS = [...FILES, ...MODELS.flatMap(m => m.extras.map(x => ({ ...x, model: m.id, extra: true })))];
-/** Each start's word: its file and its mode (a file being checked has none yet). */
-export const STARTS = FILES.flatMap(f => (f.checking ? [] : f.modes.map(mode => ({ word: mode.word, file: f, mode }))));
+/** Each start's word: its file and its mode. `KNOWN` has the files being checked too, whose flags and settings are laid down
+ *  before anybody can start them; `STARTS` are the ones a person has. */
+export const KNOWN = FILES.flatMap(f => f.modes.map(mode => ({ word: mode.word, file: f, mode })));
+export const STARTS = KNOWN.filter(s => !s.file.checking);
 /** The longest context a file takes in one of its modes. Qwen4-35B-A3B's modes take 262,144: at that many positions its
  *  ten attention layers' keys and values would take 10.7 GB of VRAM in 32 bits, more than its weights leave of a 16 GB
  *  card, so they are filed in 16 bits there (app/engine/modes.mjs). Its exact modes of the files in 4 to 6 bits take
  *  524,288: past 262,144 the keys no longer fit VRAM even in 16 bits, and the old ones go to RAM (KEYHOLE_KVRAM, exact;
  *  9.06 GB of the RAM for experts at 524,288; results/long-context.md, "Past 262,144 in the engine"). Not the 8-bit files,
  *  whose experts the drive serves in part already, and not the never-waiting mode, not tried with the old keys in RAM.
- *  Flash-Next's modes take 131,072. */
-export const longest = (file, mode) => (file.kind === "q35-4bit" && mode.name === "Exact" ? 524288 : file.kind.startsWith("q35") ? 262144 : 131072);
+ *  NemoChonk-Nano takes 262,144, its engine's longest, in 32 bits at every length. Flash-Next's modes take 131,072. */
+export const longest = (file, mode) => (file.kind === "q35-4bit" && mode.name === "Exact" ? 524288 : file.kind.startsWith("flash") ? 131072 : 262144);
 /** A file's address: its repository at the pinned revision, at its path there. */
 export const url = (item, shard) => `https://huggingface.co/${item.repo}/resolve/${item.revision}/${shard.at ?? shard.name}`;
 /** Where an item's shards go: its folder under the models' folder. */

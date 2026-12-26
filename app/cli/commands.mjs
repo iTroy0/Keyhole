@@ -31,13 +31,14 @@ export const COMMANDS = [
         examples: ["keyhole-cli list"],
     },
     {
-        name: "pull", also: ["download", "install", "get", "add", "fetch"], takes: "NAME",
+        pc: true, name: "pull", also: ["download", "install", "get", "add", "fetch"], takes: "NAME",
         says: "downloads a file, with its drafting head and its vision file",
         help: ["Downloads a model file with what a start of it uses, its drafting head and its vision file, checks each by its SHA-256, and makes here what is made of them. What is here already is left as it is.",
+            "NAME is one of the list's; nemochonk alone brings the file of NemoChonk-Nano that suits this PC's VRAM and RAM.",
             "Ctrl+C stops it; the next pull goes on from what came. Where the network drops, it goes on by itself once the network is back.",
             "Behind a proxy it goes by the one that HTTPS_PROXY names, as update does."],
         flags: { "--quiet": QUIET, "--json": "what it does as one JSON object a line on standard output (docs/other-tools.md)", "--models": MODELS },
-        examples: ["keyhole-cli pull qwen4-35b-iq4xs", "keyhole-cli pull qwen4-35b-iq4xs --models \"D:\\My models\""],
+        examples: ["keyhole-cli pull qwen4-35b-iq4xs", "keyhole-cli pull nemochonk", "keyhole-cli pull qwen4-35b-iq4xs --models \"D:\\My models\""],
     },
     {
         pc: true, name: "serve", also: ["run", "start", "up"], takes: "[NAME]",

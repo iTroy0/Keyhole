@@ -116,7 +116,8 @@ async function attach(files) {
         const bitmap = await createImageBitmap(picture).catch(() => null);
         if (!bitmap) { page.hint = `Not added: ${picture.name || "a picture"} is of a kind this window cannot read.`; continue; }
         const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
-        const canvas = el("canvas", { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
+        const side = n => Math.max(1, Math.round(n * scale)); // a strip a pixel wide stays one
+        const canvas = el("canvas", { width: side(bitmap.width), height: side(bitmap.height) });
         canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
         pending.push({ media_type: "image/png", data: canvas.toDataURL("image/png").split(",")[1] });
         added++;

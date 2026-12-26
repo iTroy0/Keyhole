@@ -11,7 +11,7 @@ As of 2026-12-11, checked against the engine's code (`engine/src/qwen4_vision.rs
 `engine/src/qwen4/picture.rs`) and the launchers (`chat.sh`, `app/engine/modes.mjs`, `app/settings.mjs`); the table
 after this section gives each section's standing.
 
-- **Which models and modes.** Both models the engine runs see still pictures, each through its own vision part:
+- **Which models and modes.** Both Qwen models the engine runs see still pictures (NemoChonk-Nano too, by another encoder: [nemochonk.md](nemochonk.md#13-pictures)), each through its own vision part:
   Flash-Next's `mmproj-Qwen3.8-Flash-Next-Q8_0.gguf` (Q8_0, its `ffn_down` F16) and Qwen4-35B-A3B's `mmproj-F16.gguf`
   (every matrix F16, rows of 2,048; [section 14](#14-f16-matrices-as-stored-and-qwen4-35b-a3bs-vision-part-2026-12-04)),
   which serves its uncensored copy too. Every launcher word of either model gives the engine `--vision FILE` where the
@@ -27,7 +27,7 @@ after this section gives each section's standing.
   cannot be read, and every picture where the server has no vision part, is a line of text: a request is not refused
   for a picture. Video is not taken ([section 7](#7-video-what-differs) is read, not built).
 - **Its size** ([section 2](#2-from-a-file-to-pixels); `target_size`): tokens of 32 x 32 pixels, at least 8 and at
-  most 1,024 unless `serve --picture-tokens N` (`PICTURE_TOKENS`; llama.cpp's cap is 4,096): a 1920 x 1080 screenshot
+  most 1,024 unless `serve --picture-tokens N` (`Kind::cap` in `vision.rs`; llama.cpp's cap is 4,096): a 1920 x 1080 screenshot
   becomes 1344 x 768, 1,008 tokens. It stands in the prompt as `<|vision_start|>`, an `<|image_pad|>` a token,
   `<|vision_end|>`, and its tokens count as the prompt's in `usage`, in the limits and in the refusals.
 - **The encoder** (`qwen4_vision.rs`, [sections 3 to 5](#3-patches-their-embedding-and-their-place)): the 27 blocks,
@@ -466,7 +466,7 @@ of this section proposed, and where it was built otherwise:
   the context keeps of a prompt compares a picture by that hash. Without `--vision` a picture
   is a line of text, as is one that cannot be read. `count_tokens` decodes the picture for
   its size (not only its header).
-- **The cap is 1,024 tokens** (`server::PICTURE_TOKENS`; llama.cpp's is 4,096): a 1920 x 1080
+- **The cap is 1,024 tokens** (`vision.rs`, `Kind::cap`; llama.cpp's is 4,096): a 1920 x 1080
   screenshot becomes 1344 x 768, 42 x 24 = 1,008 tokens. Measured in the server at that size,
   beside the loaded model (context 4,096, 24 GB of RAM, one run each): the encoder takes 0.40
   to 0.46 GB of VRAM for a second (15.40 GB in use before and 15.86 at the most, which is the

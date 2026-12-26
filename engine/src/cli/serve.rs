@@ -1,8 +1,10 @@
-//! `serve`: the HTTP server (server.rs) on Qwen3.8-Flash-Next or Qwen4-35B-A3B.
+//! `serve`: the HTTP server (server.rs) on the model of a file (open.rs).
 
-use super::chat::{before_load, open_qwen, Loading};
+use super::chat::{before_load, Loading};
 use super::flags::{count, word};
+use super::open::{open_model, own_error, own_flags};
 use keyhole_engine::server::{self, Door, Server};
+use keyhole_engine::vision::Kind;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -12,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// [--shed-whole-tokens T] (main.rs's documentation), with `Loading`'s for the load.
 pub struct Serving {
     name: Option<String>,
-    vision: Option<(PathBuf, usize)>,
+    vision: Option<(PathBuf, Option<usize>)>, // and --picture-tokens, where it is given
     shed: Option<(usize, usize, usize)>, // the mark, the steps whole at most, the tokens they may hold
 }
 
@@ -23,7 +25,7 @@ impl Serving {
             Some(i) => Some(args.get(i + 1).filter(|n| !n.is_empty() && n.len() <= 200).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--name needs a name after it, of 200 characters at most"))?),
             None => None,
         };
-        let cap = count(args, "--picture-tokens", server::PICTURE_TOKENS, 1, u32::MAX as usize)?;
+        let cap = count(args, "--picture-tokens", 0, 1, u32::MAX as usize).map(|cap| (cap > 0).then_some(cap))?;
         let vision = word(args, "--vision", "a file (the model's vision part, mmproj-*.gguf)")?.map(|file| (PathBuf::from(file), cap));
         // A mark of 0 is none, as KEYHOLE_SHED=0 is for the launch scripts.
         let whole = count(args, "--shed-whole", server::WHOLE, 0, usize::MAX)?.max(1);
@@ -37,12 +39,13 @@ impl Serving {
 }
 
 /// The vision part's header against the model's, before the load (`Server::sees` checks it again after): a projector
-/// this encoder reads, rows as wide as the model's, and the model's picture token the vocabulary's `<|image_pad|>`.
+/// the engine reads, of the model's kind and with rows as wide, and of Qwen4 the model's picture token the vocabulary's
+/// `<|image_pad|>`.
 pub fn vision_fits(file: &Path, model: &Path, g: &keyhole_engine::gguf::Gguf) -> io::Result<()> {
-    let width = keyhole_engine::qwen4_vision::width(&keyhole_engine::qwen4_vision::header(file)?);
-    let d = g.tensors.get("token_embd.weight").map_or(0, |t| t.dims[0] as usize);
-    if width != d {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{}: its rows are {width} wide and the model's are {d}: the vision part of another model", file.display())));
+    let format = server::Format::of(g).map_err(|e| io::Error::other(format!("{}: {e}", model.display())))?;
+    let kind = format.sees_by(file, g.tensors.get("token_embd.weight").map_or(0, |t| t.dims[0] as usize))?;
+    if kind != Kind::Qwen {
+        return Ok(()); // its marks go by number, and the format's own check holds the vocabulary against them (`Format::check`)
     }
     let pad = g.tokens.iter().zip(&g.token_types).position(|(t, &k)| t == "<|image_pad|>" && (k == 3 || k == 4));
     let image = g.ints.get("qwen4exp.ple.image_token_id").map(|&n| n as usize);
@@ -63,9 +66,8 @@ pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ct
     }
     // Every flag, before the port is taken and anything is read: a wrong one ends the start at once.
     let args: Vec<String> = std::env::args().collect();
-    let serving = Serving::read(&args)?;
-    let mtp = keyhole_engine::qwen4::mtp::mode(&args)?.map_or("none", |m| m.word());
-    let loading = Loading::read(&args, model)?;
+    let flags = || -> io::Result<_> { Ok((Serving::read(&args)?, keyhole_engine::qwen4::mtp::mode(&args)?.map_or("none", |m| m.word()), Loading::read(&args, model)?)) };
+    let (serving, mtp, loading) = flags().map_err(|e| own_error(&args, model, e))?;
     // Before the model loads: a port in use fails at once, and /health says that it loads. 127.0.0.1 comes first in any
     // case: Windows gives a program every address of a port that another one holds on 127.0.0.1.
     let mut listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
@@ -74,7 +76,8 @@ pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ct
         listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
     }
     let door = Door::open(listener, key)?;
-    let g = keyhole_engine::sources::read_model(model)?;
+    let g = keyhole_engine::sources::read_model(model).map_err(|e| own_error(&args, model, e))?;
+    own_flags(&args, &g)?;
     keyhole_engine::sources::require_table(&g, model)?; // before the port's wait for a load that would stop
     let format = server::Format::of(&g).map_err(|e| io::Error::other(format!("{}: {e}", model.display())))?; // before the model loads too
     // And the tokenizer, the chat format's tokens, the warm-up trace and the vision part, from their headers.
@@ -83,7 +86,7 @@ pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ct
         vision_fits(file, model, &g)?;
     }
     let head = loading.head.0.as_ref().map(|h| h.0.clone());
-    let m = open_qwen(model, &trace, vram_gb, ram_gb, ctx, loading)?;
+    let m = open_model(model, &g, &trace, vram_gb, ram_gb, ctx, loading)?;
     let name = serving.name.unwrap_or_else(|| keyhole_engine::sources::display_name(model));
     let mut server = Server::new(m, &g, format, name);
     let file_name = |p: &Path| p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -91,7 +94,7 @@ pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ct
     server.files(vec![("file", file_name(model).as_str().into()), ("ple", ple), ("mtp", mtp.into())]);
     // --vision MMPROJ.gguf [--picture-tokens N]: the model sees the pictures of a request (server.rs `sees`).
     if let Some((file, cap)) = &serving.vision {
-        server.sees(file, *cap)?;
+        let cap = server.sees(file, *cap)?;
         println!("  pictures are seen: the vision part is read when the first one comes, and a picture is {cap} tokens at most");
     }
     // --shed MARK [--shed-whole K] [--shed-whole-tokens T]: stale parts of a conversation's history leave (server.rs
@@ -127,7 +130,7 @@ mod tests {
     #[test]
     fn serve_s_flags_are_checked_before_the_load() {
         let s = Serving::read(&args("serve m w --name own --vision v.gguf --picture-tokens 512 --shed 49152 --shed-whole 3")).unwrap();
-        assert_eq!((s.name.as_deref(), s.vision, s.shed), (Some("own"), Some((PathBuf::from("v.gguf"), 512)), Some((49152, 3, server::WHOLE_TOKENS))));
+        assert_eq!((s.name.as_deref(), s.vision, s.shed), (Some("own"), Some((PathBuf::from("v.gguf"), Some(512))), Some((49152, 3, server::WHOLE_TOKENS))));
         let s = Serving::read(&args("serve m w --shed 0")).unwrap();
         assert_eq!((s.name, s.vision, s.shed), (None, None, None));
         for (line, said) in [

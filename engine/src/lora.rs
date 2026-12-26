@@ -129,7 +129,7 @@ impl Adapter {
             if base == "token_embd.weight" || base == "per_layer_token_embd.weight" {
                 return Err(no(format!("names {base}, a table the CPU reads row by row from the model file: it is not merged")));
             }
-            let kquant = crate::kquants::Kq::of(w.typ).is_some();
+            let kquant = crate::kquants::Kq::read(w.typ).is_some();
             if !matches!(w.typ, gguf::Q8_0 | gguf::F32 | gguf::F16 | gguf::BF16) && !kquant {
                 return Err(no(format!("names {base}, which this model holds in {}: the adapter is merged into Q8_0, F32, F16 and BF16, and into the K-quants as Q8_0", gguf::type_name(w.typ))));
             }

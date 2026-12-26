@@ -42,9 +42,9 @@ import { ADVANCED, AUTO, CONTEXTS, OWN, SWITCHES, contexts, described, file as r
 
 /** The catalog as the page shows it: each model and its files, their packing, modes and flags, without the shards' hashes
  *  (`sums`: whether every shard has one, so that it can be checked). */
-const SHOWN = MODELS.map(m => ({ id: m.id, name: m.name, about: m.about, uses: m.uses ?? "",
+const SHOWN = MODELS.map(m => ({ id: m.id, name: m.name, short: m.short ?? "", tab: m.tab ?? "", about: m.about, uses: m.uses ?? "",
     extras: m.extras.map(x => ({ id: x.id, what: x.what, about: x.about ?? "", lack: x.lack ?? "", made: x.made ?? "", from: x.from ?? "", how: x.how ?? "", news: x.news ?? "", sums: x.shards.every(s => !!s.sha256) })),
-    files: m.files.map(f => ({ id: f.id, repo: f.repo ?? "", quant: f.quant, kind: f.kind, made: f.made ?? "", from: f.from ?? "", how: f.how ?? "", sums: f.shards.every(s => !!s.sha256), checking: !!f.checking, more: !!f.more, low: !!f.low, fit: f.fit ?? null,
+    files: m.files.map(f => ({ id: f.id, says: f.says ?? "", repo: f.repo ?? "", quant: f.quant, kind: f.kind, made: f.made ?? "", from: f.from ?? "", how: f.how ?? "", sums: f.shards.every(s => !!s.sha256), checking: !!f.checking, more: !!f.more, low: !!f.low, fit: f.fit ?? null,
         modes: f.modes.map(x => ({ word: x.word, name: x.name, more: !!x.more })) })) }));
 
 const refuse = (status, words) => Object.assign(new Error(words), { status });
@@ -644,7 +644,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     }
     const starting = () => ["starting", "waiting"].includes(phase);
     /** What the advice after a start is reckoned from: the settings, this PC, the start's file and its load. */
-    const adviceAt = () => ({ settings: settings.get(), pc, file: STARTS.find(s => s.word === ran?.mode)?.file, load });
+    const adviceAt = () => ({ settings: settings.get(), pc, file: STARTS.find(s => s.word === ran?.mode)?.file, context: ran?.context, load });
 
     // Stop: a start that waits for the rig stops waiting; an engine that runs is asked to stop, and ended if it does not
     // in time (app/engine/serve.mjs); the rig is freed once it is gone.

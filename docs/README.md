@@ -16,6 +16,7 @@ topic, each opening with what holds now.
 | [limits.md](limits.md) | What it cannot do, what was never tried, and what is known to be weak | how things are |
 | [negative-results.md](negative-results.md) | What was tried and did not pay, with numbers: read it before proposing an idea | record |
 | [qwen4exp.md](qwen4exp.md) | Qwen3.8-Flash-Next's architecture as the engine reads it | reference |
+| [nemochonk.md](nemochonk.md) | NemoChonk-Nano-95B-A7B: its formulas as the engine computes them, what exact means for it, where its weights lie, how it is checked, what it does not do | reference |
 | [qwen4-vision.md](qwen4-vision.md) | Pictures: the vision part and how its rows join the text | reference, long |
 | [qwen4-35b.md](qwen4-35b.md) | Qwen4-35B-A3B, Flash-Next's architecture smaller: its files, what differs, its chat format, its gate, its 4-bit-experts and uncensored files | reference |
 | [custom-models.md](custom-models.md) | Other people's files of the same models (fine-tunes): the n-gram table apart (`--ple`), packings repacked as they load, the drafting head chosen (`--mtp`), `engine inspect` | how things are |

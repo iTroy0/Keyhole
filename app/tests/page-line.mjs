@@ -154,6 +154,8 @@ try {
     for (let i = 0; fake.seen.length === sent && i < 100; i++) await sleep(50);
     fs.appendFileSync(storyLog, `now msg_${fake.seen.length}: reading 1526 of 2550 prompt tokens\n`);
     await line.until(`${WORD} === "Reading 1,526 tokens again…"`, "the count of what is read again");
+    fs.appendFileSync(storyLog, `now msg_${fake.seen.length}: read 600 of 1526 in 12.0 s\n`);
+    await line.until(`${WORD} === "Reading 1,526 tokens again, about 20 s left…"`, "how long the rest of it takes");
     assert.strictEqual(await line.run(`document.querySelector(".top-state .state").textContent`), "Making room");
     await looks("8-reading-again");
     reread.open();
@@ -197,6 +199,15 @@ try {
     assert.deepStrictEqual(await room.run(`[document.querySelector(".note.compact").open, /^[\\d,]+ of 4,096 tokens/.test(document.querySelector(".side .meter + .legend")?.textContent ?? ""), document.querySelector(".top-state .state").textContent, document.querySelector(".lamp").className]`), [true, true, "Making room", "lamp write"]);
     assert.deepStrictEqual(await room.run(contrast([".note.compact summary", ".note.compact .think-text"])), []);
     await room.shot("15-making-room-light");
+    // A conversation that the engine does not hold (it was started again) is read whole before its summary: the line says so,
+    // and about how long it takes, where it said "Summarising" for minutes.
+    assert.deepStrictEqual(await room.run(`(async () => {
+        const { page } = await import("/ui/page.js"), { drawLine } = await import("/ui/line.js"), t = page.state.turn, said = () => (drawLine(), ${WORD}), was = said();
+        Object.assign(t, { reading: 27373, left: 130 });
+        const reads = said();
+        delete t.reading; delete t.left;
+        return [was, reads];
+    })()`), ["Summarising the conversation…", "Reading 27,373 tokens to summarise them, about 2 minutes left…"]);
     await room.until(`document.querySelector(".note.compact:not(.busy)") && !document.querySelector(".btn.stop")`, "the room to be made and the turn to go on");
     assert.match(await room.run(`document.querySelector(".note.compact summary").textContent`), /^The earlier conversation was replaced by a summary: [\d,]+ tokens became [\d,]+ \(\d+ s to summarise/);
     assert.deepStrictEqual(await room.run(`[document.querySelector(".note.compact").open, /^answer \\d+$/.test([...document.querySelectorAll(".reply")].at(-1).textContent)]`), [false, true]); // folded, and the task went on by itself

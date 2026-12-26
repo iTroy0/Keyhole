@@ -1,7 +1,9 @@
 """References for the engine's text side of Qwen3.8-Flash-Next (`tokenizer.rs`, `qwen.rs`), from llama.cpp.
 
     python -I lab/qwenfixture.py letters [UNICODE-DATA.cpp]          # engine/src/tokenizer/letters.rs, to stdout
-    python -I lab/qwenfixture.py texts LLAMA-TOKENIZE.exe MODEL.gguf OUT.bin
+    python -I lab/qwenfixture.py tekken [UNICODE-DATA.cpp]           # engine/src/tokenizer/cats.rs, to stdout
+    python -I lab/qwenfixture.py texts LLAMA-TOKENIZE.exe MODEL.gguf OUT.bin [TEXTS.json]
+    python -I lab/qwenfixture.py nemo LLAMA-TOKENIZE.exe MODEL.gguf OUT_DIR
     python -I lab/qwenfixture.py prompts SERVER.exe MODEL.gguf TEMPLATE.gguf OUT_DIR [PORT]
     python -I lab/qwenfixture.py replies SERVER.exe MODEL.gguf TEMPLATE.gguf OUT_DIR [PORT]
     python -I lab/qwenfixture.py show MODEL.gguf FILE.bin ...            # a file of token sequences as text, to stdout
@@ -11,10 +13,18 @@ letters: the classes of characters the pre-tokenizer `qwen35` tells apart (lette
     tables of where they start and stop, from Python's Unicode data (15.0) and the one range Unicode 15.1 added
     (CJK Extension I), which is the version of llama.cpp's own table. Given llama.cpp's `src/unicode-data.cpp`,
     it also says at how many characters the two disagree (none, when this was written).
+tekken: the categories the pre-tokenizer `tekken-num3` tells apart (NemoChonk-Nano's), from the same data in the same way;
+    given llama.cpp's table, at how many characters the two disagree (none, when this was written).
 texts: a few hundred texts (code, prose in several scripts, whitespace, emoji, special tokens and the chat
     template's markers written in text) cut into tokens by llama.cpp's tool, as the engine's sequence files
     (u32 count, then per sequence u32 length and its tokens). Each must decode to its text again.
     `engine tokcheck MODEL.gguf OUT.bin` compares the engine's tokenizer with it.
+    With TEXTS.json (a list of objects, each with a `text`) those texts in their place, all in one run of the tool:
+    engine/fixtures/nemo-texts.bin is engine/fixtures/tekken-pieces.json's texts so, by NemoChonk-Nano's file.
+nemo: the requests of OUT_DIR/nemo-requests.json as the chat template of MODEL.gguf (NemoChonk-Nano's) renders them in
+    Jinja2: each one's text into its `prompt` there, and the tokens into OUT_DIR/nemo-requests.bin. The special tokens
+    that the template writes are tokens; all else is text, and what stands between two of them llama.cpp's tool cuts as
+    one. `engine servecheck MODEL.gguf nemo-requests.json nemo-requests.bin` compares the engine's.
 prompts: requests to /v1/chat/completions as llama.cpp's server renders them with the chat template of
     TEMPLATE.gguf (Flash-Next's own) and tokenizes them, into OUT_DIR as qwen-requests.json, qwen-requests.bin,
     qwen-prompts.txt; every request is also rendered by the template in Jinja2 (transformers' way), and the two
@@ -30,6 +40,7 @@ MODEL.gguf is Qwen3.8-27B: it has Flash-Next's vocabulary, merges and pre-tokeni
 (Flash-Next's first file alone it cannot). Its own chat template is another (Unsloth's), so the server is given
 Flash-Next's with --chat-template-file.
 """
+import base64
 import json
 import os
 import struct
@@ -72,27 +83,62 @@ def bounds(cls, k):
     return out
 
 
+def disagree(cls, unicode_data, of):
+    """Says at how many code points `cls` is not what llama.cpp's table (its `src/unicode-data.cpp`) gives: `of` a code
+    point's flags there (0x2 number, 0x4 letter, with 0x200 lower case, 0x400 upper case and 0x1000 title case, 0x10 mark)
+    and whether it is in the table's set of white space."""
+    import re
+    src = Path(unicode_data).read_text(encoding="utf-8")
+    body = src.split("unicode_ranges_flags = {", 1)[1].split("};", 1)[0]
+    space = {int(c, 16) for c in re.findall(r"0x([0-9A-Fa-f]+)", src.split("unicode_set_whitespace = {", 1)[1].split("};", 1)[0])}
+    pairs = [(int(a, 16), int(b, 16)) for a, b in re.findall(r"\{0x([0-9A-Fa-f]+), 0x([0-9A-Fa-f]+)\}", body)]
+    theirs = bytearray(N_CODEPOINTS)
+    for (s, f), (e, _) in zip(pairs, pairs[1:]):
+        for c in range(s, min(e, N_CODEPOINTS)):
+            theirs[c] = of(f, c in space)
+    print(f"// llama.cpp's table and this one disagree at {sum(a != b for a, b in zip(cls, theirs))} code points", file=sys.stderr)
+
+
+def table(name, typ, what, b, form):
+    rows = [", ".join(form(x) for x in b[i:i + 12]) for i in range(0, len(b), 12)]
+    return f"/// {what}\npub(super) const {name}: [{typ}; {len(b)}] = [\n" + "".join(f"    {r},\n" for r in rows) + "];\n"
+
+
+def code(x):
+    return f"0x{x:05X}"
+
+
+# Per general category the bit `tekken` writes: a number, a letter of upper case, of lower case, of no case, a mark, a
+# letter of title case. White space (the White_Space property) is SPACE.
+CATS = {"Nd": 1, "Nl": 1, "No": 1, "Lu": 2, "Ll": 4, "Lm": 8, "Lo": 8, "Mn": 16, "Mc": 16, "Me": 16, "Lt": 64}
+SPACE = 32
+WHITE_SPACE = {*range(0x9, 0xE), 0x20, 0x85, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000}
+
+
+def tekken(unicode_data=None):
+    cls = bytearray(CATS.get(unicodedata.category(chr(c)), 0) | (SPACE if c in WHITE_SPACE else 0) for c in range(N_CODEPOINTS))
+    for c in CJK_EXT_I:
+        cls[c] = CATS["Lo"]
+    if unicode_data:
+        letter = lambda f: 2 if f & 0x400 else 4 if f & 0x200 else 64 if f & 0x1000 else 8
+        disagree(cls, unicode_data, lambda f, space: (1 if f & 0x2 else 0) | (letter(f) if f & 0x4 else 0) | (16 if f & 0x10 else 0) | (SPACE if space else 0))
+    starts = [c for c in range(N_CODEPOINTS) if c == 0 or cls[c] != cls[c - 1]]
+    print("//! Categories of characters for the pre-tokenizer `tekken-num3`, in Unicode 15.1, the version of llama.cpp's table.\n"
+          "//! A character has the category of the last start at or below it.\n"
+          "//! Written by `python -I lab/qwenfixture.py tekken`.\n")
+    print(table("STARTS", "u32", "Where a run of characters of one category begins.", starts, code))
+    print(table("CATS", "u8", "The category of each run: a sum of the bits that `tekken.rs` names.", [cls[c] for c in starts], str), end="")
+
+
 def letters(unicode_data=None):
     cls = classes()
-    if unicode_data:  # llama.cpp's table: ranges of flags, 0x4 letter, 0x10 mark, 0x2 number
-        import re
-        src = Path(unicode_data).read_text(encoding="utf-8")
-        body = src.split("unicode_ranges_flags = {", 1)[1].split("};", 1)[0]
-        pairs = [(int(a, 16), int(b, 16)) for a, b in re.findall(r"\{0x([0-9A-Fa-f]+), 0x([0-9A-Fa-f]+)\}", body)]
-        theirs = bytearray(N_CODEPOINTS)
-        for (s, f), (e, _) in zip(pairs, pairs[1:]):
-            theirs[s:min(e, N_CODEPOINTS)] = bytes([1 if f & 0x14 else 2 if f & 0x2 else 0]) * (min(e, N_CODEPOINTS) - s)
-        print(f"// llama.cpp's table and this one disagree at {sum(a != b for a, b in zip(cls, theirs))} code points", file=sys.stderr)
-
-    def table(name, what, b):
-        rows = [", ".join(f"0x{x:05X}" for x in b[i:i + 12]) for i in range(0, len(b), 12)]
-        return f"/// {what}\npub(super) const {name}: [u32; {len(b)}] = [\n" + "".join(f"    {r},\n" for r in rows) + "];\n"
-
+    if unicode_data:
+        disagree(cls, unicode_data, lambda f, _: 1 if f & 0x14 else 2 if f & 0x2 else 0)
     print("//! Classes of characters for the pre-tokenizer `qwen35`, in Unicode 15.1, the version of llama.cpp's table.\n"
           "//! A character is of a class when an odd number of its table's entries are at or below it.\n"
           "//! Written by `python -I lab/qwenfixture.py letters`.\n")
-    print(table("LETTERS", "Letters and marks: \\p{L} and \\p{M}.", bounds(cls, 1)))
-    print(table("NUMBERS", "Numbers: \\p{N}.", bounds(cls, 2)), end="")
+    print(table("LETTERS", "u32", "Letters and marks: \\p{L} and \\p{M}.", bounds(cls, 1), code))
+    print(table("NUMBERS", "u32", "Numbers: \\p{N}.", bounds(cls, 2), code), end="")
 
 
 REPO = LAB.parent
@@ -232,7 +278,101 @@ def same(a, b):
     print(f"  chat template: {len(ta)} and {len(tb)} characters, " + ("the same" if ta == tb else f"first different at character {at}: {ta[at:at + 80]!r} against {tb[at:at + 80]!r}"))
 
 
-def texts(tool, model, out):
+def tokenized(tool, model, all_texts, special=True):
+    """Each text's tokens by llama.cpp's tool, in one run of it: the texts stand in one file with a control token between
+    them that none of them spells, by which the tool cuts what it reads before anything else. Without `special`, one run
+    a text, and a special token that a text spells is text."""
+    meta, _ = header(model, ("tokenizer.ggml.tokens", "tokenizer.ggml.token_type"))
+    joint = next(i for i, (t, kind) in enumerate(zip(meta["tokenizer.ggml.tokens"], meta["tokenizer.ggml.token_type"])) if kind == 3 and not any(t in text for text in all_texts))
+    word, decode = meta["tokenizer.ggml.tokens"][joint], decoder(model)
+    seqs = []
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "text.txt"
+        for text in [word.join(all_texts)] if special else all_texts:
+            f.write_bytes(text.encode("utf-8"))
+            printed = subprocess.run([str(Path(tool).resolve()), "-m", model, "-f", str(f), "--ids", "--no-bos", "--no-escape", "--log-disable", *([] if special else ["--no-parse-special"])],
+                                     capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
+            seqs.append([])
+            for t in json.loads([line for line in printed.splitlines() if line.startswith("[")][-1]):
+                if special and t == joint:
+                    seqs.append([])
+                else:
+                    seqs[-1].append(t)
+    for text, s in zip(all_texts, seqs, strict=True):
+        assert decode(s) == text.encode("utf-8"), f"llama.cpp's tokens do not decode to the text: {text[:80]!r}"
+    return seqs
+
+
+def nemo(tool, model, out_dir):
+    import jinja2
+
+    def refused(why):
+        raise ValueError(why)
+
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True)
+    env.globals["raise_exception"] = refused
+    env.filters["tojson"] = lambda v: json.dumps(v, ensure_ascii=False)
+    meta, _ = header(model, ("tokenizer.chat_template", "tokenizer.ggml.tokens", "tokenizer.ggml.token_type"))
+    source, marks = meta["tokenizer.chat_template"], {}
+    special = [(t, i) for i, (t, kind) in enumerate(zip(meta["tokenizer.ggml.tokens"], meta["tokenizer.ggml.token_type"])) if kind == 3]
+    special_ids = dict(special)
+    # Each special token that the template spells becomes a character for private use in it, by which it is told from a
+    # message that spells the same. The first two, which the template is handed, are written so too.
+    for k, (t, i) in enumerate(sorted(special, key=lambda s: -len(s[0]))):
+        if t in source or t in ("<s>", "</s>"):
+            source, marks[chr(0xE000 + k)] = source.replace(t, chr(0xE000 + k)), (t, i)
+    bos, eos = (next(c for c, (t, _) in marks.items() if t == name) for name in ("<s>", "</s>"))
+    template = env.from_string(source)
+
+    def arguments(text):
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+
+    path = Path(out_dir) / "nemo-requests.json"
+    bodies = json.loads(path.read_text(encoding="utf-8"))
+    runs = []  # per request its marks' numbers and the texts between them, in turn
+    for body in bodies:
+        messages = json.loads(json.dumps(body["messages"]))
+        for m in messages:
+            m["role"] = "system" if m["role"] == "developer" else m["role"]
+            for c in m.get("tool_calls") or []:
+                c["function"]["arguments"] = arguments(c["function"]["arguments"])
+        # The pictures of the conversation, in order: each one's tokens across and down, by its PNG's size. (Pictures this small are
+        # not shrunk, only rounded up to whole tokens of 28 x 28 pixels.)
+        shown = [base64.b64decode(p["image_url"]["url"].split(",")[1]) for m in messages if isinstance(m["content"], list) for p in m["content"] if p["type"] == "image_url"]
+        grids = iter([[-(-int.from_bytes(png[at:at + 4]) // 28) for at in (16, 20)] for png in shown])
+        kwargs = {k: body[k] for k in ("reasoning_effort", "response_format") if k in body}
+        text, run = template.render(messages=messages, tools=body.get("tools"), bos_token=bos, eos_token=eos, **kwargs), [""]
+        body["prompt"] = ""
+        for c in text:
+            put = [marks[c]] if c in marks else []
+            if put and put[0][0] == "[IMG]":  # the template writes one mark for the whole of a picture
+                nx, ny = next(grids)
+                put = [t for row in range(ny) for t in [put[0]] * nx + [(name, special_ids[name]) for name in ["[IMG_BREAK]" if row + 1 < ny else "[IMG_END]"]]]
+            for _, i in put:
+                run += [i, ""]
+            run[-1] += "" if put else c
+            body["prompt"] += "".join(t for t, _ in put) or c
+        assert next(grids, None) is None, "a picture that the template left out"
+        runs.append(run)
+    texts_of = sorted({t for run in runs for t in run if isinstance(t, str) and t})
+    spells = [t for t in texts_of if any(s in t for s, _ in special)]
+    plain = [t for t in texts_of if t not in spells]
+    tokens = dict(zip(plain + spells, tokenized(tool, model, plain) + tokenized(tool, model, spells, special=False))) | {"": []}
+    seqs = [[t for part in run for t in (tokens[part] if isinstance(part, str) else [part])] for run in runs]
+    path.write_text(json.dumps(bodies, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+    write_sequences(Path(out_dir) / "nemo-requests.bin", seqs)
+    print(f"{len(bodies)} requests -> {sum(map(len, seqs))} tokens; {len(plain)} texts between special tokens, and {len(spells)} that spell one, cut by llama.cpp")
+
+
+def texts(tool, model, out, given=None):
+    if given:
+        all_texts = [r["text"] for r in json.loads(Path(given).read_text(encoding="utf-8")) if r["text"]]
+        seqs = tokenized(tool, model, all_texts)
+        write_sequences(out, seqs)
+        return print(f"{len(all_texts)} texts of {given} -> {sum(map(len, seqs))} tokens in {out}; each decodes to its text")
     tool = str(Path(tool).resolve())  # Windows does not start a program from a relative path with forward slashes
     decode = decoder(model)
     all_texts = TEXTS + repo_chunks() + wiki_rows()
@@ -573,4 +713,4 @@ def replies(server, model, template_model, out, port="8099"):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    {"letters": letters, "texts": texts, "prompts": prompts, "replies": replies, "show": show, "same": same}[sys.argv[1]](*sys.argv[2:])
+    {"letters": letters, "tekken": tekken, "texts": texts, "nemo": nemo, "prompts": prompts, "replies": replies, "show": show, "same": same}[sys.argv[1]](*sys.argv[2:])

@@ -17,18 +17,18 @@
 //!
 //! A conversation with pictures parks as any other, with each picture's place and hash (`Slot::pictured`), so that a
 //! prompt that has another picture at the same place, whose tokens are the same, leaves it there (`until`). Not parked:
-//! any where the engine refuses (`Qwen4::park_refused`: the never-waiting mode); nothing is with --shed, whose edge is of
+//! any where the engine refuses (`Model::park_refused`: the never-waiting mode); nothing is with --shed, whose edge is of
 //! the conversation the context holds. With KEYHOLE_KVRAM a context past the positions its VRAM cache holds parks
-//! the cache's slots and the pools' blocks too (qwen4/park.rs). Each parked conversation takes its keys and values in the process's pageable RAM (fitted on the
+//! the cache's slots and the pools' blocks too (qwen4/park.rs). Each parked conversation takes its keys and values in the process's pageable RAM (of Qwen4-35B-A3B, fitted on the
 //! parks of a served session with the head, results/long-context.md: some 50 KB a position with 32-bit keys and 30 with
-//! KEYHOLE_KV16, beside some 0.4 GB); all of them together at most KEYHOLE_PARK_GB
+//! KEYHOLE_KV16, beside some 0.4 GB; of NemoChonk-Nano 20.5 KB a position, beside 32 MB for each place it can go back to); all of them together at most KEYHOLE_PARK_GB
 //! (8), and a park leaves MARGIN of RAM free, the oldest parked leaving first where it would not (`room`);
 //! where even that is not enough the context is not parked, which the log says.
 
 use super::pictures::until;
 use super::repeats::Turn;
 use super::*;
-use crate::qwen4::Parked;
+use crate::model::Parked;
 
 /// A conversation parked: its tokens, turns and pictures as the context held them, and the engine's copy of it.
 pub(super) struct Slot {
@@ -47,8 +47,11 @@ impl Slot {
     }
 }
 
-/// How many conversations stay parked at most: KEYHOLE_PARK=N; 0 (the default), none.
+/// How many conversations stay parked at most: KEYHOLE_PARK=N; 0 (the default), none. In the tests two, for the models that park.
 pub(super) fn slots() -> usize {
+    if cfg!(test) {
+        return 2;
+    }
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| std::env::var("KEYHOLE_PARK").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
@@ -61,11 +64,11 @@ pub(super) fn cap() -> u64 {
 
 /// The physical RAM a park must leave free beside what it takes: past it Windows pages the engine's own
 /// store, and a 32 GB PC serving the 35B had 0.4 to 0.6 GB available at its lowest without parking.
-pub(super) const MARGIN: u64 = 1_500_000_000;
+pub(super) const MARGIN: u64 = if cfg!(test) { 0 } else { 1_500_000_000 };
 
-/// The physical RAM available now (GlobalMemoryStatusEx), or None where it cannot be asked.
+/// The PC's physical RAM as Windows counts it, all of it and what is available now (GlobalMemoryStatusEx).
 #[cfg(windows)]
-pub(super) fn available() -> Option<u64> {
+fn physical() -> Option<[u64; 2]> {
     #[repr(C)]
     struct Status {
         length: u32,
@@ -83,15 +86,41 @@ pub(super) fn available() -> Option<u64> {
     }
     let mut status: Status = unsafe { std::mem::zeroed() };
     status.length = std::mem::size_of::<Status>() as u32;
-    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.avail_phys)
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some([status.total_phys, status.avail_phys])
+}
+/// The physical RAM available now, or None where it cannot be asked.
+#[cfg(windows)]
+pub(crate) fn available() -> Option<u64> {
+    physical().map(|[_, available]| available)
+}
+/// The bytes of RAM that the BIOS set aside for an integrated GPU, which the system does not count as the PC's: what is installed less what
+/// Windows counts. That is a little more, for the hardware keeps some 100 MB of any PC. 0 where it cannot be asked.
+#[cfg(windows)]
+pub(crate) fn set_aside() -> u64 {
+    extern "system" {
+        fn GetPhysicallyInstalledSystemMemory(kb: *mut u64) -> i32;
+    }
+    let mut kb = 0u64;
+    let known = unsafe { GetPhysicallyInstalledSystemMemory(&mut kb) } != 0;
+    physical().filter(|_| known).map_or(0, |[total, _]| (kb << 10).saturating_sub(total))
+}
+/// The same on Linux, by the count of amdgpu's driver; for a PC whose only GPU is the integrated one.
+#[cfg(target_os = "linux")]
+pub(crate) fn set_aside() -> u64 {
+    let of = |device: std::fs::DirEntry| std::fs::read_to_string(device.path().join("mem_info_vram_total")).ok()?.trim().parse::<u64>().ok();
+    std::fs::read_dir("/sys/bus/pci/devices").map_or(0, |all| all.flatten().filter_map(of).max().unwrap_or(0))
+}
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(crate) fn set_aside() -> u64 {
+    0
 }
 /// The same on Linux, /proc/meminfo's MemAvailable.
 #[cfg(target_os = "linux")]
-pub(super) fn available() -> Option<u64> {
+pub(crate) fn available() -> Option<u64> {
     std::fs::read_to_string("/proc/meminfo").ok().and_then(|m| m.lines().find_map(|l| l.strip_prefix("MemAvailable:")).and_then(|v| v.split_whitespace().next()).and_then(|v| v.parse::<u64>().ok())).map(|kb| kb * 1024)
 }
 #[cfg(not(any(windows, target_os = "linux")))]
-pub(super) fn available() -> Option<u64> {
+pub(crate) fn available() -> Option<u64> {
     None
 }
 
@@ -132,7 +161,7 @@ pub(super) fn best(parked: &[(usize, usize)], live: usize) -> Option<usize> {
 
 /// Why parking is off for a whole server, or None: no slots asked for (`slots`), --shed (its edge is of
 /// the conversation the context holds, and a parked one would come back with another's), or the engine's
-/// own refusal (`Qwen4::park_refused`). Said once in the log where slots were asked for.
+/// own refusal (`Model::park_refused`). Said once in the log where slots were asked for.
 pub(super) fn off(slots: usize, shed: bool, engine: Option<&'static str>) -> Option<String> {
     match (slots, shed, engine) {
         (0, _, _) => Some("KEYHOLE_PARK is not set".into()),
@@ -181,7 +210,7 @@ impl Server {
             return Ok(None);
         }
         let kept = self.kept(prompt, marks);
-        let why = (self.m.pos != self.held.len()).then_some("the engine is not where the context's tokens end");
+        let why = (self.m.pos() != self.held.len()).then_some("the engine is not where the context's tokens end");
         let listed: Vec<(usize, usize)> = self.parked.iter().enumerate().map(|(i, s)| (i, s.begins(prompt, marks))).collect();
         let Plan { back, park, not_parked } = plan(&listed, self.held.len(), kept, self.m.goes_on_from(kept), why);
         let mut said = vec![];
@@ -239,7 +268,6 @@ impl Server {
                 Err(e) => said.push(format!("a parked conversation of {len} tokens let go, not taken back: {e}")),
             }
         }
-        self.m.gpu().wait();
         Ok(Some(format!("{} in {:.3} s", said.join("; "), t0.elapsed().as_secs_f64())))
     }
 

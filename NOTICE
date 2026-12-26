@@ -25,6 +25,9 @@ engine/fixtures/qwen-ref-prose-tokens.bin and .json hold, as 46 tokens, the open
 article on the Eiffel Tower, text of Wikipedia's contributors: under Wikipedia's Creative Commons
 Attribution-ShareAlike license as well, not under the Apache License.
 
+engine/fixtures/nemo-prose-tokens.bin holds, as 64 tokens, the opening of Wikipedia's article on the
+Olmec colossal heads, text of Wikipedia's contributors: under the same license as the one before.
+
 ====================================================================================================
 Code written after llama.cpp's: the MIT License
 ====================================================================================================
@@ -41,6 +44,8 @@ functions step for step, or hold its declarations, and are covered by llama.cpp'
 - engine/src/tokenizer.rs: the pre-tokenizer `qwen35`, after llama.cpp's
   `unicode_regex_split_custom_qwen35`, and the alternatives of the pre-tokenizer `gpt-4o`, as
   llama.cpp's src/llama-vocab.cpp gives them.
+- engine/src/tokenizer/tekken.rs: the pre-tokenizer `tekken-num3`, after the regular expressions that
+  llama.cpp's src/llama-vocab.cpp gives for it.
 - lab/qwen4_lossy.py: `q4_0`, `q8_0` and `iq4nl_blocks`, after llama.cpp's `quantize_row_q4_0_ref`,
   `quantize_row_q8_0_ref` and `quantize_row_iq4_nl_impl`; lab/qwen4_finer.py's `scales` does the
   same search for a block's scale.
@@ -130,8 +135,8 @@ PERFORMANCE OF THIS SOFTWARE.
 Unicode data: the Unicode License V3
 ====================================================================================================
 
-engine/src/tokenizer/letters.rs holds tables of character classes generated from Python's Unicode
-data (Unicode 15.0) and one range that Unicode 15.1 added. The Unicode License V3, from
+engine/src/tokenizer/letters.rs and cats.rs hold tables of character classes generated from Python's
+Unicode data (Unicode 15.0) and one range that Unicode 15.1 added. The Unicode License V3, from
 https://www.unicode.org/license.txt:
 
 UNICODE LICENSE V3
@@ -184,6 +189,9 @@ Written for this project, or measured by it, under the Apache License with the r
   Qwen3.8-Flash-Next picked while it read WikiText-2's text, and qwen4-35b-warm-wiki-1200.bin which
   experts Qwen4-35B-A3B picked on it: expert numbers only, no tokens and
   no text.
+- engine/fixtures/nemo-warm-1200.bin holds expert numbers only too. They follow how often each expert of
+  NemoChonk-Nano was used while Unsloth took its statistics, as the file imatrix_unsloth.gguf_file of
+  unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF counts it (lab/nemocheck.py, `warm`).
 - engine/fixtures/qwen-code-prompt.bin holds the tokens of the first 4,200 bytes of an earlier
   engine/src/tiers.rs: this project's own text.
 - engine/fixtures/qwen-ref-code-tokens.bin and .json hold the 55 tokens of the short code prompt the
@@ -192,7 +200,9 @@ Written for this project, or measured by it, under the Apache License with the r
 - engine/fixtures/qwen-requests.* and
   qwen-prompts.txt hold conversations and requests written for this project, as the model's own chat
   templates render them through llama.cpp. The templates' own text comes from the model files, under
-  the models' licenses below. engine/fixtures/qwen-replies.json holds short replies that
+  the models' licenses below. engine/fixtures/nemo-requests.* hold conversations written for this
+  project, as NemoChonk-Nano's own chat template renders them, and engine/fixtures/tekken-pieces.json and
+  nemo-texts.bin texts written for this project. engine/fixtures/qwen-replies.json holds short replies that
   Qwen3.8-27B wrote to such requests.
 - results/archive/baselines/ holds counts and speeds of llama.cpp runs, no text. results/archive/traces/ holds
   which experts gpt-oss (a model the engine ran before) picked (numbers and weights) on the lab's chat prompts and on WikiText-2,
@@ -229,10 +239,17 @@ license on the model's page before you use the model.
   The DFlash 2 draft model for it, by Inco AI (incoai/Qwen3.8-Flash-Next-DFlash2): apache-2.0.
   Qwen4-35B-A3B, by the Qwen Team (Alibaba Group): Qwen/Qwen4-35B-A3B, apache-2.0. The GGUF files
     used are Unsloth's (unsloth/Qwen4-35B-A3B-GGUF): apache-2.0. Both as their cards state (read
-    2026-12-05).
+    2026-12-05). ISTA-DASLab's smaller ones (ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF): apache-2.0, as their
+    card states (read 2026-12-20).
   Qwen4-35B-A3B-Uncensored, by OpenUncensored (OpenUncensored/Qwen4-35B-A3B-Uncensored, and the GGUF
     file used, OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF), an edit of Qwen4-35B-A3B: apache-2.0
-    on both cards (read 2026-12-05).
+    on both cards (read 2026-12-05). AtomicChat's edit of the same model
+    (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF): apache-2.0, as its card states (read 2026-12-26).
+  NemoChonk-Nano-95B-A7B-Preview, by Mistral AI and NVIDIA (mistralai/NemoChonk-Nano-95B-A7B-Preview), under
+    the license its files name mistral-5-ecosystem-open-weight-license, an MIT License with a condition by
+    revenue: https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/main/LICENSE.md. The GGUF
+    files used are Unsloth's (unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF), whose header names the same license,
+    and ISTA-DASLab's (ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF), whose card does (read 2026-12-26).
   A LoRA adapter for Qwen3.8-Flash-Next (nazeshinjite/Qwen3.8-Flash-Next-Abliterated-LoRA, the file
     HUIHUI-V2-Qwen3.8-Flash-Next-LoRA-F32.gguf), used to check KEYHOLE_LORA and not needed to run the
     engine: license tag "other" (qwen-community-1.0), as the card downloaded with the file states

@@ -310,6 +310,9 @@ pub enum Act {
     Wait(vk::Event),
     /// The GPU's clock into a place of the pool once all before is done; the pool's places emptied first where given (`Gpu::stamp`).
     Stamp(vk::QueryPool, u32, Option<u32>),
+    /// The GPU's clock around the next kernel or copy, into two places of the pool from this one on: when it may begin, behind its
+    /// barrier, and once it and all before it are done.
+    Timed(vk::QueryPool, u32),
     /// The pool's places into their room in RAM (`Gpu::copy_stamps`): the pool, the places, the room, its event.
     Stamps(vk::QueryPool, u32, vk::Buffer, vk::Event),
 }
@@ -329,6 +332,7 @@ enum Raw {
     Tell(vk::Event),
     Wait(vk::Event),
     Stamp(vk::QueryPool, u32, Option<u32>),
+    Begun(vk::QueryPool, u32),
     Results(vk::QueryPool, u32, vk::Buffer),
 }
 
@@ -385,6 +389,7 @@ unsafe fn give(raw: &ash::Device, commands: vk::CommandBuffer, list: &[Raw], pla
                 }
                 raw.cmd_write_timestamp(commands, vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool, place);
             }
+            Raw::Begun(pool, place) => raw.cmd_write_timestamp(commands, vk::PipelineStageFlags::TOP_OF_PIPE, pool, place),
             Raw::Results(pool, count, room) => raw.cmd_copy_query_pool_results(commands, pool, 0, count, room, 0, 8, vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT),
         }
     }
@@ -556,6 +561,7 @@ impl Gpu {
         }
         let mut now = (vk::Pipeline::null(), vk::PipelineLayout::null(), vk::DescriptorSet::null());
         let host = vk::PipelineStageFlags::HOST;
+        let mut timed = None;
         for i in order {
             if let Some(u) = &uses[i] {
                 r.orders(if u.kernel.is_some() { KERNELS } else { COPIES }, &u.read, &u.written);
@@ -571,7 +577,9 @@ impl Gpu {
                     }
                     now = kernel;
                 }
+                r.list.extend(timed.map(|(pool, place)| Raw::Begun(pool, place)));
                 r.list.push(u.raw);
+                r.list.extend(timed.take().map(|(pool, place)| Raw::Stamp(pool, place + 1, None)));
                 continue;
             }
             match &acts[i] {
@@ -589,6 +597,7 @@ impl Gpu {
                 }
                 Act::Wait(event) => r.list.push(Raw::Wait(*event)),
                 Act::Stamp(pool, place, clear) => r.list.push(Raw::Stamp(*pool, *place, *clear)),
+                Act::Timed(pool, place) => timed = Some((*pool, *place)),
                 Act::Stamps(pool, count, room, event) => {
                     r.list.push(Raw::Results(*pool, *count, *room));
                     r.barrier((COPIES, vk::AccessFlags::TRANSFER_WRITE), (host, vk::AccessFlags::HOST_READ));

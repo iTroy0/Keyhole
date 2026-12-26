@@ -31,8 +31,9 @@ function shapes(sh, env = {}) {
 }
 
 /** The lines: `write` and `read` the two runs' lines read (`detail`), `others` other programs' VRAM before them in bytes
- *  (null where not read), `card` the GPU's bytes, `env` the start's variables, `verdict` the verdict's line. */
-export function where({ write = null, read = null, others = null, card = null, env = {}, verdict = "" }) {
+ *  (null where not read), `card` the GPU's bytes, `env` the start's variables, `verdict` the verdict's line, `nemo` a run of NemoChonk-Nano, whose load takes
+ *  no matrix units and has none of the kernels whose shapes the last lines tell. */
+export function where({ write = null, read = null, others = null, card = null, env = {}, verdict = "", nemo = false }) {
     const load = write?.load, out = [];
     out.push(token("Writing", write?.written));
     out.push(token(`Reading a tool's result in pieces of ${read?.prompt?.batch ?? 300}`, read?.prompt));
@@ -40,8 +41,8 @@ export function where({ write = null, read = null, others = null, card = null, e
     const vram = load?.used != null ? `the engine used ${two(load.used)} GB of a budget of ${two(load.budget)} GB at the load, ${load.vram.toLocaleString("en-US")} experts` : null;
     const theirs = others != null ? `other programs held ${one(others / GB)} GB before the runs` : "other programs' use not read";
     if (vram || others != null) out.push(`The GPU's memory${card ? ` (${Math.round(card / GIB)} GB)` : ""}: ${[vram, theirs].filter(Boolean).join("; ")}.`);
-    if (write) out.push(`The matrix units: ${units(write.units, env)}.`);
-    if (write?.shapes) out.push(`The kernels' shapes: ${shapes(write.shapes, env)}.`);
+    if (write && !nemo) out.push(`The matrix units: ${units(write.units, env)}.`);
+    if (write?.shapes && !nemo) out.push(`The kernels' shapes: ${shapes(write.shapes, env)}.`);
     if (verdict) out.push(`As the app reads these: ${verdict}`);
     return out.filter(Boolean);
 }

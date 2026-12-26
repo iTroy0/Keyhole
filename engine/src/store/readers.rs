@@ -1,11 +1,11 @@
-//! The reader threads: each with its own unbuffered handle on the file, taking reads from one line.
+//! The reader threads: each with its own unbuffered handle on every file, taking reads from one line.
 
 use super::copy::{carry_out, ns, Read};
 use crate::mxfp4::Format;
 use super::PAGE;
 use std::collections::VecDeque;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -25,10 +25,10 @@ pub(super) const WAITED: u64 = 4;
 pub(super) const BEHIND: u64 = 8;
 
 /// A finished read's slot, result, and when it was queued, taken by a thread and done, its kind,
-/// and the bytes of its matrix.
-type Report = (u32, io::Result<()>, [u64; 5]);
+/// the bytes of its matrix, and which one that is.
+type Report = (u32, io::Result<()>, [u64; 6]);
 
-/// Blocking reads at a queue depth: each thread has its own unbuffered handle, because
+/// Blocking reads at a queue depth: each thread has its own unbuffered handle on each file, because
 /// Windows serializes the reads made through one synchronous handle. Each finished read
 /// reports its slot.
 pub(super) struct Readers {
@@ -94,13 +94,13 @@ impl Line {
 pub(super) struct Page(pub(super) [u8; PAGE]);
 
 impl Readers {
-    pub(super) fn new(path: &Path, other: Option<&Path>, format: Format, t0: Instant) -> io::Result<Readers> {
+    pub(super) fn new(files: &[PathBuf], other: Option<&Path>, format: Format, t0: Instant) -> io::Result<Readers> {
         let line = Arc::new((Mutex::new(Line { waiting: VecDeque::new(), closed: false, held: false }), Condvar::new()));
         let (report, done) = channel();
         let drive = Arc::new(Mutex::new(Drive::default()));
         let open = |path: &Path| super::open_unbuffered(path);
         for _ in 0..READERS {
-            let file = open(path)?;
+            let files = files.iter().map(|path| open(path)).collect::<io::Result<Vec<_>>>()?;
             let other = other.map(open).transpose()?; // KEYHOLE_MIX's other file
             let (line, report, drive) = (line.clone(), report.clone(), drive.clone());
             let (mut own, mut narrow) = (vec![], vec![]); // where a read that is converted lands first; one widened, before that
@@ -119,10 +119,10 @@ impl Readers {
                     }
                 };
                 let started = drive.lock().unwrap().take(t0);
-                let result = carry_out(&file, other.as_ref(), format, &job, &mut own, &mut narrow);
+                let result = carry_out(&files[job.file], other.as_ref(), format, &job, &mut own, &mut narrow);
                 let bytes = (job.need - job.skew) as u64;
                 let ended = drive.lock().unwrap().done(t0, if result.is_ok() { bytes } else { 0 });
-                if report.send((job.slot, result, [job.queued, started, ended, job.kind, bytes])).is_err() {
+                if report.send((job.slot, result, [job.queued, started, ended, job.kind, bytes, job.part as u64])).is_err() {
                     return;
                 }
             });
@@ -130,14 +130,14 @@ impl Readers {
         Ok(Readers { line, done, drive })
     }
 
-    /// Queues reads at the back of the line, or in their own order at the front.
-    pub(super) fn push(&self, reads: [Read; 3], front: bool) {
+    /// Queues an expert's reads, one for each matrix it has, at the back of the line, or in their own order at the front.
+    pub(super) fn push(&self, reads: [Option<Read>; 3], front: bool) {
         let (lock, wake) = &*self.line;
         let mut line = lock.lock().unwrap();
         if front {
-            reads.into_iter().rev().for_each(|r| line.waiting.push_front(Read { kind: FRONT, ..r }));
+            reads.into_iter().flatten().rev().for_each(|r| line.waiting.push_front(Read { kind: FRONT, ..r }));
         } else {
-            line.waiting.extend(reads);
+            line.waiting.extend(reads.into_iter().flatten());
         }
         drop(line);
         wake.notify_all();

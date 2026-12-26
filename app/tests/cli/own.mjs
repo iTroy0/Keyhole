@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { startFor, startOf } from "../../cli/plan.mjs";
 import { plan, served } from "../../engine/modes.mjs";
-import { FILES } from "../../models/catalog.mjs";
+import { LISTED } from "./list.mjs";
 import { launch, store } from "../../settings.mjs";
 
 export async function owns({ home, run, whole, until, lines, top, data, seen, port, folder }) {
@@ -23,11 +23,11 @@ export async function owns({ home, run, whole, until, lines, top, data, seen, po
     // 1. The list: they are apart from the catalog's, each with what a serve of it takes; in the table a line each, below it.
     let [code, out, err] = await whole(["list", "--json"]);
     const list = JSON.parse(out), row = (p, installed, family, max, ram_gb) => ({ name: p.name, family, path: p.model, installed, context: max, context_max: max, ram_gb });
-    assert.deepEqual([code, list.models.map(m => m.name)], [0, FILES.map(f => f.id)]);
+    assert.deepEqual([code, list.models.map(m => m.name)], [0, LISTED.map(f => f.id)]);
     assert.deepEqual(list.own, [row(fable, true, null, 262144, null), row(own[1], true, null, 262144, null), row(own[2], false, null, 262144, null), row(flash, true, "Qwen3.8-Flash-Next", 131072, 24), row(own[4], true, "Qwen4-35B-A3B", 262144, 16)]);
     [code, out] = await whole(["list"]);
     const said = out.trimEnd().split("\n"), at = said.indexOf(`The models' folder: ${folder}`);
-    assert.deepEqual([at, said.slice(at + 1, at + 3), said[at + 5]], [FILES.length + 1, ["", "Your own files, by their names in Keyhole's window (\"Use own model\"), which serve and tune take:"], `${"Gone".padEnd(Q5.length)}  ${gone} (not there now)`]);
+    assert.deepEqual([at, said.slice(at + 1, at + 3), said[at + 5]], [LISTED.length + 1, ["", "Your own files, by their names in Keyhole's window (\"Use own model\"), which serve and tune take:"], `${"Gone".padEnd(Q5.length)}  ${gone} (not there now)`]);
     [code, out] = await whole(["__complete", "1", "serve", "F"]);
     assert.equal(out, "Fable-5\ta file of your own\nFlash-Tune\ta file of your own\n");
     assert.ok(!(await whole(["__complete", "1", "pull", "F"]))[1]);

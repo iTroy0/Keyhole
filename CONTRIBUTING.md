@@ -40,8 +40,9 @@ most), and WHO is any name of yours, which keeps your place in the queue.
 ## The gates
 
 `node check.mjs gates` runs those of `engine/fixtures/gates.json`: each file of the models that is there, a token at a time, in
-runs of 8 and of 16 and as a batch, in one load (`verify ... --ways 1,8,16,46`), about 6 minutes for all of them on the reference PC. A
-change to the engine runs the quick ones with `node check.mjs`. By hand:
+runs of 8 and of 16 and as a batch, in one load (`verify ... --ways 1,8,16,46`). There are 40, 29 of the Qwen models and
+twelve of NemoChonk-Nano: 9 minutes together on the reference PC. A change to the engine runs the twelve quick ones with `node check.mjs`. A gate whose model or check
+file is not there is named and left out. By hand:
 
 `results/README.md` says how to read the records: the variables their commands use (`E`,
 `MFLASH`, `C` below), the gates with their hashes, how far a timing can be trusted, and that
@@ -62,6 +63,23 @@ python -I lab/qwen4.py model-check STATE $C/model-check-qwen.bin                
 python -I lab/qwen4.py run $MFLASH QA-TOKENS.json STATE-K8 SECONDS --top-k 8       # the sparse-attention gate's pass
 python -I lab/qwen4.py model-check STATE-K8 $C/qwen-engine/model-check-qa-k8.bin
 python -I lab/qwen4.py expert-check $MFLASH $C/expert-check-qwen.bin               # one expert's input and output
+```
+
+NemoChonk-Nano's check files come from its own reference, `lab/nemochonk.py`, which needs numpy alone. `MN` is the model's first part,
+`models/NemoChonk-Nano-95B-A7B-Preview-GGUF/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf`, and `MG`
+`models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO`, which the names of its smaller files begin with:
+
+```
+python -I lab/nemocheck.py tokens $F/nemo-prose-tokens.bin T46.bin 46                            # the first 46 of the fixture's 64 tokens
+python -I lab/nemochonk.py run $MN T46.bin STATE SECONDS --logits all --tensors all              # again until it says done
+python -I lab/nemochonk.py check STATE $C/nemo/check-46.bin                                      # 90,654,184 bytes
+python -I lab/nemochonk.py run $MN T46.bin STATE-K8 SECONDS --logits all --tensors all --top-k 8 # the gate of the attention's choice
+python -I lab/nemochonk.py check STATE-K8 $C/nemo/check-46-top8.bin                              # as many bytes
+python -I lab/nemochonk.py run $MG-IQ3_XXS.gguf T46.bin STATE-3 SECONDS --logits all --tensors all    # and with $MG-IQ2_XXS.gguf
+python -I lab/nemochonk.py check STATE-3 $C/nemo/check-gsq-iq3xxs.bin                              # and check-gsq-iq2xxs.bin
+$E vision $MNV $F/nemo-words-448x112.png $C/nemo/picture-rows.bin                                 # a picture's rows; MNV: the folder's mmproj-BF16.gguf
+python -I lab/nemochonk.py run $MN $F/nemo-picture-tokens.bin STATE-P SECONDS --logits all --tensors all --rows $C/nemo/picture-rows.bin --at 2
+python -I lab/nemochonk.py check STATE-P $C/nemo/check-picture.bin                               # 149,776,384 bytes
 ```
 
 A pass reads tens of GB and goes in pieces that resume (`lab/qwen4.py`); the 2,150-token pass of
@@ -100,7 +118,19 @@ it ([results/cards.md](results/cards.md#the-cpus-kernels-with-avx2-the-same-bits
 | Qwen4-35B-A3B, 46 tokens | `$E verify $MQ4 $C4/warm-wiki-300.bin $C4/model-check-prose.bin --vram-gb 9 --still`, and with `--batch 46` (`MQ4`, `C4`: `results/README.md`) | all 1,840 picks the same, KL about 1e-9, `e93550f604997915` (was `c01cb1a95f03ab1d`) |
 | unsloth's files of Qwen4-35B-A3B | `$E verify $MU4 $C4/warm-wiki-300.bin $CQ/q4km/model-check-prose.bin --vram-gb 9 --still`, and with `--batch 46`; the same for `$MU5` (`q5km`), `$MUX` (`iq4xs`) and the XL files (`q4kxl`, `q5kxl`, `q6kxl`) | all 1,840 picks the same, KL about 1e-9, `60a33d67c58763ac`, `bca5f6ec7b18dfa3`, `ccedd55e2892fec9`, `381635b3faf68f69`, `5cf04e8ebdc5db2d`, `0327825f23a1ce3d` |
 | The files with packings under 4 bits | the same command with `$R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf` and `$CQ/Q3_K/model-check-prose.bin` (`R`, and the other ten: `results/files.md`, "The files with packings under 4 bits"), and with `--batch 46` | all 1,840 picks the same, KL about 1e-9, each file its hash of that section's table: UD-Q3_K_XL `daf2f2585054ae49`, GSQ-RCO Q3_K `4adf4dfd6a50d748` (was `5173a54e56540389`, its fixed weights in Q8_0) |
+| NemoChonk-Nano, 46 tokens, nothing moving | `$E verify $MN $F/nemo-warm-1200.bin $C/nemo/check-46.bin --vram-gb 4 --ram-gb 4 --still --ways 1,8,16,46` | all 1,288 picks the same, KL 2.4e-12, `20b6a7219fc3935f` four times |
+| The same with more experts in VRAM, and moving | the same with `--vram-gb 7 --ram-gb 6 --ways 1`, without `--still` | the same hash |
+| Its attention's choice of positions (a budget of 8) | `$E verify $MN $F/nemo-warm-1200.bin $C/nemo/check-46-top8.bin --top-k 8 --vram-gb 4 --ram-gb 4 --still --ways 1,46` | all 1,288 picks the same, `0a210e0d63a0f8e4` twice |
+| Its smaller files, 46 tokens, nothing moving | `$E verify $MG-IQ3_XXS.gguf $F/nemo-warm-1200.bin $C/nemo/check-gsq-iq3xxs.bin --vram-gb 4 --ram-gb 6 --still --ways 1,4,46`; the same with `IQ2_XXS` and `check-gsq-iq2xxs.bin` | all 1,288 picks the same, KL 3.2e-12 and 4.3e-12, `968cf8e459cd6fd1` and `e97cb96c442ea183`, three times each |
+| IQ3_XXS with more experts in VRAM, and moving | the same with `--vram-gb 9 --ways 1`, without `--still` | the same hash |
+| IQ3_XXS, prompts of 90, 300, 1,100 and 2,500 tokens, each read whole and then cut in two, 16 tokens written behind each, with the drafting head (`MH`: its file, `mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf`) | `$E again $MG-IQ3_XXS.gguf $F/nemo-warm-1200.bin $F/nemo-long-16k.bin --ways 90,300,1100,2500 --times 2 --vram-gb 7 --ram-gb 12 --head $MH` | `each with its first one's bits`, `3a86b0484ba4c9e9`, whatever `--vram-gb` and `--ram-gb` are |
+| It goes back to a checkpoint | `$E back $MN $F/nemo-warm-1200.bin $F/nemo-prose-tokens.bin --vram-gb 4 --ram-gb 4 --still --at 40` | `the same bits at 24 of 24 rows`, four times |
+| A picture in the text: 76 tokens, 68 of them the marks of a picture that says "Seven red boxes ship on Tuesday at 4" | `$E verify $MN $F/nemo-warm-1200.bin $C/nemo/check-picture.bin --picture $C/nemo/picture-rows.bin --at 2 --vram-gb 4 --ram-gb 4 --still --ways 1,76` | all 2,128 picks the same, KL 3.9e-11 on average and 1.5e-9 at most, `210001050c4e6efc` twice |
+| Its picture encoder | `$E vision $MNV $F/nemo-strip-1700x200.png` | `rows hash to 10fa6e206fce041e` |
+| Its tokenizer | `$E tokcheck $MN $F/nemo-texts.bin` | 224 of 224 texts, as llama.cpp cuts them |
+| Its chat format | `$E servecheck $MN $F/nemo-requests.json $F/nemo-requests.bin` | 46 of 46 requests, as the file's own template renders them |
 | The lab's reference | `python -I lab/qwen4.py selfcheck` | its self-check passes |
+| The lab's reference of NemoChonk-Nano | `python -I lab/nemochonk.py selfcheck`, `python -I lab/nemocheck.py selfcheck` | `all right`, without the model |
 | Kernel rewrites | `engine/target/release/kbench.exe rewrites` | ends with "the same bits" |
 | The tools for Claude Code | `node app/tests/claude-tools.mjs` | `ok` |
 
@@ -116,7 +146,11 @@ and its fixed products take kernels of their own, on the card's matrix units or 
 of their own (`KEYHOLE_MMA_FROM=16` with `--long 1` puts the gates on them; `results/README.md` has the hashes).
 A new kernel that should agree with another needs the same. A hash pins only when the hot set is pinned
 (`--vram-gb`) and there is room for it; the engine says when a pin does not hold.
-`KEYHOLE_TIMES=1` prints where a token's time went, and `KEYHOLE_TRACE=FILE` every layer's hashes:
+NemoChonk-Nano's kernels go further: each sum has one order for every length of run and on both processors, so its hash does not
+need the hot set pinned ([docs/nemochonk.md](docs/nemochonk.md#8-what-exact-means-here)). A change to one of its kernels changes its twin in
+the same file with it, and the unit tests hold the two to the same bits; `$E lockstep` names the first step after which the GPU and the
+twins differ.
+`KEYHOLE_TIMES=1` prints where a token's time went, and `KEYHOLE_TRACE=FILE` every layer's hashes (the Qwen models'):
 `cmp` two such files to find the first layer where two runs part.
 
 **A mode that changes the output** is checked by its distance from exact on the same 250 tokens: an
@@ -153,7 +187,7 @@ an NVIDIA desktop card, a card of 8, 10 or 12 GB, an Intel card, and integrated 
 the processor's memory (Ryzen AI and the like), which no one has run yet.
 
 The quickest is one click: the app's Engine page, **Measure this PC**, measures the README's own test on your
-Qwen4-35B-A3B file (about a minute) and shows each number beside the reference PC's; **Share on GitHub** opens a new
+file of Qwen4-35B-A3B (about a minute) or NemoChonk-Nano (some minutes; no reference numbers yet) and shows each number beside the reference PC's; **Share on GitHub** opens a new
 issue with the report filled in, which you read and send (it holds your PC's parts and the numbers, no folder or name
 of yours). From a terminal in Keyhole's folder, `node app/bench.mjs` prints the same report. Beyond that:
 

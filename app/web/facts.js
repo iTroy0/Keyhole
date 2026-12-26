@@ -20,14 +20,14 @@ export function factValue(f) {
 export function engineState(state) {
     const s = state.status ?? {}, asking = state.chat.items.some(item => item.state === "asking");
     const room = state.chat.items.some(item => (item.kind === "compact" || item.kind === "shed") && item.state && item.state !== "done"); // a summary is being written, or the engine reads again after it or after its own shed
-    const what = !s.ready ? s.state ?? "Waiting for the engine" : asking ? "Waiting for your answer" : room ? "Making room" : s.state === "Reading" || s.state === "Writing" ? s.state : state.busy ? "Working" : "Ready";
-    const shape = s.ended ? "stop" : !s.ready ? "load" : asking ? "wait" : what === "Reading" ? "read" : what === "Ready" ? "ready" : "write";
+    const what = !s.ready ? s.state ?? "Waiting for the engine" : asking ? "Waiting for your answer" : room ? "Making room" : ["Reading", "Writing", "Looking at pictures"].includes(s.state) ? s.state : state.busy ? "Working" : "Ready";
+    const shape = s.ended ? "stop" : !s.ready ? "load" : asking ? "wait" : what === "Reading" || what === "Looking at pictures" ? "read" : what === "Ready" ? "ready" : "write";
     return { what, shape, now: s.now ?? "" };
 }
 
 const GIB = 2 ** 30;
-/** The model's experts in all: by the mode that runs (figures.js), else by the model the log names. */
-const expertsOf = state => (state.app?.catalog ?? []).flatMap(m => m.files).find(f => f.modes.some(x => x.word === state.app?.ran?.mode))?.fit?.experts ?? F.MODES[state.app?.ran?.mode]?.experts ?? (/^Qwen4-35B/.test(state.status?.model ?? "") ? 40 * 256 : F.EXPERTS);
+/** The model's experts in all: by the mode that runs (the catalog, figures.js), else by the model the log names. */
+const expertsOf = state => (state.app?.catalog ?? []).flatMap(m => m.files).find(f => f.modes.some(x => x.word === state.app?.ran?.mode))?.fit?.experts ?? F.MODES[state.app?.ran?.mode]?.experts ?? F.expertsOf(state.status?.model);
 
 /** The engine's memory as the panels draw it (ui/memory.js), in GB of 2^30 bytes as Windows' Task Manager counts them,
  *  so that the two agree. For VRAM and RAM each: the engine's part, the other programs' and the whole (the card's, this
@@ -77,7 +77,7 @@ export function facts(state, now = Date.now()) {
     const rows = Object.fromEntries((s.rows ?? []).map(([name, value]) => [name, value]));
     if (app ? !ran : !s.ready && !rows.Memory) return []; // nothing started yet, or (code.sh's chat window) nothing loaded yet
     const running = ["waiting", "starting", "loading", "ready"].includes(app?.phase);
-    const notes = kind => state.chat.items.filter(item => item.t === "note" && item.kind === kind).length;
+    const notes = kind => state.chat.items.filter(item => item.t === "note" && item.kind === kind && !item.failed).length;
     const up = running && app.phase !== "waiting" ? Math.round((now - app.since) / 1000) : 0;
     const many = (n, one, more) => `${number(n)} ${n === 1 ? one : more}`;
     const out = [];
@@ -89,8 +89,8 @@ export function facts(state, now = Date.now()) {
     if (up > 0) out.push({ name: "Running for", text: `${Math.floor(up / 60)} min ${up % 60} s` });
     const pct = Math.round((100 * (s.used ?? 0)) / s.room);
     out.push({ name: "Context held", text: s.room ? `${number(s.used ?? 0)} of ${number(s.room)} tokens (${pct}%)` : "not known yet" });
-    out.push(s.tiers ? { name: "Picks by tier", text: `VRAM ${s.tiers[0]}%, RAM ${s.tiers[1]}%, SSD ${s.tiers[2]}%`, tiers: s.tiers } : { name: "Picks by tier", text: "no reply written yet" });
-    out.push({ name: "Made room", text: `${many(notes("shed"), "shed", "sheds")}, ${many(notes("compact"), "summary", "summaries")}` });
+    out.push(s.tiers ? { name: "Picks by tier", text: `VRAM ${s.tiers[0]}%, RAM ${s.tiers[1]}%, SSD ${s.tiers[2]}%`, tiers: s.tiers } : { name: "Picks by tier", text: s.counts?.requests ? "told once the next message is sent" : "no reply written yet" }); // the engine writes a reply's picks before its next prompt
+    out.push({ name: "Made room", text: [!F.exactAlone(ran?.mode) && many(notes("shed"), "shed", "sheds"), many(notes("compact"), "summary", "summaries")].filter(Boolean).join(", ") }); // a model of exact mode alone has no shed
     if (rows["Last reply"]) out.push({ name: "Last reply", text: rows["Last reply"] });
     if (rows.Session) out.push({ name: "Session", text: rows.Session + (rows.Kept ? `; ${rows.Kept}` : "") });
     if (s.note) out.push({ name: "The log says", text: s.note, said: true });

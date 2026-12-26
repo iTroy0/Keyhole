@@ -266,8 +266,9 @@ if (process.argv[2] === "run") {
     console.log(`prompt, in batches of up to ${Math.min(batch, tokens)}: ${tokens} tokens in 1.4 s = ${(tokens / 1.4).toFixed(2)} tok/s`);
     console.log("  expert reads: VRAM 96.3%, RAM 3.5%, SSD 0.2%\n  ms per token: GPU and hand-offs 0.7, SSD 0.2, CPU experts 0.2\n  per token: 0.7 picks of experts read from the SSD, 0.18 waited for while on their way");
     console.log(`written: ${written} tokens in 12.0 s = ${(written / 12).toFixed(2)} tok/s`);
-    console.log("  expert reads: VRAM 96.1%, RAM 3.8%, SSD 0.1%\n  ms per token: GPU and hand-offs 3.0, SSD 0.3, CPU experts 0.6\n  per token: 0.3 picks of experts read from the SSD, 0.00 waited for while on their way");
-    if (flag("--head")) console.log(`  with the head: ${Math.round(written / 4.2)} passes, 4.20 tokens a pass; 10 drafts made, 8 kept`);
+    console.log(`  expert reads: VRAM 96.1%, RAM 3.8%, SSD 0.1%\n  ms per token: GPU and hand-offs 3.0, SSD ${process.env.FAKE_BENCH_DRIVE ? "5.5" : "0.3"}, CPU experts 0.6\n  per token: 0.3 picks of experts read from the SSD, 0.00 waited for while on their way`);
+    if (/NemoChonk/.test(args[0])) console.log(`  ${Math.round(written / 1.8)} passes, 1.80 tokens a pass; 10 drafts made, 8 kept; of these 2 copied from the context, 1 kept`);
+    else if (flag("--head")) console.log(`  with the head: ${Math.round(written / 4.2)} passes, 4.20 tokens a pass; 10 drafts made, 8 kept`);
     process.exit(0);
 }
 // `tune MODEL [--check | --forget] [--json] [flags]` (engine/src/cli/tune.rs): its JSON lines with --json (docs/other-tools.md),
@@ -288,7 +289,7 @@ if (process.argv[2] === "tune") {
     const write = entry => fs.writeFileSync(process.env.FAKE_TUNE, JSON.stringify({ ...t, entry }));
     const out = e => (json ? console.log(JSON.stringify(e)) : e.said && console.error(`tune: ${e.said}`));
     const fail = (message, stopped = false) => { if (json) out({ event: "error", message, stopped, exit_code: 1 }); else console.error(`Error: ${message}`); process.exit(1); };
-    if ((await headOf(model)).startsWith("flash")) fail(`${model}: a tune is of Qwen4-35B-A3B's files; Flash-Next takes its maker's shapes`);
+    if ((await headOf(model)).startsWith("flash")) fail(`${model}: a tune is of Qwen4-35B-A3B's files and NemoChonk-Nano's; this model takes the engine's own shapes`);
     if (args.includes("--forget")) {
         if (process.env.FAKE_TUNE) write(null);
         out({ event: "done", said: t.entry ? `this card's tune of ${name} is forgotten: the defaults run` : "this card had no tune of this model: nothing changed", state: "forgotten", exit_code: 0 });
@@ -341,10 +342,11 @@ if (process.argv[2] === "watch" && process.argv[3] === "--users") {
     process.exit(0);
 }
 // The engine's `gpu` (engine/src/cli/tools.rs): the GPU it would open, its memory and the CPU's path, for the look at this
-// PC (app/checks.mjs). FAKE_GPU: the JSON it prints in place of a 16 GB card's, with status 1 where it has an error.
+// PC (app/checks.mjs). FAKE_GPU: the JSON it prints in place of a 16 GB card's, with status 1 where it has an error. FAKE_GPU_MS: how long it takes.
 export const GPU = { name: "AMD Radeon RX 7900 GRE", bytes: 17163091968, budget: 16911433728, integrated: false, simd: "avx512" };
 if (process.argv[2] === "gpu") {
     const said = process.env.FAKE_GPU ? JSON.parse(process.env.FAKE_GPU) : GPU;
+    await sleep(+(process.env.FAKE_GPU_MS ?? 0));
     process.stdout.write(JSON.stringify(said) + "\n");
     process.exit(said.error ? 1 : 0);
 }

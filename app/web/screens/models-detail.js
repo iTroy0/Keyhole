@@ -5,7 +5,7 @@
 // an extra gives, how a file made on this PC is made, and what a file here shares with another.
 import { el, number } from "../ui/dom.js";
 import { gb, itemOf, tagsOf } from "./files.js";
-import { bar, distance, linkedOf, packing, partName, toFetch } from "./models-shared.js";
+import { bar, distance, linkedOf, packing, partName, scored, toFetch } from "./models-shared.js";
 
 /** Where a file's experts are on this PC, by app/fit.mjs's reckoning. */
 function fitBlock(entry, f) {
@@ -13,11 +13,12 @@ function fitBlock(entry, f) {
     const experts = entry.fit?.experts ?? 0, drive = f.fits ? 0 : f.drive, how = f.seen != null ? "at this PC's last start of this file" : "at a load, reckoned for this PC";
     const line = (what, says) => el("span", { class: "line" }, el("span", {}, what), el("span", { class: "num" }, says));
     return el("div", { class: "panel-fit" },
-        el("b", { class: f.fits ? "fit good" : "fit warm" }, f.fits ? "Fits this PC: no token reads the drive" : f.more > 0 ? `Needs ${f.more} GB more RAM to load` : `Uses ${f.ram} GB of RAM and reads ${drive} GB from the drive`),
+        el("b", { class: f.fits || f.nearly ? "fit good" : "fit warm" }, f.fits ? "Fits this PC: no token reads the drive" : f.nearly ? "Nearly fits this PC: a token seldom waits for the drive" : f.short > 0 ? (f.loadsAt ? `Loads on this card at a context of up to ${number(f.loadsAt)}` : `Needs ${f.short} GB more VRAM to load`) : f.more > 0 ? `Needs ${f.more} GB more RAM to load` : `Uses ${f.ram} GB of RAM and reads ${drive} GB from the drive`),
         f.loaded != null && experts > 0 && [line("Experts in VRAM", `${number(f.loaded)} of ${number(experts)}`), bar("bar-of", [f.loaded / experts, "in-vram"]),
             el("span", { class: "note" }, f.lacks != null && experts - f.lacks < f.loaded ? `${how}; ${number(experts - f.lacks)} once a context of ${number(f.full ?? f.context)} is full` : `${how}, and with the context full`)],
         line("RAM locked for experts", `${f.ram} of ${f.room} GB`), bar("bar-of", [f.ram / Math.max(f.room, f.ram), "in-ram"]),
-        drive > 0 && line("Drive", `${drive} GB, read as picked`));
+        f.held != null && f.held < 1 && !(f.short > 0) && !(f.more > 0) && line("Experts held at a load", `${Math.floor(100 * f.held)}%`),
+        drive > 0 && !(f.short > 0) && line("Drive", f.nearly ? `${drive} GB at a full context` : `${drive} GB, read as picked`));
 }
 
 /** `m`: the model. `entry`: its file or extra, from the catalog. `parts`: what models.js makes with its own state:
@@ -39,7 +40,9 @@ export function panel(app, m, entry, extra, parts) {
         el("dl", { class: "panel-facts" },
             fact("Size on disk", el("span", { class: "num" }, gb(item?.size ?? 0))),
             fetch && fact("To download", fetch),
-            !extra && (d && !d.own ? fact("From BF16", `KLD ${d.is.toFixed(4)}, its publisher's own (llama.cpp, WikiText-2)`)
+            !extra && scored(entry) && fact("Score kept", entry.fit.released ? "its experts are as the makers released them; the makers of the smaller files give none for it" : `${entry.fit.score.toFixed(1)}% of the full model's, by its makers' own tests; not measured by Keyhole`),
+            !extra && entry.fit?.head && entry.fit.tps && fact("Speed", `${entry.fit.tps} tok/s written on the reference PC (16 GB card, 32 GB of RAM)`),
+            !extra && !scored(entry) && (d && !d.own ? fact("From BF16", `KLD ${d.is.toFixed(4)}, its publisher's own (llama.cpp, WikiText-2)`)
                 : fact("From the 8-bit file", !d ? "not measured" : d.is === 0 ? "it is the 8-bit file" : `KL ${d.is.toFixed(4)} on a code reply`)),
             !extra && entry.quant && fact("Packing", el("span", { class: "file-quant" }, packing(entry.quant))),
             !extra && entry.modes?.length > 0 && fact(entry.modes.length === 1 ? "Start word" : "Start words", el("span", { class: "num" }, entry.modes.map(mode => mode.word).join(", "))),

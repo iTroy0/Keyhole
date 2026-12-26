@@ -309,6 +309,7 @@ pub fn name_of(kind: Kq) -> &'static str {
         Kq::Iq2s => "iq2s",
         Kq::Iq1s => "iq1s",
         Kq::Iq1m => "iq1m",
+        Kq::Mxfp4 => "mxfp4",
     }
 }
 
@@ -685,8 +686,9 @@ pub fn by_expert(kq: Kq, cols: usize, s: Reads) -> String {
     over(kq, cols, &s, bindings, &place, xb, |r, t| [format!("(first + {t}) * ROWS + {r}"), format!("{t} < n")])
 }
 
-/// Workgroups of `by_expert` in y and z for a matrix of `rows` rows (x: the columns).
+/// Workgroups of `by_expert` in y and z for a matrix of `rows` rows (x: the columns), whole workgroups of them.
 pub fn tiles(s: Reads, rows: usize) -> [u32; 2] {
+    assert!(rows % s.rows_a_group() == 0, "{s} for {rows} rows by expert: {} a workgroup", s.rows_a_group());
     [(rows / s.rows_a_group()) as u32, 1]
 }
 
@@ -899,6 +901,19 @@ mod tests {
         }
     }
 
+    /// The kernels by expert compute whole workgroups of rows: 768 rows in a shape of 512 a workgroup are refused, where
+    /// their grid left the last 256 out without a word.
+    #[test]
+    fn a_grid_by_expert_leaves_no_row_out() {
+        let of = |s: &str, rows: usize| (s.parse::<Reads>().unwrap(), rows);
+        for (s, rows) in [of("1x4x4", 768), of("1x8x4", 512), of("1x8x4", 4096)] {
+            assert_eq!(tiles(s, rows)[0] as usize * s.rows_a_group(), rows, "{s}");
+        }
+        let (s, rows) = of("1x8x4", 768);
+        assert!(std::panic::catch_unwind(|| tiles(s, rows)).is_err(), "{s} for {rows} rows");
+        assert!(std::panic::catch_unwind(|| kquant_many::tiles("4x2x256".parse().unwrap(), 768)).is_err());
+    }
+
     /// A dense product's every shape for a run that ends inside a workgroup's positions, of rows that end inside its
     /// rows: the step kernel's bits; and its rows into a part of a longer row.
     #[test]
@@ -906,7 +921,7 @@ mod tests {
         let Some(gpu) = Gpu::of_a_test() else { return };
         let (rows, count) = (1037usize, 21usize);
         let mut other: Vec<String> = vec![];
-        for (which, (kq, cols)) in [(Q5k, 2048usize), (Q6k, 256), (Iq4xs, 1024), (Q4k, 512), (Q6k, 2048)].into_iter().enumerate() {
+        for (which, (kq, cols)) in [(Q5k, 2048usize), (Q6k, 256), (Iq4xs, 1024), (Q4k, 512), (Q6k, 2048), (Mxfp4, 1024), (Mxfp4, 3072)].into_iter().enumerate() {
             let mut packed = vec![0; kk::vram_bytes(kq, rows, cols)];
             kk::pack(kq, &random_blocks(kq, rows * cols / 256, 40), &mut packed);
             let x: Vec<f32> = (0..count as u64).flat_map(|t| input(cols, 41 + t)).collect();
@@ -1004,7 +1019,7 @@ mod tests {
         let spans = [1usize, 8, 19, 5, 16, 3];
         let pairs: usize = spans.iter().sum();
         let mut other: Vec<String> = vec![];
-        for (which, (gk, down)) in [(Iq4xs, Q4k), (Q5k, Q6k), (Q4k, Iq4xs)].into_iter().enumerate() {
+        for (which, (gk, down)) in [(Iq4xs, Q4k), (Q5k, Q6k), (Q4k, Iq4xs), (Mxfp4, Mxfp4)].into_iter().enumerate() {
             let layout = kk::Layout::new(cols, ff, [gk, gk, down]);
             let mut layer = vec![0u8; spans.len() * layout.bytes()];
             for e in 0..spans.len() as u64 {

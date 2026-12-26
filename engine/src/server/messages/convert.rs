@@ -1,7 +1,6 @@
 //! A request of the Messages API as the conversation the server renders, and a reply as the API's blocks.
 
 use crate::json::{object, Json};
-use crate::qwen;
 use crate::server::conversation::{Call, Event, Message, Role, Tool};
 use crate::server::{call_id, format::Format, generate::Answer, request::{self, Own}, shed::{after, shorten, Rendered}, Api};
 use crate::tokenizer::Tokenizer;
@@ -27,8 +26,8 @@ fn add(to: &mut String, text: &str) {
     to.push_str(text);
 }
 
-/// The request's conversation and tools, as `qwen` takes them.
-pub(super) fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), String> {
+/// The request's conversation and tools, as `format` renders them.
+pub(super) fn conversation(body: &Json, format: Format) -> Result<(Vec<Message>, Vec<Tool>), String> {
     let message = |role, content: String| Message { role, content, reasoning: String::new(), calls: vec![], pictures: vec![] };
     let mut messages = vec![];
     let system = match body.get("system") {
@@ -106,7 +105,7 @@ pub(super) fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), Str
             messages.push(said);
         }
     }
-    request::ask_for_json(body, &mut messages)?;
+    request::ask_for_json(body, format, &mut messages)?;
     let mut tools = vec![];
     match body.get("tools") {
         None | Some(Json::Null) => {}
@@ -122,20 +121,18 @@ pub(super) fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), Str
     Ok((messages, tools))
 }
 
-/// Qwen's reasoning effort for a request (`qwen::render`'s): one of the template's words (`qwen::effort_in`), or None
-/// when `thinking` is disabled.
-pub(super) fn qwen_effort(body: &Json, template: qwen::Template) -> Result<Option<&'static str>, String> {
-    let e = qwen::effort_in(template, effort(body)?)?;
-    Ok(e.filter(|_| body.get("thinking").and_then(|t| t.get("type")).and_then(Json::str) != Some("disabled")))
+/// The reasoning effort for a request's prompt (`Format::render`): the word it gives, or `none` where `thinking` is disabled.
+pub(super) fn thinks(body: &Json) -> Result<Option<&str>, String> {
+    let word = effort(body)?;
+    Ok(if body.get("thinking").and_then(|t| t.get("type")).and_then(Json::str) == Some("disabled") { Some("none") } else { word })
 }
 
 /// The prompt of a Messages request in tokens, with the turns `own` gives, and the tools it declares. Its
 /// first `short` steps are in the short form (`shed::shorten`; 0: the conversation as it was sent).
 pub(in crate::server) fn prompt(tok: &Tokenizer, format: Format, body: &Json, own: Own, short: usize) -> Result<Rendered, String> {
-    let (mut messages, tools) = conversation(body)?;
+    let (mut messages, tools) = conversation(body, format)?;
     let mut cut = shorten(&mut messages, short);
-    let template = format.template();
-    let prompt = qwen::render(tok, template, &messages, &tools, qwen_effort(body, template)?, &mut after(own, short, &mut cut.at))?;
+    let prompt = format.render(tok, &messages, &tools, thinks(body)?, request::answer_format(body), &mut after(own, short, &mut cut.at))?;
     Ok((prompt, tools, cut))
 }
 

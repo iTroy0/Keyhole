@@ -12,10 +12,13 @@ use std::path::{Path, PathBuf};
 pub const F32: u32 = 0;
 pub const F16: u32 = 1;
 pub const Q4_0: u32 = 2;
+pub const Q4_1: u32 = 3;
+pub const Q5_0: u32 = 6;
 pub const Q5_1: u32 = 7;
 pub const Q8_0: u32 = 8;
 pub const IQ4_NL: u32 = 20;
 pub const BF16: u32 = 30;
+pub const MXFP4: u32 = 39;
 pub const Q4_K: u32 = crate::kquants::Q4_K;
 pub const Q5_K: u32 = crate::kquants::Q5_K;
 pub const Q6_K: u32 = crate::kquants::Q6_K;
@@ -31,6 +34,7 @@ pub const IQ2_S: u32 = crate::kquants::IQ2_S;
 pub const IQ1_S: u32 = crate::kquants::IQ1_S;
 pub const IQ1_M: u32 = crate::kquants::IQ1_M;
 
+#[derive(Clone)]
 pub struct Tensor {
     pub dims: Vec<u64>, // innermost first, as stored
     pub typ: u32,
@@ -79,7 +83,7 @@ const TYPES: [(u32, &str, u64, u64); 34] = [
 
 /// The types the engine reads, of the files it runs: their fixed weights, experts, drafting heads, vision parts
 /// and LoRA adapters.
-pub const READ: [u32; 21] = [F32, F16, BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K, IQ4_XS, Q2_K, Q3_K, Q2_0, IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, IQ1_S];
+pub const READ: [u32; 23] = [F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K, IQ4_XS, Q2_K, Q3_K, Q2_0, IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, IQ1_S];
 
 /// The weights of a block of ggml type `typ` and the bytes it takes, if ggml has the type.
 fn block(typ: u32) -> Option<(u64, u64)> {
@@ -100,9 +104,10 @@ impl Tensor {
     }
 }
 
+#[derive(Default)]
 pub struct Gguf {
-    pub ints: HashMap<String, u64>,       // every integer-valued setting
-    pub floats: HashMap<String, f64>,     // every float-valued setting
+    pub ints: HashMap<String, u64>,       // every integer-valued setting, and every boolean one as 0 or 1
+    pub floats: HashMap<String, f64>,     // every float-valued setting, and an array of up to LIST floats as NAME[0], NAME[1], ...
     pub strings: HashMap<String, String>, // every string-valued setting (general.architecture, tokenizer.ggml.pre, ...)
     pub arrays: HashMap<String, Vec<u64>>, // every array of integers but the token types
     pub tokens: Vec<String>,          // the vocabulary, as stored
@@ -229,7 +234,7 @@ impl Gguf {
         if t.typ == Q8_0 {
             return Ok(());
         }
-        let readable = matches!(t.typ, F32 | F16 | BF16) || crate::kquants::Kq::of(t.typ).is_some();
+        let readable = matches!(t.typ, F32 | F16 | BF16) || crate::kquants::Kq::read(t.typ).is_some();
         if !readable || t.dims.first().is_none_or(|&cols| cols % 32 != 0) {
             return Err(invalid(format!("{}: tensor {name} is {} {:?}, which the engine cannot repack in Q8_0 for its products", t.file.display(), type_name(t.typ), t.dims)));
         }
@@ -292,6 +297,8 @@ fn invalid(what: String) -> io::Error {
 /// 10 MB. The lengths a header states are held against this and against what is left of its file before
 /// anything is allocated for them.
 const HEADER: u64 = 128 << 20;
+/// The longest array of floats that is kept: a picture's three means, not a vocabulary's scores.
+const LIST: u64 = 8;
 
 /// A header being read: the file, and what is left of it and of HEADER.
 struct Header {
@@ -355,7 +362,7 @@ impl Header {
         Ok(match t {
             6 => Value::Float(f32::from_le_bytes(b[..4].try_into().unwrap()) as f64),
             12 => Value::Float(f64::from_le_bytes(b)),
-            7 => Value::Other,
+            7 => Value::Int((b[0] != 0) as u64),
             _ => Value::Int(u64::from_le_bytes(b)),
         })
     }
@@ -377,13 +384,19 @@ impl Header {
             }
             return Ok(Value::Strings(strings));
         }
-        let mut ints = vec![];
+        let (mut ints, mut floats) = (vec![], vec![]);
         for _ in 0..n {
-            if let Value::Int(v) = self.value(of, key)? {
-                ints.push(v);
+            match self.value(of, key)? {
+                Value::Int(v) => ints.push(v),
+                Value::Float(v) if n <= LIST => floats.push(v),
+                _ => {}
             }
         }
-        Ok(if matches!(of, 0..=5 | 10 | 11) { Value::Ints(ints) } else { Value::Other })
+        Ok(match of {
+            0..=5 | 10 | 11 => Value::Ints(ints),
+            6 | 12 => Value::Floats(floats),
+            _ => Value::Other,
+        })
     }
 }
 
@@ -414,6 +427,7 @@ enum Value {
     Str(String),
     Strings(Vec<String>),
     Ints(Vec<u64>), // an array of integers of any width
+    Floats(Vec<f64>), // an array of floats, empty where it has more than LIST
     Other,
 }
 
@@ -505,6 +519,7 @@ fn read_file(path: &Path) -> io::Result<Gguf> {
         match r.value(t, &key)? {
             Value::Int(v) => drop(ints.insert(key, v)),
             Value::Float(v) => drop(floats.insert(key, v)),
+            Value::Floats(v) => floats.extend(v.iter().enumerate().map(|(i, &v)| (format!("{key}[{i}]"), v))),
             Value::Str(v) => drop(strings.insert(key, v)),
             Value::Strings(v) if key == "tokenizer.ggml.tokens" => tokens = v,
             Value::Strings(v) if key == "tokenizer.ggml.merges" => merges = v,
@@ -631,6 +646,17 @@ mod tests {
         assert_eq!((x.dims.as_slice(), x.offset, x.bytes()), ([8, 2].as_slice(), bytes.len() as u64 - 64, 64));
     }
 
+    /// A boolean setting is a number, 0 or 1, and a list of numbers by block is a list whatever their width.
+    #[test]
+    fn booleans_and_lists_are_numbers() {
+        const BOOL: u32 = 7;
+        const I32: u32 = 5;
+        let list = [I32.to_le_bytes().as_slice(), &3u64.to_le_bytes(), &[4096i32, 0, 1].map(i32::to_le_bytes).concat()].concat();
+        let settings = [setting("a.on", BOOL, &[1]), setting("a.off", BOOL, &[0]), setting("a.by_block", ARRAY, &list)];
+        let g = read_bytes("booleans", &file(3, &settings, &[], 0)).unwrap();
+        assert_eq!((g.ints["a.on"], g.ints["a.off"], g.arrays["a.by_block"].as_slice()), (1, 0, [4096, 0, 1].as_slice()));
+    }
+
     /// A tensor stored with four dimensions, as llama.cpp writes every one since December 2026, has the shape it has in a
     /// file that stores its own alone: a model's check, its tune and its load hold the shapes against lists of one to three.
     #[test]
@@ -717,7 +743,7 @@ mod tests {
         let tensors = [entry("a.weight", &[256], 35, 0), entry("b.weight", &[32], Q8_0, 128), entry("c.weight", &[256], 34, 192)];
         let g = read_bytes("tq2", &file(3, &[], &tensors, 320)).unwrap();
         let said = g.readable().err().unwrap().to_string();
-        assert!(said.contains("tensor a.weight is TQ2_0 (and 1 more tensors") && said.contains("reads F32, F16, BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K, IQ4_XS, Q2_K, Q3_K, Q2_0, IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, IQ1_S"), "{said}");
+        assert!(said.contains("tensor a.weight is TQ2_0 (and 1 more tensors") && said.contains("reads F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K, IQ4_XS, Q2_K, Q3_K, Q2_0, IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, IQ1_S"), "{said}");
         let all = read_bytes("read-types", &file(3, &[], &[entry("b.weight", &[32, 4], Q8_0, 0), entry("k.weight", &[256], Q5_K, 160)], 352)).unwrap();
         assert!(all.readable().is_ok());
         // The store's own refusal, for a file whose experts are TQ2_0.
@@ -727,6 +753,35 @@ mod tests {
         std::fs::write(&path, file(3, &settings, &experts, 2 * 256 * 66)).unwrap();
         let said = crate::store::Store::open(&path, 1 << 30, None).err().unwrap().to_string();
         assert!(said.contains("blk.0.ffn_gate_exps.weight is TQ2_0"), "{said}");
+    }
+
+    /// A Qwen4 file with a tensor in MXFP4, which the K-quants' code computes (kquants.rs) and no Qwen4 file is read in, is
+    /// refused wherever the engine first meets the tensor: as a whole, by the experts' store (in the first layer or in a
+    /// later one), and where a fixed weight would be repacked in Q8_0; and a tune has no kernels for its experts.
+    #[test]
+    fn a_qwen4_file_in_mxfp4_is_refused() {
+        const MXFP4: u32 = crate::kquants::MXFP4;
+        assert!(!READ.contains(&MXFP4) && type_name(MXFP4) == "MXFP4");
+        assert_eq!((crate::kquants::Kq::of(MXFP4), crate::kquants::Kq::read(MXFP4)), (Some(crate::kquants::Kq::Mxfp4), None));
+        // Every other packing is read as before.
+        assert!(crate::kquants::Kq::ALL.into_iter().filter(|kq| kq.typ() != MXFP4).all(|kq| crate::kquants::Kq::read(kq.typ()) == Some(kq)));
+        let dir = std::env::temp_dir().join(format!("keyhole-gguf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, types, said_of) in [("mxfp4-first", [MXFP4, MXFP4], "blk.0.ffn_gate_exps.weight is MXFP4"), ("mxfp4-later", [IQ4_XS, MXFP4], "blk.1.ffn_gate_exps.weight is MXFP4")] {
+            let settings = [setting("general.architecture", STRING, &text("qwen4exp")), setting("qwen4exp.block_count", U32, &2u32.to_le_bytes()), setting("qwen4exp.expert_used_count", U32, &1u32.to_le_bytes()), setting("qwen4exp.embedding_length", U32, &256u32.to_le_bytes())];
+            let experts: Vec<Vec<u8>> = types.iter().enumerate().flat_map(|(l, &typ)| ["gate", "up", "down"].map(|part| entry(&format!("blk.{l}.ffn_{part}_exps.weight"), &[256, 256, 2], typ, 0))).collect();
+            let path = dir.join(format!("{name}.gguf"));
+            std::fs::write(&path, file(3, &settings, &experts, 2 * 256 * 136)).unwrap();
+            let g = read(&path).unwrap();
+            let said = g.readable().err().unwrap().to_string();
+            assert!(said.contains("_exps.weight is MXFP4 (and ") && said.contains("; the engine reads F32"), "{said}");
+            let said = crate::store::Store::open(&path, 1 << 30, None).err().unwrap().to_string();
+            assert!(said.contains(said_of), "{said}");
+            assert!(crate::tune::kinds_of(&g).is_empty(), "{name}");
+        }
+        let mut g = read_bytes("mxfp4-fixed", &file(3, &[], &[entry("blk.0.attn_q.weight", &[256, 2], MXFP4, 0)], 272)).unwrap();
+        let said = g.as_q8_0("blk.0.attn_q.weight").err().unwrap().to_string();
+        assert!(said.contains("tensor blk.0.attn_q.weight is MXFP4 [256, 2], which the engine cannot repack"), "{said}");
     }
 
     /// RAM that holds no more experts than a token uses a layer (`--ram-gb 0`) is an error that says so, where it was an

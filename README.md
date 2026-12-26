@@ -21,8 +21,9 @@
 
 Keyhole is an inference engine, written from scratch in Rust, for mixture-of-experts models bigger than the GPU. On a
 16 GB Radeon with 32 GB of RAM it writes **309 tok/s** on Qwen4-35B-A3B and runs the 125-billion-weight
-Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.6 and 9.7 times llama.cpp's writing speed on the same PC. Its
-app downloads the model, starts the engine and lets the model work in your folder.
+Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.6 and 9.7 times llama.cpp's writing speed on the same PC.
+NemoChonk-Nano, 95 billion weights and new, writes **147 tok/s** there. The app downloads the model, starts the engine
+and lets the model work in your folder.
 
 - **Exact.** In the gates every expert pick matches a 32-bit reference of the model, at a KL of about 1e-9; drafting
   never changes the most likely token, and a drawn reply keeps the model's own distribution
@@ -32,7 +33,8 @@ app downloads the model, starts the engine and lets the model work in your folde
 ## Benchmarks
 
 One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same files: Keyhole 0.1.26 answering a
-1,354-token code prompt (Flash-Next: 0.1.15), against llama.cpp b13358 on Vulkan at its best placement. Tokens a second:
+1,354-token code prompt (Flash-Next: 0.1.15), against llama.cpp b13358 on Vulkan at its best placement. NemoChonk-Nano is
+0.1.28's, over five ordinary requests, and was not run on llama.cpp. Tokens a second:
 
 | | Keyhole | llama.cpp | |
 |---|---:|---:|---:|
@@ -42,12 +44,14 @@ One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same
 | UD-Q6_K_XL (52 GB) | **224.9** | 34.3 | **6.5x** |
 | Reading a 100,000-token prompt, UD-IQ4_XS | **2,276** | 196.8 | **11.6x** |
 | Reading a tool's result, 150 to 300 tokens at a time, the four files | **953 to 1,511** | 139 to 442 | **2.9 to 7.0x** |
+| **NemoChonk-Nano-95B-A7B** (IQ3_XXS, 37 GB): writing | **147** | – | |
+| Reading a 6,500-token prompt | **1,352** | – | |
 | **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **52.3** | 5.4 | **9.7x** |
 | Writing, exact mode | **29.6** | 5.4 | **5.5x** |
 | Reading the prompt | **196 to 198** | 17.6 | **11x** |
 
 Every Keyhole number is exact output except Flash-Next's default mode ([Models](#models)). Commands, and other PCs such
-as an RX 7900 XTX with a Ryzen 9 7950X at 389.7 tok/s: [docs/benchmarks.md](docs/benchmarks.md). llama.cpp's runs:
+as an RX 7900 XTX with a Ryzen 9 7950X at 418.8 tok/s: [docs/benchmarks.md](docs/benchmarks.md). llama.cpp's runs:
 [results/vs-llamacpp.md](results/vs-llamacpp.md#keyhole-and-llamacpp-on-the-same-pc-the-same-files-and-the-same-prompt-2026-12-05-and-2026-12-16-keyhole-also-2026-12-08-to-2026-12-23).
 
 ## The app
@@ -93,7 +97,8 @@ WebKitGTK 4.1 (Ubuntu 24.04, Fedora 40, Debian 13 or newer) and updates itself f
 | **Qwen4-35B-A3B** | unsloth's UD-IQ4_XS, UD-Q4_K_M, UD-Q4_K_XL, UD-Q5_K_M, UD-Q5_K_XL and UD-Q6_K_XL (32 to 52 GB); the 8-bit Q8_0 (60 GB), and a file with 4-bit experts made from it |
 | **Qwen4-35B-A3B under 4 bits** | for a PC that holds no 4-bit file: unsloth's UD-Q3_K_XL, UD-Q2_K_XL and UD-IQ2_XXS (23 to 31 GB), and ISTA-DASLab's eight GSQ-RCO builds of 2.75 to 4.5 bits a weight (35 to 43 GB with their 8-bit n-gram table) |
 | **Swift-Qwen4-35B-A3B** | ukisai's fine-tune: the same six 4- to 6-bit files and an 8-bit one (32 to 60 GB) |
-| **Qwen4-35B-A3B-Uncensored** | an 8-bit download, and a file with 4-bit experts made from it |
+| **Qwen4-35B-A3B-Uncensored** | OpenUncensored's 8-bit download and a file with 4-bit experts made from it, and AtomicChat's AD files of 2 to 5 bits: IQ2_XXS, IQ2_XS, IQ3_S, IQ4_XS, Q4_K_M and Q5_K_M (23 to 44 GB) |
+| **NemoChonk-Nano-95B-A7B** | a preview by Mistral AI and NVIDIA with 95 billion weights: unsloth's UD-Q4_K_XL (53 GB) and ISTA-DASLab's five GSQ-RCO files of 2.25 to 3.25 bits a weight (28 to 40 GB), with its drafting head and vision file. IQ3_XXS (37 GB), the one for a 16 GB card and 32 GB of RAM, writes **147** tokens a second on the PC above. Read [its licence](docs/nemochonk.md#1-the-model-and-its-licence) first |
 | **Qwen3.8-Flash-Next** | IQ4_NL (102 GB), with its drafting head and vision file |
 
 **Exact** mode gives each file's own output. Flash-Next's default, **Never waiting**, keeps the same most likely token
@@ -115,11 +120,11 @@ Qwen4-35B-A3B uses 8 of 256 in each of its 40 layers. Keyhole keeps the ones use
   0.1.8's engine wrote at 251 tok/s with the head and 112 without.
 - **Long reads in bulk.** In a long prompt, each expert is computed once for all the positions that picked it.
 - **Kernels for these models**: hand-written Vulkan kernels for every step of a layer, and CPU kernels for IQ4_NL,
-  IQ4_XS, the K-quants and Q8_0 with the same bits on AVX-512 and AVX2.
+  IQ4_XS, MXFP4, the K-quants and Q8_0 with the same bits on AVX-512 and AVX2.
 
-Qwen3.8-Flash-Next (48 layers of 512 experts) adds a third place, the NVMe drive, for the experts neither VRAM nor RAM
-holds; its default mode stands in for those rather than wait. [docs/architecture.md](docs/architecture.md) follows a
-token through the code.
+Qwen3.8-Flash-Next (48 layers of 512 experts) and NemoChonk-Nano (28 of 512) add a third place, the NVMe drive, for the
+experts neither VRAM nor RAM holds. NemoChonk-Nano waits for each of them; Flash-Next's default mode stands in for some rather
+than wait. [docs/architecture.md](docs/architecture.md) follows a token through the code.
 
 ## Use it from
 
@@ -137,7 +142,7 @@ token through the code.
 - **A long context costs speed**; with a context set past 131,072 tokens Qwen4-35B-A3B keeps its keys in 16 bits, which
   moves its output a little.
 - **A near tie can fall differently** from one load to the next, with the experts VRAM holds.
-- **Flash-Next is as fast as the SSD**, and slower on a file that has aged there.
+- **Flash-Next and NemoChonk-Nano's 53 GB file are as fast as the SSD**, and slower on a file that has aged there.
 
 All of them: [docs/limits.md](docs/limits.md). What did not pay, with numbers:
 [docs/negative-results.md](docs/negative-results.md).

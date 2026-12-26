@@ -11,15 +11,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { KEYHOLE, fold } from "../common.mjs";
-import { STARTS } from "../models/catalog.mjs";
+import { KNOWN, STARTS } from "../models/catalog.mjs";
 
 /** The words, in the catalog's order (model, file, mode), each with what it is: the file's name, its mode and its
- *  packing, and its file and model for the page. */
-export const WORDS = STARTS.map(({ word, file, mode }) => ({ word, file: file.id, model: file.family, mode: mode.name, more: !!(mode.more || file.more),
+ *  packing, and its file and model for the page (`short`: the model's name for the side bar). */
+export const WORDS = STARTS.map(({ word, file, mode }) => ({ word, file: file.id, model: file.family, short: file.familyShort, mode: mode.name, more: !!(mode.more || file.more),
     text: `${file.id}, ${mode.name.toLowerCase()}: ${file.quant}` }));
 
 const FLASH = "Qwen3.8-Flash-Next-GGUF", Q35 = "Qwen4-35B-A3B-GGUF";
-/** The families a model file can be of, by the names `keyhole-engine inspect` gives them (engine/src/cli/inspect.rs):
+/** The families a file of one's own can be of, by the names `keyhole-engine inspect` gives them (engine/src/cli/inspect.rs):
  *  each one's warm-up (which experts 1,200 tokens of an article used: the cache's file where it is there, else its twin
  *  the repository carries) and the RAM a file of one's own of it locks for experts unless a setting names another (the
  *  catalog's 4- and 5-bit files' 16 GB, Flash-Next's 24). */
@@ -27,6 +27,8 @@ export const FAMILIES = {
     "Qwen4-35B-A3B": { warm: ["results/cache/qwen4-35b/warm-wiki-1200.bin", "engine/fixtures/qwen4-35b-warm-wiki-1200.bin"], ram: 16 },
     "Qwen3.8-Flash-Next": { warm: ["results/cache/qwen-engine/warm-wiki-1200.bin", "engine/fixtures/qwen-warm-wiki-1200.bin"], ram: 24 },
 };
+/** NemoChonk-Nano's warm-up: the experts its publisher's counts of use rank first, in the form of the two above. */
+const NEMO_WARM = "engine/fixtures/nemo-warm-1200.bin", NEMO = "NemoChonk-Nano-95B-A7B-Preview-GGUF";
 
 /** A start's word from a word, or from a file and a mode (its word, or its name: "Exact", "Never waiting"). */
 export function wordOf(choice) {
@@ -42,10 +44,11 @@ export function wordOf(choice) {
  *  would use and does not find, so that it starts without them; one switched off (KEYHOLE_HEAD=0, KEYHOLE_VISION=0) is
  *  not wanted, so in neither. `faster`: an extra made on this PC that this start would take in place of one it has (the
  *  drafting head's 4-bit copy, for the files with 4- and 5-bit experts). `exists(file)` says whether a file is there
- *  (keyhole-cli's pull asks it as if the files it brings first were there already). */
+ *  (keyhole-cli's pull asks it as if the files it brings first were there already). The word of a file that is still being
+ *  checked on the engine is planned too, though no start has it (the app and keyhole-cli take the words of STARTS alone). */
 export function plan(choice, env = {}, root = KEYHOLE, extra = [], exists = fs.existsSync) {
     if (choice?.own) return ownPlan(choice.own, env, root, extra);
-    const word = wordOf(choice), start = STARTS.find(s => s.word === word);
+    const word = wordOf(choice), start = KNOWN.find(s => s.word === word);
     if (!start) return { error: `${typeof choice === "string" ? choice : JSON.stringify(choice)} is not a start: ${WORDS.map(w => w.word).join(", ")}` };
     const { file } = start, exact = start.mode.name === "Exact";
     const at = p => (path.isAbsolute(p) ? p : path.join(root, p)), there = p => exists(at(p));
@@ -75,6 +78,14 @@ export function plan(choice, env = {}, root = KEYHOLE, extra = [], exists = fs.e
         if (file.kind === "flash-q8" && !there(path.join(models, file.folder, file.shards[1].name))) return { error: `qwen-q8 needs the model's 8-bit file, both parts, in ${path.join(models, FLASH)} (docs/setup.md)` };
         const warm = warmOf(...FAMILIES["Qwen3.8-Flash-Next"].warm);
         args = [model, warm, "--ctx", ctx, "--ram-gb", ram(24), ...fast, ...sees(path.join(models, FLASH, "mmproj-Qwen3.8-Flash-Next-Q8_0.gguf"), "mmproj-Qwen3.8-Flash-Next-Q8_0"), ...extra];
+    } else if (file.kind === "nemo") {
+        // NemoChonk-Nano: exact, and nothing else to choose. It drafts with its own head where the head's file is (KEYHOLE_HEAD=0:
+        // without), and sees pictures through its vision file where that is there. Its engine has none of the switches below. 24 GB of RAM where nothing names another
+        // amount, as Flash-Next: its experts are 48 GB.
+        // The head and the vision file are the model's, in its first file's folder, whichever of its files is started.
+        const head = path.join(models, NEMO, "mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf");
+        const drafts = env.KEYHOLE_HEAD !== "0" && wanted(head, "mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0") ? ["--head", head] : [];
+        args = [model, NEMO_WARM, "--ctx", ctx, "--ram-gb", ram(24), ...drafts, ...sees(path.join(models, NEMO, "mmproj-BF16.gguf"), "mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16"), ...extra];
     } else {
         // Qwen4-35B-A3B and its uncensored copy, as chat.sh's qwen4-35b words. The 8-bit files: 24 GB of RAM. The files whose
         // experts are in 4 or 5 bits (the one made from the 8-bit file, unsloth's UD files, results/files.md): the head's 4-bit
@@ -202,7 +213,7 @@ function ownPlan(own, env, root, extra) {
 export function served(args, env = {}, port = 8080, family = "") {
     const at = args.indexOf("--ctx"), ctx = at >= 0 ? +args[at + 1] : 16384;
     let shed = [];
-    if (Object.hasOwn(FAMILIES, family) || /Qwen3\.8-Flash-Next|Qwen4-35B-A3B/.test(args[0] ?? "")) {
+    if (Object.hasOwn(FAMILIES, family) || /Qwen3\.8-Flash-Next|Qwen4-35B-A3B/.test(path.basename(args[0] ?? ""))) {
         const m = +(env.KEYHOLE_SHED ?? 0), w = +(env.KEYHOLE_SHED_WHOLE ?? (ctx >= 131072 ? 4 : 2));
         if (m > 0) shed = ["--shed", String(m), "--shed-whole", String(w)];
     }

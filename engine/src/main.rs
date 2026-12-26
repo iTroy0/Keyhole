@@ -7,6 +7,11 @@
 //!       context going back (`back`), the GPU's kernels timed (`timing`), the drafting head against
 //!       its reference (`mtp`).
 //!
+//!   engine verify | against | trace | back | lockstep | run | passes | check NEMOCHONK.gguf ...
+//!       The same for a model of the architecture nemochonk (NemoChonk-Nano; nemo/commands.rs says what each takes): the whole
+//!       model, the numbers inside its blocks and a long text's picks against the lab's reference, the context going back,
+//!       the GPU against the kernels' twins on the CPU, writing text, and one expert.
+//!
 //!   engine check MODEL.gguf CHECK.bin [--small-ram LEVELS.bin]
 //!       One expert on one input, against what the lab's reference computed (CHECK.bin from
 //!       `python lab/qwen_experts.py check`). With --small-ram, RAM holds the experts in 3 bits,
@@ -24,7 +29,7 @@
 //!       the CPU, then timed; then the CPU's experts timed.
 //!
 //!   engine vision ...
-//!       The vision encoder alone (qwen4_vision.rs).
+//!       A vision encoder alone (vision.rs).
 //!
 //!   engine tokens MODEL.gguf TEXT [OUT.bin]
 //!       Prints the tokens of TEXT (@FILE: the text of FILE); special tokens written out in it
@@ -54,7 +59,7 @@
 //!       next request. --ctx defaults to 4096. It also takes --batch N (default 1024), --still and
 //!       --moves N (experts a written token moves into VRAM: qwen4.rs); and --vision MMPROJ.gguf, the
 //!       model's vision part, with which it sees the pictures of a request, each resized to
-//!       --picture-tokens N at most (1024); without it a picture is a line of text. And --shed MARK
+//!       --picture-tokens N at most (1024, or 1536 for NemoChonk-Nano); without it a picture is a line of text. And --shed MARK
 //!       [--shed-whole K] [--shed-whole-tokens T]: when a conversation's prompt would hold MARK tokens
 //!       or more, all but its newest steps are rendered short from then on (their reasoning gone, a
 //!       long argument as `…` with a line in its result, a long result's middle as a line that says
@@ -62,6 +67,9 @@
 //!       sent), K (4) of them whole at most, and only as many as leave T (4096) tokens or fewer out of
 //!       their short form, the newest one whatever it holds (a T of 0: no such bound); without the
 //!       flag, or with a MARK of 0, a history leaves the context never.
+//!       Of NemoChonk-Nano, which has exact mode alone, chat and serve take --ctx, --vram-gb, --ram-gb and what is the
+//!       conversation's or the server's own (--port, --name, --reasoning, the sampling), and --twin: on the CPU, by the
+//!       kernels' twins, for a check. Every other flag is refused by name (cli/open.rs).
 //!
 //!   engine servecheck MODEL.gguf REQUESTS.json TOKENS.bin
 //!       Whether chat-completions requests with tools (engine/fixtures, from `python lab/qwenfixture.py
@@ -133,11 +141,15 @@ fn run() -> io::Result<()> {
     // --ple FILE: the n-gram table for every model this run reads (sources.rs), set before the first is read.
     if let Some(i) = args.iter().position(|a| a == "--ple") {
         let file = args.get(i + 1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--ple needs a file after it"))?;
-        keyhole_engine::sources::use_ple(Path::new(file))?;
+        let starts = args.len() >= 2 && ["serve", "chat"].contains(&args[0].as_str());
+        keyhole_engine::sources::use_ple(Path::new(file)).map_err(|e| if starts { cli::open::own_error(&args, Path::new(&args[1]), e) } else { e })?;
     }
-    // The commands that run the model are its own (qwen4/commands.rs); its text side goes on below.
+    // The commands that run a model are its own (qwen4/commands.rs, nemo/commands.rs); the text side goes on below.
     if args.len() >= 2 && ["verify", "run", "against", "back", "timing", "mtp", "dump"].contains(&args[0].as_str()) && keyhole_engine::qwen4::runs(Path::new(&args[1]))? {
         return keyhole_engine::qwen4::command(&args);
+    }
+    if args.len() >= 2 && keyhole_engine::nemo::COMMANDS.contains(&args[0].as_str()) && keyhole_engine::nemo::runs(Path::new(&args[1]))? {
+        return keyhole_engine::nemo::command(&args);
     }
     let flag = |name: &str, default: f64| flag(&args, name, default);
     let count = |name: &str, default: usize, least: usize, most: usize| count(&args, name, default, least, most);
@@ -162,7 +174,7 @@ fn run() -> io::Result<()> {
         Some("kernels") if args.len() == 2 => kernel_checks(Path::new(&args[1])),
         Some("inspect") if args.len() >= 2 => inspect(Path::new(&args[1]), &args),
         Some("tune") if args.len() >= 2 => cli::tune::tune(&args),
-        Some("vision") => keyhole_engine::qwen4_vision::command(&args),
+        Some("vision") => keyhole_engine::vision::command(&args),
         Some("make") => keyhole_engine::make::command(&args),
         Some("job") => job(&args),
         Some("gpu") if args.len() == 1 => gpu(),
@@ -190,12 +202,13 @@ fn run() -> io::Result<()> {
         ),
         _ => {
             eprintln!("usage: engine verify | run | against | back | timing | mtp MODEL.gguf ...   (qwen4/commands.rs)");
+            eprintln!("       engine verify | against | trace | back | lockstep | run | passes | check NEMOCHONK.gguf ...   (nemo/commands.rs)");
             eprintln!("       engine check MODEL.gguf CHECK.bin [--small-ram LEVELS.bin]");
             eprintln!("       engine keep TRACE.bin WARM.bin [--ram N] [--vram N] [--prompt N] [--rule lru|worth] [--back]");
             eprintln!("       engine kernels MODEL.gguf");
             eprintln!("       engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--warm WARM.bin] [serve's flags] [--json]");
             eprintln!("       engine tune MODEL.gguf [--check | --forget] [--json] [--warm WARM.bin] [--rounds N] [--session-rounds N] [--neighbours] [--search-s S] [serve's flags]   (cli/tune.rs)");
-            eprintln!("       engine vision ...   (qwen4_vision.rs)");
+            eprintln!("       engine vision ...   (vision.rs)");
             eprintln!("       engine tokens MODEL.gguf TEXT|@FILE [OUT.bin]");
             eprintln!("       engine tokcheck MODEL.gguf FILE.bin...");
             eprintln!("       engine chat MODEL.gguf WARM.bin [--reasoning none|low|medium|high|xhigh] [--temperature T] [--top-p P] [--top-k K] [--seed S] [--tokens N] [--show-reasoning] [--ctx N] ...");

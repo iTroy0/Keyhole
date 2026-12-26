@@ -30,11 +30,16 @@
 //! JSON lines on standard output (docs/other-tools.md, "The progress of a tune, as JSON lines"); without it, short lines
 //! on standard error. What the two parts print goes to tune-last.log beside the tune file. A part that fails leaves the
 //! tune file as it was.
+//!
+//! For NemoChonk-Nano the two parts are its own (`nemo`): the shapes of one kind of kernel are all there is to search.
+
+mod nemo;
 
 use super::chat::{open_qwen, Loading};
 use super::flags::{count, flag, word};
 use keyhole_engine::json::{object, Json};
 use keyhole_engine::tune::file::{self, Entry, Part, Verdict};
+use keyhole_engine::nemo::tune as nemo_tune;
 use keyhole_engine::tune::verdict::{self, Judged, Session};
 use keyhole_engine::tune::{self, Card, Set, State};
 use std::io::{self, BufRead, Write};
@@ -130,8 +135,32 @@ fn header(model: &Path) -> io::Result<keyhole_engine::gguf::Gguf> {
     if let Some(why) = tune::untunable(&g, &tune::kinds_of(&g)) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{}: {why}", model.display())));
     }
-    keyhole_engine::qwen4::fit::fit(&mut g, layers)?;
+    if !nemo_tune::covers(&g) {
+        keyhole_engine::qwen4::fit::fit(&mut g, layers)?;
+    }
     Ok(g)
+}
+
+/// A model's kernels as the tune file knows them.
+struct Kernels {
+    /// Of a Qwen4 file, what its kernels are written from; None: NemoChonk-Nano's.
+    dims: Option<tune::sources::Dims>,
+    /// The defaults that a load on this card takes now, as an entry's verdict names those it judged against.
+    defaults: [String; 5],
+}
+
+impl Kernels {
+    fn of(g: &keyhole_engine::gguf::Gguf, card: &Card, limits: &wgpu::Limits, registers: keyhole_engine::gpu::Registers) -> Kernels {
+        match nemo_tune::covers(g) {
+            true => Kernels { dims: None, defaults: nemo_tune::defaults(g) },
+            false => Kernels { dims: Some(tune::sources::Dims::of(g, registers)), defaults: Set::of_card(card.vendor, card.device, &tune::kinds_of(g), limits, card.subgroups > 0).texts() },
+        }
+    }
+
+    /// The hash of the sources of the kernels that an entry names.
+    fn hash(&self, part: Part, entry: &str) -> Option<String> {
+        self.dims.as_ref().map_or_else(|| nemo_tune::hash(entry), |dims| tune::sources::hash(dims, part, entry))
+    }
 }
 
 /// A stop asked (Ctrl+C, a signal, or the file KEYHOLE_STOP names) since `since`, as an error that says where.
@@ -149,7 +178,7 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
     let g = header(model)?;
     let signature = tune::signature(&g);
     let (card, limits, registers) = tune::card().ok_or_else(|| io::Error::other("no Vulkan GPU adapter found"))?;
-    let dims = tune::sources::Dims::of(&g, registers);
+    let kernels = Kernels::of(&g, &card, &limits, registers);
     let check = args.iter().any(|a| a == "--check");
     let name = keyhole_engine::sources::display_name(model);
     if args.iter().any(|a| a == "--forget") {
@@ -163,8 +192,7 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
         say.event("done", vec![("said", said.into()), ("state", "forgotten".into()), ("exit_code", 0usize.into())]);
         return Ok(());
     }
-    // The defaults a load of this file takes on this card now (tune::Set::of_card), as the parts find them too.
-    let defaults_now = Set::of_card(card.vendor, card.device, &tune::kinds_of(&g), &limits, card.subgroups > 0).texts();
+    let defaults_now = &kernels.defaults;
     let steps = if check { 1 } else { 2 };
     let what = if check { "checks this card's tune again" } else { "searches this card's kernel shapes, then judges them in a session" };
     say.event("start", vec![("version", env!("CARGO_PKG_VERSION").into()), ("model", name.as_str().into()), ("card", card_json(&card)), ("mode", if check { "check" } else { "tune" }.into()), ("step", 0usize.into()), ("steps", steps.into()), ("said", format!("{name} ({}, driver {}) {what}", card.name, card.driver).into())]);
@@ -198,7 +226,7 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
                 // The defaults found best: nothing to judge. Of the engine's defaults then: they run with this driver too.
                 // Of other defaults: a check has nothing to judge them by (a search must find what beats them), and the
                 // entry, which no load takes, is forgotten.
-                let then = entry.defaults == defaults_now;
+                let then = entry.defaults == *defaults_now;
                 let (state, said) = match then {
                     true => {
                         let id = entry.id();
@@ -215,7 +243,7 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
                 return Ok(());
             }
             // As a load takes them: the entries whose kernels' sources are as they were.
-            let over: Vec<(Part, String)> = entry.entries.iter().filter(|e| tune::sources::hash(&dims, e.0, &e.1).as_deref() == Some(e.2.as_str())).map(|e| (e.0, e.1.clone())).collect();
+            let over: Vec<(Part, String)> = entry.entries.iter().filter(|e| kernels.hash(e.0, &e.1).as_deref() == Some(e.2.as_str())).map(|e| (e.0, e.1.clone())).collect();
             (over, None, Some(entry))
         }
     };
@@ -231,7 +259,7 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
             }
             // Nothing beat the defaults in the search: they are best here, by the search alone.
             None => {
-                let (state, note) = save(&card_of(&found, &card), defaults_of(&found).unwrap_or_else(|| defaults_now.clone()), &signature, model, State::Checked, vec![], &Judgment::default(), [0; 3], &dims, false)?;
+                let (state, note) = save(&card_of(&found, &card), defaults_of(&found).unwrap_or_else(|| defaults_now.clone()), &signature, model, State::Checked, vec![], &Judgment::default(), [0; 3], &kernels, false)?;
                 (state, with_note("the search found no shape clearly faster than the defaults: the defaults are best here".to_string(), note))
             }
         };
@@ -271,11 +299,11 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
     };
     let (state, said) = match decision.state {
         State::Tuned if !kept.is_empty() => {
-            let (state, note) = save(&saved_card, defaults, &signature, model, State::Tuned, kept.clone(), &judgment, counts, &dims, !check)?;
+            let (state, note) = save(&saved_card, defaults, &signature, model, State::Tuned, kept.clone(), &judgment, counts, &kernels, !check && kernels.dims.is_some())?;
             (state, with_note(decision.said, note))
         }
         State::Tuned | State::Checked => {
-            let (state, note) = save(&saved_card, defaults, &signature, model, State::Checked, vec![], &judgment, counts, &dims, false)?;
+            let (state, note) = save(&saved_card, defaults, &signature, model, State::Checked, vec![], &judgment, counts, &kernels, false)?;
             (state, with_note(decision.said, note))
         }
         _ => ("none", decision.said),
@@ -496,11 +524,11 @@ fn defaults_of(part: &Option<Json>) -> Option<[String; 5]> {
 
 /// The tune file with this card's entry of the model: `kept` over the defaults, each with its sources' hash; the state's
 /// word, and the file's note (file::update). `fresh`: a new tune, whose first load runs it once before its crash marker
-/// goes (a check that passes is no new tune).
+/// goes (a check that passes is no new tune, nor is NemoChonk-Nano's, whose verdict ran every kernel of it in a load).
 #[allow(clippy::too_many_arguments)]
-fn save(card: &Card, defaults: [String; 5], signature: &str, model: &Path, state: State, kept: Vec<(Part, String)>, judged: &Judgment, [passes, pieces, long_pieces]: [usize; 3], dims: &tune::sources::Dims, fresh: bool) -> io::Result<(&'static str, Option<String>)> {
+fn save(card: &Card, defaults: [String; 5], signature: &str, model: &Path, state: State, kept: Vec<(Part, String)>, judged: &Judgment, [passes, pieces, long_pieces]: [usize; 3], kernels: &Kernels, fresh: bool) -> io::Result<(&'static str, Option<String>)> {
     let entries = kept.into_iter().map(|(part, entry)| {
-        let hash = tune::sources::hash(dims, part, &entry).unwrap_or_default();
+        let hash = kernels.hash(part, &entry).unwrap_or_default();
         (part, entry, hash)
     });
     let entry = Entry {
@@ -556,7 +584,7 @@ fn part(args: &[String], name: &str, more: &[String], log: &mut std::fs::File, p
     // The parts judge against the defaults: no tune of the file, no switch's shapes, no trace. The verdict runs on the
     // GPU's clock (KEYHOLE_TIMES), without what a load of two sets of shapes leaves out (qwen4/twin.rs).
     command.env("KEYHOLE_TUNED", "0").env_remove("KEYHOLE_TRACE");
-    tune::SWITCHES.iter().for_each(|s| _ = command.env_remove(s.1));
+    tune::SWITCHES.iter().map(|s| s.1).chain([nemo_tune::SWITCH]).for_each(|s| _ = command.env_remove(s));
     if name == "verdict" {
         command.env("KEYHOLE_TIMES", "1").env("KEYHOLE_GUESS", "0").env("KEYHOLE_KVRAM", "0").env("KEYHOLE_PAIRS", "0").env("KEYHOLE_HALVES", "0");
     }
@@ -640,6 +668,10 @@ fn tokens(path: &Path) -> io::Result<Vec<u32>> {
 /// written to --out.
 fn search_part(model: &Path, args: &[String]) -> io::Result<()> {
     let out = word(args, "--out", "a file")?.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--out FILE"))?;
+    let g = header(model)?;
+    if nemo_tune::covers(&g) {
+        return nemo::search(&g, args, Path::new(&out));
+    }
     let gpu = keyhole_engine::gpu::Gpu::new().map_err(io::Error::other)?;
     let card = Card::of(&gpu);
     let kinds = keyhole_engine::search::expert_kinds(model).map_err(io::Error::other)?;
@@ -647,7 +679,6 @@ fn search_part(model: &Path, args: &[String]) -> io::Result<()> {
     // What the search holds at once: a layer's experts of each packing the file has (the reads' experts by expert hold one
     // of each, search/reads.rs) or the largest matrix, 160 MB of its copies, and the inputs and outputs; a card with less
     // free is told so before anything is made.
-    let g = header(model)?;
     let mut packings: Vec<[keyhole_engine::kquants::Kq; 3]> = vec![];
     let mut layer = 0u64;
     for (l, packing) in tune::kinds_of(&g).into_iter().enumerate() {
@@ -657,16 +688,7 @@ fn search_part(model: &Path, args: &[String]) -> io::Result<()> {
         }
     }
     let largest = g.tensors.iter().filter(|(n, _)| !n.ends_with("_exps.weight") && !matches!(n.as_str(), "token_embd.weight" | "per_layer_token_embd.weight")).map(|(_, t)| t.bytes() as u64).max().unwrap_or(0);
-    let need = layer.max(largest) + (224 << 20);
-    #[allow(unused_mut)]
-    let mut free = gpu.vram().map(|(budget, used)| budget.saturating_sub(used));
-    #[cfg(feature = "tune-test")]
-    if let Some(mb) = std::env::var("KEYHOLE_TEST_FREE_MB").ok().and_then(|v| v.parse::<u64>().ok()) {
-        free = Some(mb << 20); // a test build's stand-in for a smaller card (engine/Cargo.toml, `tune-test`)
-    }
-    if let Some(free) = free.filter(|&free| free < need) {
-        return Err(io::Error::other(format!("the card has {:.2} GB of its memory free, and the search needs some {:.2} GB: close what holds it and tune again", free as f64 / 1e9, need as f64 / 1e9)));
-    }
+    has_room(&gpu, layer.max(largest) + (224 << 20))?;
     let texts = |set: &Set| {
         let [step, read, kq, placed, many] = set.texts();
         keyhole_engine::search::Texts { step, read, kq, placed, many }
@@ -717,6 +739,25 @@ fn search_part(model: &Path, args: &[String]) -> io::Result<()> {
     std::fs::write(out, json.to_string())
 }
 
+/// A part's judgment as the verdict's part writes it (`judge` reads it).
+fn judged(j: &Judged) -> Json {
+    object([("gain", number(j.gain, 5)), ("noise", number(j.noise, 5)), ("half", number(j.half, 5)), ("again", number(j.again, 5)), ("runs", j.runs.into())])
+}
+
+/// An error where the card has less than `need` bytes of its memory free.
+fn has_room(gpu: &keyhole_engine::gpu::Gpu, need: u64) -> io::Result<()> {
+    #[allow(unused_mut)]
+    let mut free = gpu.vram().map(|(budget, used)| budget.saturating_sub(used));
+    #[cfg(feature = "tune-test")]
+    if let Some(mb) = std::env::var("KEYHOLE_TEST_FREE_MB").ok().and_then(|v| v.parse::<u64>().ok()) {
+        free = Some(mb << 20); // a test build's stand-in for a smaller card (engine/Cargo.toml, `tune-test`)
+    }
+    match free.filter(|&free| free < need) {
+        Some(free) => Err(io::Error::other(format!("the card has {:.2} GB of its memory free, and the search needs some {:.2} GB: close what holds it and tune again", free as f64 / 1e9, need as f64 / 1e9))),
+        None => Ok(()),
+    }
+}
+
 /// The verdict, as `tune`'s second part: the model loaded with the defaults and the entries of --set over them, the
 /// session run (`verdict::run`) and the bits compared (`verdict::bits`), what it found written to --out.
 fn verdict_part(model: &Path, args: &[String]) -> io::Result<()> {
@@ -725,6 +766,9 @@ fn verdict_part(model: &Path, args: &[String]) -> io::Result<()> {
     let given = Json::parse(&std::fs::read_to_string(set_file)?).map_err(io::Error::other)?;
     let text = |k: &str| given.get(k).and_then(Json::str).unwrap_or("").to_string();
     let lists = Part::ALL.map(|p| text(p.word()));
+    if nemo_tune::covers(&keyhole_engine::sources::read_model(model)?) {
+        return nemo::verdict(model, &lists, args, Path::new(&out));
+    }
     let over = Set::parse([&lists[0], &lists[1], &lists[2], &lists[3], &lists[4]].map(String::as_str)).map_err(io::Error::other)?;
     let warm_file = match word(args, "--warm", "a file (a warm-up trace)")? {
         Some(f) => PathBuf::from(f),
@@ -775,7 +819,6 @@ fn verdict_part(model: &Path, args: &[String]) -> io::Result<()> {
         Ok(lines) => println!("the bits: the same tokens, and every one of {lines} lines of the layers' hashes, under both sets"),
         Err(why) => println!("the bits: NOT the same: {why}"),
     }
-    let judged = |j: &Judged| object([("gain", number(j.gain, 5)), ("noise", number(j.noise, 5)), ("half", number(j.half, 5)), ("again", number(j.again, 5)), ("runs", j.runs.into())]);
     let defaults = m.shape_set(0).texts();
     let mut json = vec![
         ("card", card_json(&m.card())),

@@ -18,7 +18,8 @@ import { rooted, told } from "./loaded.mjs";
 import { PICTURES, read } from "./read.mjs";
 
 /** The widths a page is looked at, as the preview pane names them, each with its screen's height: a desktop's screen is
- *  1,000 of the engine's picture tokens (32 x 32 pixels each, 1,024 a picture at the most), so it is read as it is drawn. */
+ *  1,000 of Qwen4's picture tokens (32 x 32 pixels each, 1,024 a picture at the most), so it is read as it is drawn. NemoChonk-Nano's
+ *  are of 28 x 28 pixels, and it sees that screen a little smaller. */
 export const WIDTHS = { desktop: [1280, 800], tablet: [768, 1024], phone: [390, 844] };
 /** The width a call asks for, by its name or by what else it may be written as: "mobile", 390, "768px". */
 const widthOf = given => { const said = String(given ?? "").trim().toLowerCase(), n = parseInt(said); return WIDTHS[said] ?? (/^(mobile|iphone|small)/.test(said) || n < 600 ? WIDTHS.phone : /^(ipad|medium)/.test(said) || n < 1000 ? WIDTHS.tablet : WIDTHS.desktop); };

@@ -63,6 +63,24 @@ try {
         rows.push(await page.run(`document.querySelector("[data-name='file-Qwen4-35B-A3B-Q8_0']").closest("tr").textContent`));
     }
     assert.ok(/ GB drive/.test(rows[0]) && rows[0] === rows[1], JSON.stringify(rows));
+    // NemoChonk-Nano at its longest context: its parts and its keys, whose room is made at the load, are more than this card has,
+    // and the page says that it does not load, in its row and in its panel, not how much of it the drive would be read for.
+    await page.run(`document.querySelector("[data-name=family-nemochonk]").click()`);
+    await page.until(`document.querySelector(".model tr.file .file-fit") && document.querySelector(".file-panel .panel-fit")`, "NemoChonk-Nano's file");
+    assert.deepStrictEqual(await page.run(`[document.querySelector(".model tr.file .file-fit").textContent, document.querySelector(".panel-fit b").textContent, document.querySelector(".panel-fit .note").textContent.endsWith("; 0 once a context of 262,144 is full")]`),
+        ["loads at up to 64k", "Loads on this card at a context of up to 131,072", true]);
+    // None of its files loads at that context, so none is picked: the band says so, and which file is the one for this PC at the context of Auto,
+    // whose panel is shown.
+    assert.deepStrictEqual(await page.run(`[document.querySelectorAll(".model-pick").length, document.querySelector("[data-name=picks-none]").textContent, document.querySelector(".file-panel").dataset.panel]`),
+        [0, "No file of this model loads on this PC's card at a context of 262,144: 131,072 is the longest it has the VRAM for. At the context that Auto takes on the Start page, GSQ-RCO-IQ2_XXS is the one for this PC.", "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ2_XXS"]);
+    // At Auto: what the drive is read for the least, each nearer the full model than the one before; and Qwen4's tab has its own picks as before.
+    assert.strictEqual(await page.run(`fetch("/api/app/settings", { method: "POST", headers: { authorization: "Bearer " + sessionStorage.getItem("keyhole"), "content-type": "application/json" }, body: JSON.stringify({ set: { context: 0 } }) }).then(r => r.status)`), 200);
+    const tiles = `[...document.querySelectorAll(".model-pick")].map(p => [p.querySelector(".pick-kind").textContent, p.querySelector(".pick-name").textContent])`;
+    await page.until(`${tiles}.length === 3`, "the picks at Auto");
+    assert.deepStrictEqual(await page.run(tiles), [["Least from the drive", "GSQ-RCO-IQ2_XXS"], ["Nearer the full model", "GSQ-RCO-IQ3_XXS"], ["Nearest of the three", "UD-Q4_K_XL"]].map(([kind, name]) => [kind, `NemoChonk-Nano-95B-A7B-Preview-${name}`]));
+    await page.run(`document.querySelector("[data-name=family-qwen4-35b]").click()`);
+    await page.until(`${tiles}[0]?.[1].startsWith("Qwen4-")`, "Qwen4's picks");
+    assert.deepStrictEqual(await page.run(tiles), [["Fits this PC", "Qwen4-35B-A3B-UD-IQ2_XXS"], ["Nearer the 8-bit file", "Qwen4-35B-A3B-UD-Q2_K_XL"], ["Nearest of the three", "Qwen4-35B-A3B-UD-Q3_K_XL"]]);
     if (page.errors.length) throw new Error("the page's errors:\n" + [...new Set(page.errors)].join("\n"));
     console.log("ok: a laptop's card read from the engine, its experts' row, the picks where no 4-bit file fits, no tags, a check's line and mark, each file's fit within its longest context");
 } finally {

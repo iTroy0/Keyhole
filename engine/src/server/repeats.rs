@@ -6,8 +6,8 @@ use super::conversation::{Message, Tool};
 use crate::json::Json;
 use crate::qwen;
 
-/// A turn the model wrote that the context holds: `held[from..to]`, from the `<|im_start|>` of the prompt it
-/// answered to its last token run (the one that ended the turn is not), the reply read from it, and the tools
+/// A turn the model wrote that the context holds: `held[from..to]`, from where the prompt it answered begins the turn
+/// (`Format::turn_begins`) to its last token run (the one that ended the turn is not), the reply read from it, and the tools
 /// that prompt declared (whose defaults a client may fill into the turn's calls: `same`).
 #[derive(Clone)]
 pub(super) struct Turn {
@@ -62,14 +62,14 @@ pub(super) fn same(said: &Answer, m: &Message, tools: &[Tool]) -> bool {
 }
 
 /// The tokens of the model's turn that `m`, an assistant's message of a request, sends back, if the context
-/// holds that turn right after `before` (the request's prompt up to the message): Qwen's prompt then holds
-/// them in place of the template's rendering of `m` (`qwen::render`).
+/// holds that turn right after `before` (the request's prompt up to the message): the prompt then holds
+/// them in place of the template's rendering of `m` (`Format::render`).
 pub(super) fn own(turns: &[Turn], held: &[u32], before: &[u32], m: &Message) -> Option<Vec<u32>> {
     let t = turns.iter().find(|t| t.from == before.len() && same(&t.said, m, &t.tools))?;
     held.get(t.from..t.to).filter(|_| held.starts_with(before)).map(<[u32]>::to_vec)
 }
 
-/// A loop in Qwen's thinking (the module's documentation): this many tokens in a row each the token a period before
+/// A loop in a reply's thinking (the module's documentation): this many tokens in a row each the token a period before
 /// them, the period this long at most. The thinking is then closed as at its cap.
 pub(super) const LOOP_THINKING: (usize, usize) = (600, 200);
 
@@ -106,9 +106,9 @@ impl Repeats {
 /// First what reached the client otherwise than as a call it can run (blocks that gave no call, text skipped inside a
 /// call, a `<function=` or `<tool_call>` that went out as text, calls of a tool the request does not declare, calls
 /// whose arguments are not a JSON object), then the shapes other than the template's own that were read as calls
-/// (`qwen::Markup`). None when all of them are none.
-pub(super) fn markup(answer: &Answer, tools: &[Tool], m: &qwen::Markup) -> Option<String> {
-    let tags = |s: &str| s.matches("<function=").count() + s.matches("<tool_call>").count();
+/// (`qwen::Markup`). `tags`: the format's that are text (`Format::tags`). None when all of them are none.
+pub(super) fn markup(answer: &Answer, tools: &[Tool], m: &qwen::Markup, tags: &[&str]) -> Option<String> {
+    let tags = |s: &str| tags.iter().map(|tag| s.matches(tag).count()).sum::<usize>();
     let lost = [
         ("blocks that gave no call", m.unread),
         ("runs skipped inside calls", m.skipped),

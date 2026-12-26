@@ -61,7 +61,7 @@ pub fn check(g: &Gguf, path: &Path) -> io::Result<Shape> {
     let drafting = g.ints.get(&key("nextn_predict_layers")).map_or(0, |&n| n as usize);
     let layers = blocks.checked_sub(drafting).filter(|&l| l > 0).ok_or_else(|| shape(format!("{blocks} blocks, of which {drafting} drafting layers")))?;
     let embd = tensor("token_embd.weight")?;
-    packed("token_embd.weight", &[gguf::Q8_0, gguf::IQ4_NL, gguf::Q4_K, gguf::Q5_K, gguf::Q6_K, gguf::IQ4_XS, gguf::BF16])?;
+    packed("token_embd.weight", &[gguf::Q8_0, gguf::IQ4_NL, gguf::Q4_0, gguf::Q4_K, gguf::Q5_K, gguf::Q6_K, gguf::IQ4_XS, gguf::BF16])?;
     let [d, _] = embd.dims[..] else { return Err(shape(format!("token_embd.weight is {:?}", embd.dims))) };
     let d = d as usize;
     if int("embedding_length")? != d {
@@ -91,7 +91,7 @@ pub fn check(g: &Gguf, path: &Path) -> io::Result<Shape> {
     if !(multipliers >= 3 && sizes >= 2 * per && offsets >= 2 * per) {
         return Err(shape(format!("the n-gram constants are short: {multipliers} multipliers, {sizes} sizes and {offsets} offsets for {per} heads")));
     }
-    packed(crate::sources::PLE, &[gguf::Q4_0, gguf::Q8_0, gguf::IQ4_NL, gguf::Q5_1])?;
+    packed(crate::sources::PLE, &crate::sources::TABLE_TYPES)?;
     if tensor(crate::sources::PLE)?.dims.first() != Some(&(width as u64)) {
         return Err(shape(format!("the n-gram table's rows are {:?}, a head's width {width}", tensor(crate::sources::PLE)?.dims)));
     }

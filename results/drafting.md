@@ -1209,7 +1209,7 @@ A pass writes as many tokens as its checking run keeps, and the head's drafts gi
 a pass on Qwen4-35B-A3B. Where a reply repeats what the context holds (a file written again with a
 change, an edit's old text, a path, a quoted block), the tokens that followed the same words earlier
 are a second source of drafts (prompt lookup decoding, `docs/prior-art.md`). Built in
-`engine/src/qwen4/lookup.rs` and `draft.rs` (`Qwen4::drafts`), for `run`, `chat` and `serve`: on
+`engine/src/lookup.rs` and `qwen4/draft.rs` (`Qwen4::drafts`), for `run`, `chat` and `serve`: on
 wherever a pass writes exactly, off with `KEYHOLE_LOOKUP=0`; never waiting off unless `KEYHOLE_LOOKUP`
 is set (1, or a floor). The model checks every draft, so the text is the text without them.
 

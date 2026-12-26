@@ -27,11 +27,18 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 | `qwen4-vision-check.sh` | `qwen4_vision.py` against llama.cpp, in short jobs |
 | `vision_proof.py` | a picture in a Messages request reaches the model, from end to end, without Claude Code |
 
+## NemoChonk-Nano: the reference and its checks
+
+| Script | What it does |
+|---|---|
+| `nemochonk.py` | the model read straight from its GGUF file, exact on the CPU in 32-bit floats (or 64: `--f64`): the reference of its exact mode; makes the engine's check files (`check`, `expert-check`), sets two passes against each other (`same`) and a pass against llama.cpp's logits (`compare`) |
+| `nemocheck.py` | the other files that hold the engine to the reference: a text's tokens, inner tensors by name, the experts picked, a small made-up model with all its files; the warm-up file from the publisher's counts (`warm`); and which rule for equal scores of the indexer suits the model (`ties`) |
+
 ## References for the engine's text side
 
 | Script | What it does |
 |---|---|
-| `qwenfixture.py` | Qwen3.8-Flash-Next's tokens, rendered requests and replies as llama.cpp gives them: `engine/fixtures/qwen-*`, and `engine/src/tokenizer/letters.rs`; what the text side reads of two files' headers, compared (`same`) |
+| `qwenfixture.py` | Qwen3.8-Flash-Next's tokens, rendered requests and replies as llama.cpp gives them: `engine/fixtures/qwen-*`, and `engine/src/tokenizer/letters.rs`; what the text side reads of two files' headers, compared (`same`); and NemoChonk-Nano's: `engine/fixtures/nemo-requests.*` (`nemo`), `nemo-texts.bin` and `engine/src/tokenizer/cats.rs` (`tekken`) |
 
 ## Fewer bits
 
@@ -80,6 +87,7 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 | `window.py` | one session of Claude Code against the recorder, to find when it compacts |
 | `qcalls.py` | which tool the model calls to write or change a file, and whether the call is well formed |
 | `serve.py` | talks to `engine serve` as another program would, through chat completions |
+| `served.py` | a conversation of two turns with a tool's call through `engine serve`, streamed, and what of it is checked: only what is new is read, the call's arguments are JSON, no mark of the format reaches the client |
 | `pagecheck.mjs`, `pageprobe.mjs` | a page a session wrote, opened in this PC's Edge without a window: its console, its controls worked one by one, frames a second, pictures; and whether its canvas answers a drag and its own buttons, pixel by pixel over time |
 | `session_log.py` | what a session's context was made of, from the server's log alone: by request, by kind of token, by the context held; and what taking stale parts out of the history would have cost (arithmetic, not a run) |
 | `logparts.py` | where a served session's written tokens went, from the engine's log: the milliseconds a token by part, by the context held and by the session's thirds |

@@ -33,8 +33,9 @@
 //!   load    the fixed weights read through a buffered handle, as Model::open does, then closed
 //!   open    64 MB read through a buffered handle that then stays open to the end
 //!
-//! MODEL is a qwen4exp, any of its files if it is split: the reads are of the file that
-//! holds the experts. The store (G GB of locked RAM, default 20 as in the engine) is made at the
+//! MODEL is any of its files if it is split: the reads are of the file that holds the experts, the first
+//! that does if several do. The phases that need the store (line, kernel, spin, one, eachN, layer) take a
+//! qwen4exp alone, and `warm` its warm-up; the others any mixture of experts. The store (G GB of locked RAM, default 20 as in the engine) is made at the
 //! first phase that needs it.
 
 #![allow(dead_code)]
@@ -42,12 +43,16 @@
 mod cpu;
 #[path = "../../engine/src/gguf.rs"]
 mod gguf;
+#[path = "../../engine/src/kquant_grids.rs"]
+mod kquant_grids;
 #[path = "../../engine/src/kquants.rs"]
 mod kquants;
 #[path = "../../engine/src/lora.rs"]
 mod lora;
 #[path = "../../engine/src/mxfp4.rs"]
 mod mxfp4;
+#[path = "../../engine/src/simd.rs"]
+mod simd;
 #[path = "../../engine/src/store.rs"]
 mod store;
 #[path = "../../engine/src/tiers.rs"]
@@ -58,10 +63,28 @@ mod gpu {
     pub fn wrote_host() {}
 }
 
+/// The model's header as the store asks for it: the probe takes no table from a file of its own (engine/src/sources.rs).
+mod sources {
+    pub fn read_model(path: &std::path::Path) -> std::io::Result<crate::gguf::Gguf> {
+        crate::gguf::read(path)
+    }
+}
+
+/// The store's words for an architecture whose experts it does not find by itself (engine/src/server/format.rs has the
+/// engine's).
+mod server {
+    pub fn not_served(arch: Option<&str>) -> String {
+        format!("the architecture is {}, and the probe opens the store of a qwen4exp file alone", arch.unwrap_or("not named"))
+    }
+}
+
 /// What store.rs needs of the GPU's layout of K-quants, to copy an expert back from VRAM: the
 /// probe makes no such copies (engine/src/kquant_kernels.rs has the real ones).
 mod kquant_kernels {
     use crate::kquants::Kq;
+    pub fn unpack_blocks(_: Kq, _: &[u8], _: usize, _: &mut [u8], _: std::ops::Range<usize>) {
+        unreachable!("the probe copies no expert from VRAM")
+    }
     pub fn vram_bytes(_: Kq, _: usize, _: usize) -> usize {
         unreachable!("the probe copies no expert from VRAM")
     }
@@ -71,6 +94,12 @@ mod kquant_kernels {
     impl Layout {
         pub fn new(_: usize, _: usize, _: [Kq; 3]) -> Layout {
             unreachable!("the probe copies no expert from VRAM")
+        }
+        pub fn two(_: usize, _: usize, _: [Kq; 2]) -> Layout {
+            unreachable!("the probe copies no expert from VRAM")
+        }
+        pub fn bytes(&self) -> usize {
+            unreachable!("the probe holds no expert in VRAM")
         }
     }
 }
@@ -376,14 +405,20 @@ fn main() {
     });
     let copy = args.iter().position(|a| a == "--copy").map(|i| Path::new(&args[i + 1]));
     let g = gguf::read(path).expect("read the model's header");
-    let gate = &g.tensors["blk.0.ffn_gate_exps.weight"];
-    let (layers, experts) = (g.int(".block_count") as usize, gate.dims[2] as usize);
-    let (matrix, path) = (gate.bytes() / experts, gate.file.as_path()); // the file of the experts
-    // Every expert tensor of layer 0's gate's packing and bytes: all of them in a file of IQ4_NL or Q8_0 experts; in one
-    // of K-quants the gates, the ups and the downs of the layers whose downs are Q4_K too.
-    let places: Vec<u64> = (0..layers)
+    // The expert tensors there are, by block and part. A block may have no experts, and experts no gate.
+    let tensors: Vec<&gguf::Tensor> = (0..g.int(".block_count") as usize)
         .flat_map(|l| store::PARTS.map(|p| format!("blk.{l}.ffn_{p}_exps.weight")))
-        .filter_map(|name| g.tensors.get(&name).filter(|t| t.typ == gate.typ && t.bytes() == gate.bytes() && t.file == gate.file).map(|t| t.offset))
+        .filter_map(|name| g.tensors.get(&name))
+        .collect();
+    let first = *tensors.first().expect("a model with experts");
+    let experts = first.dims[2] as usize;
+    let (matrix, path) = (first.bytes() / experts, first.file.as_path()); // the file of the experts
+    // Every expert tensor of the first one's packing and bytes in its file: all of them in a file of IQ4_NL or Q8_0
+    // experts; in one of K-quants the gates, the ups and the downs of the layers whose downs are Q4_K too.
+    let places: Vec<u64> = tensors
+        .iter()
+        .filter(|t| t.typ == first.typ && t.bytes() == first.bytes() && t.file == first.file)
+        .map(|t| t.offset)
         .flat_map(|at| (0..experts).map(move |e| at + (e * matrix) as u64))
         .collect();
     // Where each tensor's first matrix starts in its page: two neighbours read together share a page unless that is 0
@@ -453,7 +488,7 @@ fn main() {
                 let slots = (ram_gb * 1e9) as usize / (3 * matrix.div_ceil(PAGE) * PAGE);
                 let ram = &recent[recent.len().saturating_sub(slots)..];
                 let at = |ids: Vec<usize>| -> Vec<u64> { ids.iter().flat_map(|&id| (0..3).map(move |p| (id / experts * 3 + p) * experts + id % experts)).map(|i| places[i]).collect() };
-                let all = layers * experts;
+                let all = places.len() / 3;
                 for (name, ids) in [
                     ("VRAM's hot set, read at every start", (0..all).filter(|&id| hot[id]).collect::<Vec<_>>()),
                     ("RAM's first set, read at every start", ram.iter().map(|&id| id as usize).collect()),

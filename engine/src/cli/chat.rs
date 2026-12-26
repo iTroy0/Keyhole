@@ -1,14 +1,16 @@
-//! `chat`, a conversation from standard input, with what opens the model for it and for `serve` (`open_qwen`).
+//! `chat`, a conversation from standard input, with what opens Qwen3.8-Flash-Next or Qwen4-35B-A3B for it and for `serve`
+//! (`open_qwen`; open.rs has the way to it from any file).
 
 use keyhole_engine::server::conversation::{Event, Message, Role};
+use keyhole_engine::sampling::Sampling;
 use keyhole_engine::qwen;
 use keyhole_engine::qwen4::Qwen4;
-use keyhole_engine::sampling::Sampler;
 use keyhole_engine::server;
 use keyhole_engine::tokenizer::Tokenizer;
 use keyhole_engine::tiers::Trace;
 use keyhole_engine::gguf;
 use super::flags::{count, flag};
+use super::open::{is_nemo, open_model, own_error, own_flags};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -25,6 +27,7 @@ pub struct Loading {
     pub(super) moves: Option<usize>,
     pub(super) trades: Option<usize>,
     pub(super) never: Option<(usize, Option<u32>, Option<u32>, f32)>, // wanted, stand, wait, share
+    pub(super) twin: bool, // --twin: NemoChonk-Nano's alone (open.rs)
 }
 
 impl Loading {
@@ -55,6 +58,7 @@ impl Loading {
             moves: some("--moves")?,   // experts a written token moves into VRAM (qwen4.rs)
             trades: some("--trades")?, // a piece of fewer positions trades no experts (qwen4.rs)
             never,
+            twin: args.iter().any(|a| a == "--twin"),
         })
     }
 }
@@ -68,10 +72,16 @@ pub fn before_load(model: &Path, g: &gguf::Gguf, format: server::Format, warm: &
     keyhole_engine::tokenizer::check(g).map_err(named)?;
     format.check(g, pictures).map_err(named)?;
     let trace = Trace::read(warm)?;
-    if let Some(shape) = keyhole_engine::qwen4::shape::Shape::of(g) {
-        shape.takes(&trace).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{}: {e}", warm.display())))?;
-    }
+    warmed(g, &trace).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{}: {e}", warm.display())))?;
     Ok(trace)
+}
+
+/// Whether a warm-up trace is of the model of this header. (A file whose shape cannot be told is the load's to refuse.)
+pub fn warmed(g: &gguf::Gguf, trace: &Trace) -> Result<(), String> {
+    if is_nemo(g) {
+        return keyhole_engine::nemo::shape::Shape::of(g).map_or(Ok(()), |shape| shape.takes(trace));
+    }
+    keyhole_engine::qwen4::shape::Shape::of(g).map_or(Ok(()), |shape| shape.takes(trace))
 }
 
 /// Qwen3.8-Flash-Next or Qwen4-35B-A3B for `serve` and `chat`, as qwen4.rs's commands open it, with what `loading` read of
@@ -123,8 +133,8 @@ pub fn open_qwen(model: &Path, warm: &Trace, vram_gb: f64, ram_gb: f64, ctx: usi
     Ok(m)
 }
 
-/// A conversation with the model, line by line from standard input, in the file's own format (qwen.rs: Flash-Next's
-/// template, or Qwen4-35B-A3B's, `server::Format::of`). The model sees the whole conversation so far: it is rendered
+/// A conversation with the model, line by line from standard input, in the file's own format (`server::Format::of`: the
+/// template of Flash-Next, of Qwen4-35B-A3B or of NemoChonk-Nano). The model sees the whole conversation so far: it is rendered
 /// whole every turn, each answer as the tokens the model wrote (its text rendered again is not always those tokens,
 /// and the whole conversation was then run again; `serve` does the same), so the context keeps every token and runs
 /// only the new turn. `effort` is a word of `qwen::effort` (none given: the template's default; none: no reasoning).
@@ -133,20 +143,20 @@ pub fn chat(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usize, ef
     use std::io::{BufRead, IsTerminal, Write};
     qwen::effort(effort).map_err(io::Error::other)?; // a word no template takes is refused before the load
     let args: Vec<String> = std::env::args().collect();
-    let loading = Loading::read(&args, model)?; // every flag of the load's, checked before it
+    let loading = Loading::read(&args, model).map_err(|e| own_error(&args, model, e))?; // every flag of the load's, checked before it
     let g = gguf::read(model)?;
+    own_flags(&args, &g)?;
     let format = server::Format::of(&g).map_err(|e| io::Error::other(format!("{}: {e}", model.display())))?;
     let warm = before_load(model, &g, format, warm, false)?;
-    let template = format.template();
-    let effort = qwen::effort_in(template, effort).map_err(io::Error::other)?;
     let tok = Tokenizer::new(&g);
-    let (t, p, k) = server::sampling(&g);
-    let mut sampler = Sampler::new(Some(sampling[0].unwrap_or(t)), Some(sampling[1].unwrap_or(p)), sampling[2].map_or(k, |k| (k >= 1.0).then_some(k as usize)), seed);
-    let stops = [tok.special("<|im_end|>"), tok.special("<|endoftext|>")];
-    let mut m = open_qwen(model, &warm, vram_gb, ram_gb, ctx, loading)?;
-    m.sampled = (!sampler.greedy()).then_some(false); // no tools are declared: thinking and answers
+    let own = server::sampling(&g);
+    let mut sampler = Sampling { temperature: sampling[0].unwrap_or(own.temperature), top_p: sampling[1].unwrap_or(own.top_p), top_k: sampling[2].map_or(own.top_k, |k| (k >= 1.0).then_some(k as usize)), ..own }.sampler(seed);
+    let stops = format.stops(&tok);
+    let mut m = open_model(model, &g, &warm, vram_gb, ram_gb, ctx, loading)?;
+    let sampled = (!sampler.greedy()).then_some(false); // no tools are declared: thinking and answers
+    m.drawing(sampled, None); // the first prompt's read knows it too
     let (mut messages, mut held): (Vec<Message>, Vec<u32>) = (vec![], vec![]); // the conversation; the tokens the context holds
-    let mut turns: Vec<(usize, usize)> = vec![]; // the model's turns: held[from..to], from the <|im_start|> of the prompt each answered
+    let mut turns: Vec<(usize, usize)> = vec![]; // the model's turns: held[from..to], from where the prompt each answered begins the turn
     let (stdin, interactive) = (io::stdin(), io::stdin().is_terminal());
     if interactive {
         println!("Type a message and press Enter. An empty line ends the chat; /reset starts a new conversation.");
@@ -175,7 +185,7 @@ pub fn chat(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usize, ef
         }
         messages.push(Message { role: Role::User, content: line.to_string(), reasoning: String::new(), calls: vec![], pictures: vec![] });
         let own = &mut |before: &[u32], _: &Message| turns.iter().find(|t| t.0 == before.len() && held.starts_with(before)).map(|t| held[t.0..t.1].to_vec());
-        let prompt = qwen::render(&tok, template, &messages, &[], effort, own).map_err(io::Error::other)?;
+        let prompt = format.render(&tok, &messages, &[], effort, None, own).map_err(io::Error::other)?;
         if prompt.len() >= ctx {
             messages.pop();
             println!("(the conversation no longer fits a context of {ctx} tokens: /reset, or --ctx)");
@@ -185,14 +195,14 @@ pub fn chat(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usize, ef
         held.truncate(same);
         turns.retain(|t| t.1 <= same); // a turn the context no longer holds whole is rendered from its text
         held.extend(&prompt[same..]);
-        let from = prompt.iter().rposition(|&t| t == tok.special("<|im_start|>")).expect("the prompt ends with the assistant's turn");
+        let from = format.turn_begins(&prompt, &tok);
         let t0 = Instant::now();
-        let mut next = sampler.pick(&m.batch(&prompt[same..], false)?);
+        let mut next = sampler.pick(&m.batch(&prompt[same..])?);
         let prompt_s = t0.elapsed().as_secs_f64();
 
-        // The reply, token by token, until <|im_end|>, --tokens or the end of the context.
+        // The reply, token by token, until the turn's end, --tokens or the end of the context.
         let t0 = Instant::now();
-        let (mut reader, mut answer) = (qwen::Reader::new(&tok, &[], &prompt), Message { role: Role::Assistant, content: String::new(), reasoning: String::new(), calls: vec![], pictures: vec![] });
+        let (mut reader, mut answer) = (format.reader(&tok, &[], &prompt), Message { role: Role::Assistant, content: String::new(), reasoning: String::new(), calls: vec![], pictures: vec![] });
         let (mut written, mut shown) = (0, None);
         let room = limit.min(ctx - held.len());
         // What the token `next` says, the `written`-th of the reply and not yet run; how the
@@ -224,7 +234,7 @@ pub fn chat(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usize, ef
         // runs the tokens picked after it too while they are the head's drafts.
         let mut ended = said(next, written, &mut answer);
         while ended.is_none() {
-            m.draws = sampler.draws(); // the pass's guess of the next token is then the draw (`Qwen4::draws`)
+            m.drawing(sampled, sampler.draws()); // the pass's guess of the next token is then the draw (`Qwen4::draws`)
             m.write(next, &mut |row, decided| {
                 held.push(next);
                 written += 1;

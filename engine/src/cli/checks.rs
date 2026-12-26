@@ -254,7 +254,8 @@ fn difference_in(vocab: &[String], got: &[u32], want: &[u32]) -> String {
 }
 
 /// Do the chat-completions requests in `requests` (lab/qwenfixture.py) render, as `engine serve` renders them in
-/// the model's chat format, into the tokens llama.cpp's server gave? Fails if not all do. The requests are rendered
+/// the model's chat format, into the tokens recorded: those llama.cpp's server gave (Qwen's), or those of the text that
+/// the file's own template makes in Jinja2 (NemoChonk-Nano's)? Fails if not all do. The requests are rendered
 /// as `serve --vision` renders them: their pictures are looked at and stand as the template writes them
 /// (`server::prompt_seen`); a request without one renders as before.
 pub fn servecheck(model: &Path, requests: &Path, tokens: &Path) -> io::Result<()> {
@@ -263,7 +264,7 @@ pub fn servecheck(model: &Path, requests: &Path, tokens: &Path) -> io::Result<()
     let Json::Array(bodies) = Json::parse(&std::fs::read_to_string(requests)?).map_err(io::Error::other)? else { panic!("{} is not a list of requests", requests.display()) };
     let (mut same, mut all) = (0, 0);
     for (i, (body, want)) in bodies.iter().zip(sequences(tokens)?).enumerate() {
-        let got = server::prompt_seen(&tok, format, body, server::PICTURE_TOKENS).map_err(io::Error::other)?;
+        let got = server::prompt_seen(&tok, format, body).map_err(io::Error::other)?;
         all += 1;
         if got == want {
             same += 1;
@@ -271,7 +272,7 @@ pub fn servecheck(model: &Path, requests: &Path, tokens: &Path) -> io::Result<()
             println!("request {i}: {}", difference_in(&g.tokens, &got, &want));
         }
     }
-    println!("{same} of {all} requests give the tokens llama.cpp's server gives");
+    println!("{same} of {all} requests give the recorded tokens");
     if same < all || all != bodies.len() {
         std::process::exit(1);
     }

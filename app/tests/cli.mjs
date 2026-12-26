@@ -22,7 +22,7 @@ import { FILES, ITEMS } from "../models/catalog.mjs";
 import { VERSION } from "../version.mjs";
 import { completions } from "./cli/completion.mjs";
 import { line } from "./cli/line.mjs";
-import { lists } from "./cli/list.mjs";
+import { LISTED, lists } from "./cli/list.mjs";
 import { names } from "./cli/names.mjs";
 import { owns } from "./cli/own.mjs";
 import { proxies } from "./cli/proxy.mjs";
@@ -64,7 +64,7 @@ const freePort = () => new Promise(resolve => { const s = net.createServer().lis
 const started = new Set(); // the commands' processes, ended with this one's end where a check failed in the middle
 try {
     line(); // the command line as it is read, and the help
-    names(); // the names a model goes by
+    names(fs.mkdtempSync(path.join(top, "names-")), sparse); // the names a model goes by
     errors(); // the system's errors in words, and the line of progress
     lists(fs.mkdtempSync(path.join(top, "list-")), sparse); // the list as a table, and what is said of a file not here
     await proxies(); // the proxy that the environment names, for downloads and updates
@@ -104,9 +104,9 @@ try {
     fs.writeFileSync(path.join(top, "Keyhole", "loads.json"), "{ half");
     assert.deepEqual(loadsKept(inData), {});
 
-    // 3. The list, as a program reads it: every file of the catalog once, with what is here.
+    // 3. The list, as a program reads it: every file of the catalog once, with what is here, but for one still being checked.
     const list = models({ settings, pc, env: { KEYHOLE_CTX: "300000" } }); // a variable for one start is not the list's
-    assert.deepEqual(list.models.map(m => m.name), FILES.map(f => f.id));
+    assert.deepEqual(list.models.map(m => m.name), LISTED.map(f => f.id));
     assert.deepEqual(list.models.filter(m => m.installed).map(m => m.name), [IQ4]);
     const { ram_gb, quant, ...row } = list.models.find(m => m.name === IQ4);
     assert.deepEqual(row, { name: IQ4, family: "Qwen4-35B-A3B", size: 32036540704, installed: true, bytes_here: 32036540704, url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF", made_from: null,

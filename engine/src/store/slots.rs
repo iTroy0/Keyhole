@@ -3,23 +3,19 @@
 
 use super::copy::{ns, Copy, Form};
 use super::readers::{BEHIND, WAITED};
-use super::{room_of, Store, VirtualAlloc, VirtualFree, VirtualLock, VirtualUnlock, NONE, PAGE};
+use super::{room_of, GetCurrentProcess, SetProcessWorkingSetSize, Store, VirtualAlloc, VirtualFree, VirtualLock, VirtualUnlock, NONE, PAGE};
 use crate::mxfp4::join_streamed;
 use crate::tiers::Worth;
 use std::io::{self, Write as _};
 
 impl Store {
     /// Puts `id` in the slot unused the longest (of equals, the first; never a pinned one), or
-    /// kept by worth in the least worthy's (tiers::Worth::least), and starts its three reads;
+    /// kept by worth in the least worthy's (tiers::Worth::least), and starts its reads;
     /// or with `from` (`prefetch_from`) its copy from there. Read ahead and kept by worth, it
     /// enters with `uses` more uses counted (`prefetch_counted`).
     fn fill(&mut self, id: u32, ahead: bool, from: Option<*const u8>, uses: f64) -> io::Result<()> {
         // Everything asked for in this call carries `now`, so the oldest slot is never one of them.
-        let slot = match &mut self.worth {
-            None => (0..self.slots).filter(|&s| !self.pinned[s]).min_by_key(|&s| self.used[s]),
-            Some(w) => w.least(&self.owner, &self.used, &self.pinned, self.now),
-        };
-        let slot = slot.expect("RAM holds no experts");
+        let slot = if self.budget > 0 { self.slot_by_bytes(id as usize / self.experts)? } else { self.next_to_go(None).expect("RAM holds no experts") };
         // Its last read may still be on its way: wait rather than take another slot, so that
         // which expert makes room does not depend on how fast the SSD is.
         self.empty(slot)?;
@@ -30,7 +26,7 @@ impl Store {
             None => self.load(slot, id, !ahead),
             // Held and on its way as a read is, until `copy` has put its bytes in place.
             Some(from) => {
-                (self.owner[slot], self.slot_of[id as usize], self.pending[slot]) = (id, slot as u32, 3);
+                (self.owner[slot], self.slot_of[id as usize], self.pending[slot], self.came[slot], self.formed[slot]) = (id, slot as u32, self.parts.len() as u8, 0, false);
                 self.copies.push_back(Copy { slot: slot as u32, from, done: 0 });
                 self.from_vram += 1;
             }
@@ -48,8 +44,54 @@ impl Store {
         Ok(())
     }
 
+    /// The slot whose expert makes room next, of those that are not pinned, or not `kept`: an empty one, else the one unused the longest or
+    /// the least worthy.
+    fn next_to_go(&mut self, kept: Option<&[bool]>) -> Option<usize> {
+        let kept = kept.unwrap_or(&self.pinned);
+        match &mut self.worth {
+            None => (0..self.slots).filter(|&s| !kept[s]).min_by_key(|&s| self.used[s]),
+            Some(w) => w.least(&self.owner, &self.used, kept, self.now),
+        }
+    }
+
+    /// Bytes that a slot's pages take.
+    fn pages_of(&self, slot: usize) -> usize {
+        self.rooms[slot].iter().sum()
+    }
+
+    /// Of a store that holds as many experts as fit (`Rooms::Filled`): the slot for one of layer `l`, with room for it once `settle` has
+    /// given it what it lacks. As many others leave as its bytes ask for: first the pages of slots that hold none, then the expert
+    /// that goes next, whose slot and pages it takes, and further ones, whose pages go back.
+    fn slot_by_bytes(&mut self, l: usize) -> io::Result<usize> {
+        let (need, mut slot) = (self.room(l), None);
+        while self.taken - slot.map_or(0, |s| self.pages_of(s)) + need > self.budget {
+            let next = self.next_with_pages(slot);
+            self.empty(next)?;
+            match slot {
+                None => slot = Some(next),
+                Some(_) => self.settle(next, None)?,
+            }
+        }
+        if let Some(slot) = slot {
+            return Ok(slot);
+        }
+        // Room as it is: a slot that holds none, with pages if there is one.
+        let empty = (0..self.slots).filter(|&s| self.owner[s] == NONE && !self.pinned[s]).max_by_key(|&s| (self.pages_of(s) > 0, std::cmp::Reverse(s)));
+        Ok(empty.unwrap_or_else(|| self.next_with_pages(None)))
+    }
+
+    /// The next slot, but for `but`, whose pages others may have.
+    fn next_with_pages(&mut self, but: Option<usize>) -> usize {
+        let free = |s: usize| !self.pinned[s] && Some(s) != but && self.pages_of(s) > 0;
+        if let Some(empty) = (0..self.slots).find(|&s| free(s) && self.owner[s] == NONE) {
+            return empty;
+        }
+        let kept: Vec<bool> = (0..self.slots).map(|s| !free(s)).collect();
+        self.next_to_go(Some(&kept)).expect("RAM has room for every expert that a call asks for")
+    }
+
     /// Where a slot keeps only its expert's pages (`rooms`): makes `slot`, which holds no expert and has no read on
-    /// its way, keep what an expert of `layer` takes of its three regions, or nothing. Pages it lacks are taken
+    /// its way, keep what an expert of `layer` takes of its regions, or nothing. Pages it lacks are taken
     /// (and locked by what fills them: the thread that reads them, `carry_out`, or `copy_kq` before its copy);
     /// those past the expert's are given back. So RAM's pages are those of the experts it holds, never more than
     /// the room it was opened with (`held`), and those of a slot whose expert left for VRAM (`give`) until the
@@ -58,7 +100,7 @@ impl Store {
         if self.rooms.is_empty() {
             return Ok(());
         }
-        for part in 0..3 {
+        for part in self.parts.clone() {
             let (have, want) = (self.rooms[slot][part], layer.map_or(0, |l| room_of(self.sizes[l][part])));
             // Safety: pages of this slot's region, inside the store's reservation.
             let at = |bytes: usize| unsafe { self.ram.add(self.region_at(slot, part) + bytes) };
@@ -71,6 +113,9 @@ impl Store {
                     VirtualUnlock(at(want), have - want);
                     VirtualFree(at(want), have - want, 0x4000); // decommit: the pages go back, the addresses stay
                 }
+            }
+            if self.budget > 0 {
+                self.taken = self.taken + want - have;
             }
             self.rooms[slot][part] = want;
         }
@@ -86,7 +131,7 @@ impl Store {
         if self.rooms.is_empty() || !self.locked {
             return;
         }
-        for part in 0..3 {
+        for part in self.parts.clone() {
             // Safety: the slot's own pages, taken by `settle`.
             if unsafe { VirtualLock(self.ram.add(self.region_at(slot, part)), self.rooms[slot][part]) } == 0 {
                 super::LOCK_LOST.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -216,9 +261,9 @@ impl Store {
         }
     }
 
-    /// `copy` of an expert of K-quants: its matrices from VRAM's layout (kquant_kernels::pack_expert:
-    /// gate, up and down one after another, a split packing's bodies of every block before the
-    /// blocks' tails) back into the file's, in its slot's three regions. `most` counts blocks of
+    /// `copy` of an expert of K-quants: its matrices from VRAM's layout (kquant_kernels::pack_expert,
+    /// or pack_two without a gate: one after another, a split packing's bodies of every block before the
+    /// blocks' tails) back into the file's, in its slot's regions. `most` counts blocks of
     /// 32 weights, as for the other formats (COPY_BLOCKS's bytes): an eighth as many of 256.
     fn copy_kq(&mut self, at: usize, most: usize) {
         let (slot, from, done) = (self.copies[at].slot, self.copies[at].from, self.copies[at].done);
@@ -226,37 +271,39 @@ impl Store {
             self.hold(slot as usize);
         }
         let (id, kq) = (self.owner[slot as usize], crate::kquant_kernels::vram_bytes);
-        let (l, per) = (id as usize / self.experts, self.cols * self.ff / 256); // blocks of 256 in each of the three matrices
-        let (kinds, gate) = (self.kinds[l], crate::kquant_kernels::Layout::new(self.cols, self.ff, self.kinds[l]).gate);
-        let end = done.saturating_add(most.div_ceil(8)).min(3 * per);
+        let (l, per) = (id as usize / self.experts, self.cols * self.ff / 256); // blocks of 256 in each of the matrices
+        let (kinds, gate, all) = (self.kinds[l], self.layout(l).gate, self.parts.len() * per);
+        let end = done.saturating_add(most.div_ceil(8)).min(all);
         let mut now = done;
         while now < end {
-            let (part, first) = (now / per, now % per);
+            let (nth, first) = (now / per, now % per);
+            let part = self.parts.start + nth;
             let last = per.min(first + (end - now));
             let skew = (self.offset(id, part) % PAGE as u64) as usize;
             // Safety: `from` holds the expert as VRAM holds it, as `prefetch_from`'s caller promised,
             // until this copy has left the line; the slot's region is this store's, and nothing
             // reads it while its expert is on its way (`matrix`).
             let (src, dst) = unsafe {
-                (std::slice::from_raw_parts(from.add(part * 16 * gate), kq(kinds[part], per, 256)), std::slice::from_raw_parts_mut(self.ram.add(self.region_at(slot as usize, part) + skew), self.layer_bytes(l, part)))
+                (std::slice::from_raw_parts(from.add(nth * 16 * gate), kq(kinds[part], per, 256)), std::slice::from_raw_parts_mut(self.ram.add(self.region_at(slot as usize, part) + skew), self.layer_bytes(l, part)))
             };
             crate::kquant_kernels::unpack_blocks(kinds[part], src, per, dst, first..last);
             now += last - first;
         }
         self.copies[at].done = now;
-        if now == 3 * per {
+        if now == all {
             self.pending[slot as usize] = 0;
             self.copies.remove(at);
         }
     }
 
-    /// Makes the empty `slot` hold `id` and starts its three reads, at the front of the line if `front`.
+    /// Makes the empty `slot` hold `id` and starts its reads, at the front of the line if `front`.
     fn load(&mut self, slot: usize, id: u32, front: bool) {
-        (self.owner[slot], self.slot_of[id as usize], self.pending[slot]) = (id, slot as u32, 3);
+        (self.owner[slot], self.slot_of[id as usize], self.pending[slot], self.came[slot], self.formed[slot]) = (id, slot as u32, self.parts.len() as u8, 0, false);
         let kind = if self.behind { BEHIND } else { 0 };
         let reads = [0, 1, 2].map(|part| {
             let form = self.levels(id, part).map_or(Form::File, |l| Form::Small(l.number));
-            super::copy::Read { kind, ..self.read_of(id, part, self.ram as usize + self.region_at(slot, part), slot as u32, form) }
+            let read = || super::copy::Read { kind, ..self.read_of(id, part, self.ram as usize + self.region_at(slot, part), slot as u32, form) };
+            self.parts.contains(&part).then(read)
         });
         self.readers.push(reads, front);
     }
@@ -265,7 +312,7 @@ impl Store {
     /// A slot whose read failed is emptied; its other reads still finish before it is reused.
     pub(super) fn finish(&mut self, wait: bool) -> io::Result<bool> {
         let called = if wait { ns(self.t0) } else { u64::MAX };
-        let (slot, result, [queued, started, done, kind, bytes]) = match wait {
+        let (slot, result, [queued, started, done, kind, bytes, part]) = match wait {
             true => self.readers.done.recv().expect("reader threads are gone"),
             false => match self.readers.done.try_recv() {
                 Ok(report) => report,
@@ -277,6 +324,7 @@ impl Store {
         }
         let slot = slot as usize;
         self.pending[slot] -= 1;
+        self.came[slot] |= (result.is_ok() as u8) << part;
         if result.is_err() && self.owner[slot] != NONE {
             self.slot_of[self.owner[slot] as usize] = NONE;
             self.owner[slot] = NONE;
@@ -326,6 +374,38 @@ impl Store {
         self.wait_for(&slots)
     }
 
+    /// Takes what the drive has done meanwhile, waiting for nothing.
+    pub fn look(&mut self) -> io::Result<()> {
+        while self.finish(false)? {}
+        Ok(())
+    }
+
+    /// Waits for one read more, whichever is done next, where some of these experts, all held, have not arrived; or puts those of
+    /// them in place that are copies.
+    pub fn wait_on(&mut self, ids: &[u32]) -> io::Result<()> {
+        let slots: Vec<u32> = ids.iter().map(|&id| self.slot_of[id as usize]).filter(|&s| self.pending[s as usize] > 0).collect();
+        if self.copies.iter().any(|c| slots.contains(&c.slot)) {
+            self.copy_where(|slot| slots.contains(&slot));
+        } else if !slots.is_empty() {
+            self.readers.hurry(&slots);
+            self.finish(true)?;
+        }
+        Ok(())
+    }
+
+    /// Whether this matrix of an expert that RAM holds was there at the store's last call, if not the whole expert.
+    pub fn there(&self, id: u32, part: usize) -> bool {
+        let slot = self.slot_of[id as usize] as usize;
+        self.pending[slot] == 0 || self.came[slot] >> part & 1 == 1
+    }
+
+    /// `matrix` of an expert of which this one is there (`there`), whatever the others are.
+    pub fn matrix_there(&self, id: u32, part: usize) -> &[u8] {
+        assert!(self.there(id, part) && !self.small() && !self.kinds.is_empty(), "matrix {part} of expert {id} is not there");
+        // Safety: as `matrix`: the read that writes it is done.
+        unsafe { std::slice::from_raw_parts(self.place(id, part), self.layer_bytes(id as usize / self.experts, part)) }
+    }
+
     /// Whether this expert, which RAM holds, had arrived at the store's last call.
     pub fn arrived(&self, id: u32) -> bool {
         self.pending[self.slot_of[id as usize] as usize] == 0
@@ -350,7 +430,7 @@ impl Store {
     }
 
     /// `prefetch`, where an expert given with a place has its bytes there, as VRAM holds them
-    /// (kernels::pack_expert: its three matrices split, one after another; the place stays
+    /// (kernels::pack_expert: its matrices split, one after another; the place stays
     /// valid until the expert has arrived, `copy_all` at the latest), and is copied from there
     /// once `copies_from`'s check says so, instead of read from the file. Each takes the slot,
     /// and counts, as `prefetch` would have. With small RAM it is read, as RAM holds another form.
@@ -435,13 +515,18 @@ impl Store {
 
     /// `tokens` positions at once: each position's experts `touch`ed, then, with `outside` (the read rule's count of
     /// every use), those of them it names counted where RAM does not hold them (`count_unheld`), then `token`. Position
-    /// t's k-th expert of layer l is `routed[(t * layers + l) * per_token + k]`. What a slot and an expert's numbers take
+    /// t's k-th expert of layer l is `routed[(t * layers + l) * per_token + k]`, whose length says how many layers there are: those behind
+    /// them, of experts that other passes use, only fade. What a slot and an expert's numbers take
     /// follows from the expert's own uses alone, in the positions' order, so each layer's experts are counted by a task
     /// of the pool's and every number is the one those calls leave, one position after another. With KEYHOLE_SSD_LOG,
     /// which records each position's end, the calls themselves.
     pub fn touch_run(&mut self, tokens: usize, routed: &[u32], outside: Option<&(dyn Fn(u32) -> bool + Sync)>) {
-        let (layers, experts, per) = (self.layers, self.experts, self.per_token);
-        assert!(routed.len() >= tokens * layers * per, "the routing of {tokens} positions");
+        if tokens == 0 {
+            return;
+        }
+        let (experts, per) = (self.experts, self.per_token);
+        let layers = routed.len() / (tokens * per);
+        assert!((1..=self.layers).contains(&layers) && routed.len() == tokens * layers * per, "the routing of {tokens} positions");
         if self.log.is_some() {
             for t in 0..tokens {
                 let ids: Vec<u32> = (0..layers * per).map(|i| (i / per * experts) as u32 + routed[t * layers * per + i]).collect();
@@ -455,9 +540,9 @@ impl Store {
         }
         let (slot_of, used, slots, now) = (&self.slot_of, self.used.as_mut_ptr() as usize, self.used.len(), self.now);
         let worth = self.worth.as_mut().map(|w| w.run());
-        crate::cpu::run(layers, &|l: usize| {
+        crate::cpu::run(self.layers, &|l: usize| {
             for t in 0..tokens {
-                for &e in &routed[(t * layers + l) * per..][..per] {
+                for &e in if l < layers { &routed[(t * layers + l) * per..][..per] } else { &[] } {
                     assert!((e as usize) < experts, "expert {e} of a layer of {experts}");
                     let id = (l * experts) as u32 + e;
                     let slot = slot_of[id as usize];
@@ -544,6 +629,41 @@ impl Store {
         self.pinned[self.slot_of[id as usize] as usize] = false;
     }
 
+    /// The caller has put matrix `part` of this expert, which RAM holds, into a form of its own of no more bytes, in the pages of
+    /// its `place`: `formed` says so until the expert has left RAM. (The store does nothing with the bytes of one that stays.)
+    pub fn form(&mut self, id: u32, part: usize) {
+        self.matrix(id, part); // there, and arrived
+        self.formed[self.slot_of[id as usize] as usize] = true;
+    }
+
+    pub fn formed(&self, id: u32) -> bool {
+        self.formed[self.slot_of[id as usize] as usize]
+    }
+
+    /// Where the file's form of a matrix of an expert that RAM holds begins.
+    pub fn place(&self, id: u32, part: usize) -> *mut u8 {
+        // Safety: inside the slot's region.
+        unsafe { self.ram.add(self.region_at(self.slot_of[id as usize] as usize, part) + (self.offset(id, part) % PAGE as u64) as usize) }
+    }
+
+    /// Experts that a call may ask for together, whichever they are: as many as there are slots that are not pinned, or as fit beside
+    /// what is.
+    pub fn unpinned(&self) -> usize {
+        let free = self.pinned.iter().filter(|&&pinned| !pinned).count();
+        if self.budget == 0 {
+            return free;
+        }
+        let kept: usize = (0..self.slots).filter(|&s| self.pinned[s]).map(|s| self.pages_of(s)).sum();
+        let largest = (0..self.layers).map(|l| self.room(l)).max().expect("a layer");
+        free.min(self.budget.saturating_sub(kept) / largest)
+    }
+
+    /// Slots that are pinned.
+    #[cfg(test)]
+    pub fn kept_back(&self) -> usize {
+        self.pinned.iter().filter(|&&pinned| pinned).count()
+    }
+
     /// The GPU reads the bytes of `ids`, which RAM holds, in work given to it (qwen4/direct.rs): no
     /// expert's bytes are written into their slots until `wait`, given before (`gpu_reads_from`),
     /// says that it has, whichever expert a call puts there. Which slot a call takes is as it was:
@@ -572,6 +692,89 @@ impl Store {
         (self.pinned[slot], self.ahead[slot], self.slot_of[id as usize], self.owner[slot], self.used[slot]) = (false, false, NONE, NONE, 0);
     }
 
+    /// Gives at least `bytes` more of the RAM back to the system, for other work of the engine's that needs some for a while: the slots
+    /// unused the longest are emptied, and no expert enters one until `take_back`. All that is lent stays under a quarter of the slots, and
+    /// a store whose slots keep only their experts' pages (`rooms`) lends nothing, but for one that holds as many as fit: of the bytes its
+    /// experts take it lends a quarter at most, for which those leave that go next, whether there was room for more or not: room that no
+    /// expert has taken is the system's already. Returns the bytes that went. Not for a store
+    /// whose RAM the GPU has taken as memory of its own (`Holder::holds`).
+    pub fn lend(&mut self, bytes: usize) -> io::Result<usize> {
+        if self.budget > 0 {
+            let all = self.budget + self.lent_bytes;
+            if self.lent_bytes == 0 {
+                self.lent_from = self.taken;
+            }
+            // What stays: three quarters, and never less than room for two layers' experts, or three quarters of all there may be.
+            let two = 2 * self.experts * (0..self.layers).map(|l| self.room(l)).max().expect("a layer");
+            let (least, there) = ((self.lent_from / 4 * 3).max(two).min(all / 4 * 3).next_multiple_of(PAGE), self.budget.min(self.taken));
+            let some = bytes.next_multiple_of(PAGE).min(there.saturating_sub(least));
+            if some == 0 {
+                return Ok(0);
+            }
+            (self.budget, self.lent_bytes) = (there - some, all - (there - some));
+            while self.taken > self.budget {
+                let next = self.next_with_pages(None);
+                self.empty(next)?;
+                self.settle(next, None)?;
+            }
+            return Ok(some);
+        }
+        let one = self.slot_bytes();
+        let most = if self.rooms.is_empty() { (self.slots / 4).saturating_sub(self.lent.len()) } else { 0 };
+        let mut order: Vec<usize> = (0..self.slots).filter(|&s| !self.pinned[s]).collect();
+        order.sort_by_key(|&s| self.used[s]);
+        order.truncate(bytes.div_ceil(one).min(most));
+        for &slot in &order {
+            self.empty(slot)?;
+            // Safety: the slot's own pages; it holds no expert, and no read, copy or work of the GPU's has business there.
+            unsafe {
+                VirtualUnlock(self.ram.add(slot * one), one);
+                VirtualFree(self.ram.add(slot * one), one, 0x4000); // decommit: the pages go back, the addresses stay
+            }
+            self.pinned[slot] = true;
+            self.lent.push(slot as u32);
+        }
+        self.working_set(self.lent.len());
+        Ok(order.len() * one)
+    }
+
+    /// Takes back what `lend` gave, slot by slot, for as long as the system has the pages again; the rest stays lent until the next call.
+    /// Returns the bytes still lent.
+    pub fn take_back(&mut self) -> usize {
+        // Pages are taken as experts come.
+        self.budget += std::mem::take(&mut self.lent_bytes);
+        let one = self.slot_bytes();
+        if !self.lent.is_empty() {
+            self.working_set(0); // a lock needs it raised first
+        }
+        while let Some(&slot) = self.lent.last() {
+            // Safety: the slot's own pages, which `lend` gave back.
+            let there = unsafe {
+                let at = self.ram.add(slot as usize * one);
+                let there = !VirtualAlloc(at, one, 0x1000, 4).is_null() && (!self.locked || VirtualLock(at, one) != 0);
+                if !there {
+                    VirtualFree(at, one, 0x4000);
+                }
+                there
+            };
+            if !there {
+                self.working_set(self.lent.len());
+                break;
+            }
+            self.lent.pop();
+            (self.pinned[slot as usize], self.used[slot as usize]) = (false, 0); // the first to be filled
+        }
+        self.lent.len() * one
+    }
+
+    /// The least of the process's working set for a locked store with `lent` slots away; as in `Holder::holds` its most stays.
+    fn working_set(&self, lent: usize) {
+        if self.locked {
+            let (all, one) = (self.slots * self.slot_bytes(), self.slot_bytes());
+            unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), all - lent * one + (1 << 30), all + (2 << 30)) };
+        }
+    }
+
     /// Remembers which expert each slot holds and when each was last used, for `restore`.
     pub fn keep(&mut self) {
         self.kept = (self.owner.clone(), self.used.clone(), self.now, self.worth.clone());
@@ -583,6 +786,7 @@ impl Store {
     pub fn restore(&mut self) -> io::Result<usize> {
         self.readers.hold(false);
         self.copy_all(); // no reader reports a copy
+        assert!(self.take_back() == 0, "RAM lent to the system did not come back");
         let differ: Vec<usize> = (0..self.slots).filter(|&s| self.owner[s] != self.kept.0[s]).collect();
         for &slot in &differ {
             self.empty(slot)?;

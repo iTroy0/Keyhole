@@ -7,9 +7,7 @@
 //! picture's ny x nx grid of 32 x 32 pixels (`Rows`): what the text model takes at the image's
 //! places, and with nx and ny all its rotary positions need (section 6).
 //!
-//! On the CPU: the picture decoded by Windows' own decoder (WIC; only PNG, JPEG, GIF, WebP, BMP and
-//! TIFF files, known by their first bytes, reach it: `decoded_format`), or off Windows by the `image`
-//! crate (the same less TIFF; a JPEG's pixels may differ from WIC's by a few values), its size by llama.cpp's rule,
+//! On the CPU: the decoded picture's size (`vision.rs` decodes it) by llama.cpp's rule,
 //! llama.cpp's (Pillow's) bicubic resize, the patches, the resampled position table and the rotary
 //! angles, in lab/qwen4_vision.py's order of operations. On the GPU, in f32 on weights decoded
 //! exactly: the patch embedding, the 27 blocks, the merger; its own kernels, the text model's `Pos`
@@ -24,10 +22,11 @@ use crate::gpu::{self, Gpu};
 use crate::kernels::{self, REDUCE};
 use crate::mxfp4::half;
 use crate::qwen4_kernels as k;
+use crate::vision::{Report, VRAM_WAIT, rows_beside};
 use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use wgpu::{BindGroup, Buffer, BufferUsages, ComputePipeline};
 
 const PATCH: usize = 16; // pixels a patch side
@@ -125,23 +124,6 @@ fn put(room: &mut [f32], name: &str, v: &[f32]) -> io::Result<()> {
         None => Err(io::Error::other(format!("{name} holds {} values, where the encoder has room for {}", v.len(), room.len()))),
     }
 }
-
-/// How an encode went: seconds on the CPU (resize, patches, tables) and from the first upload to
-/// the rows back, the process's VRAM use at its end, and with KEYHOLE_VISION_PROFILE each kind of
-/// kernel's seconds on the GPU's clock ("between blocks": from a block's last kernel to the next
-/// block's first, the next block's weights going in).
-pub struct Report {
-    pub cpu_s: f64,
-    pub gpu_s: f64,
-    pub peak_vram: Option<u64>,
-    pub profile: Vec<(&'static str, f64)>,
-}
-
-/// How long the vision part waits for its VRAM when it is read (`Vision::open`), before the
-/// request that brought the picture is refused: a program that has just ended gives its VRAM back
-/// within some seconds; a card that stays full refuses that request, and the engine, with the
-/// context it holds, goes on.
-const VRAM_WAIT: Duration = Duration::from_secs(3);
 
 /// The encoder: its weights in RAM as the kernels read them, its pipelines, and the buffers that
 /// stay between pictures (the merger's weights, the block being run, and the working buffers:
@@ -623,90 +605,6 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 }
 "#;
 
-/// Whether a picture's bytes begin as a file of a format `decode` takes: PNG, JPEG, GIF and WebP, which
-/// Anthropic's API takes and so Claude Code sends; BMP, which the app sends too; and TIFF. Windows hands a
-/// picture to whichever installed decoder claims its first bytes, a program's or a store's among them, and a
-/// picture comes from a request: the bytes of a file a tool read, or of a page. So no other format reaches it.
-fn decoded_format(bytes: &[u8]) -> bool {
-    let webp = bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP";
-    webp || [&b"\x89PNG\r\n\x1a\n"[..], b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM", b"II*\0", b"MM\0*"].iter().any(|m| bytes.starts_with(m))
-}
-
-/// A picture file (PNG, JPEG, GIF, WebP, BMP: `decoded_format`, less TIFF) as 8-bit RGB: (width, height,
-/// [y][x][3]), by the `image` crate, off Windows. A fourth channel is dropped, not blended, as llama.cpp's
-/// loader and the Windows path do; a GIF's first frame is taken. PNG, GIF and BMP give the pixels the file
-/// holds, as WIC does. A JPEG's and a lossy WebP's pixels are the decoder's arithmetic (zune-jpeg's inverse DCT
-/// and colour conversion, not WIC's), so the same photo may come out a few values apart from Windows', and the
-/// model's words about it may differ there. TIFF, which WIC reads, is refused here: the crate is built without it.
-#[cfg(not(windows))]
-fn decoded(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
-    use image::ImageDecoder;
-    if !decoded_format(bytes) {
-        return Err("the picture is not a PNG, JPEG, GIF, WebP, BMP or TIFF file".into());
-    }
-    if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
-        return Err("the picture is a TIFF file: off Windows only PNG, JPEG, GIF, WebP and BMP are decoded".into());
-    }
-    let bad = |e: image::ImageError| format!("the picture could not be decoded ({e})");
-    let reader = image::ImageReader::new(io::Cursor::new(bytes)).with_guessed_format().map_err(|e| format!("the picture could not be decoded ({e})"))?;
-    let decoder = reader.into_decoder().map_err(bad)?;
-    let (w, h) = decoder.dimensions();
-    // The size is the file's word: refuse before allocating for it (twice a phone's largest picture), as on Windows.
-    if w as u64 * h as u64 > 100_000_000 {
-        return Err(format!("the picture is {w} x {h}: more than 100 megapixels are refused"));
-    }
-    let rgb = image::DynamicImage::from_decoder(decoder).map_err(bad)?.into_rgb8();
-    Ok((w as usize, h as usize, rgb.into_raw()))
-}
-
-/// A picture file (PNG, JPEG, GIF, WebP, BMP, TIFF: `decoded_format`) as 8-bit RGB: (width, height,
-/// [y][x][3]), by Windows' decoder (WIC). A fourth channel is dropped, not blended, as llama.cpp's loader does.
-#[cfg(windows)]
-fn decoded(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
-    use windows::Win32::Graphics::Imaging::*;
-    use windows::Win32::System::Com::*;
-    fn wic(what: &'static str) -> impl Fn(windows::core::Error) -> String {
-        move |e| format!("the picture could not be decoded ({what}: {e})")
-    }
-    if !decoded_format(bytes) {
-        return Err("the picture is not a PNG, JPEG, GIF, WebP, BMP or TIFF file".into());
-    }
-    // Safety: COM calls on this thread, on interfaces that live to the end of the block.
-    unsafe {
-        // S_FALSE (already up) or another mode set by someone else: either way COM works on this thread.
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(wic("factory"))?;
-        let stream = factory.CreateStream().map_err(wic("stream"))?;
-        stream.InitializeFromMemory(bytes).map_err(wic("stream"))?;
-        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).map_err(wic("format"))?;
-        let frame = decoder.GetFrame(0).map_err(wic("frame"))?;
-        let rgb = factory.CreateFormatConverter().map_err(wic("converter"))?;
-        rgb.Initialize(&frame, &GUID_WICPixelFormat24bppRGB, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).map_err(wic("to RGB"))?;
-        let (mut w, mut h) = (0, 0);
-        rgb.GetSize(&mut w, &mut h).map_err(wic("size"))?;
-        // The size is the file's word: refuse before allocating for it (twice a phone's largest picture).
-        if w as u64 * h as u64 > 100_000_000 {
-            return Err(format!("the picture is {w} x {h}: more than 100 megapixels are refused"));
-        }
-        let mut pixels = vec![0; w as usize * h as usize * 3];
-        rgb.CopyPixels(std::ptr::null(), w * 3, &mut pixels).map_err(wic("pixels"))?;
-        Ok((w as usize, h as usize, pixels))
-    }
-}
-
-/// A picture file as 8-bit RGB: (width, height, [y][x][3]), by Windows' decoder there and the `image` crate elsewhere
-/// (`decoded`). A picture with a side of 0 has no pixels to see, and is refused here: the size rule (`target_size`)
-/// takes a side of at least 1, and the request then holds the picture as one that could not be read. Windows' decoder
-/// refuses such a file itself, but the `image` crate takes a GIF's size from its screen, which may be 0 by 5 around a
-/// frame of 1 by 1.
-pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
-    let (w, h, rgb) = decoded(bytes)?;
-    if w == 0 || h == 0 {
-        return Err(format!("the picture is {w} x {h}: it has no pixels"));
-    }
-    Ok((w, h, rgb))
-}
-
 /// The size a w x h picture is resized to (docs/qwen4-vision.md section 2; llama.cpp's
 /// calc_size_preserved_ratio, in f32 as there): each side to the nearest multiple of 32, half
 /// to even; beyond `max` tokens of 32 x 32 both scaled down by one factor and rounded down;
@@ -728,20 +626,6 @@ pub fn target_size(w: usize, h: usize, min: usize, max: usize) -> (usize, usize)
     } else {
         (w2, h2)
     }
-}
-
-/// Fills `out`, rows of `row` bytes, by `make(its number, the row)`, the rows shared out among up to
-/// eight threads: for rows that depend on nothing of one another (`resize`'s, whose sums are of
-/// integers and so the same whichever thread makes them).
-fn rows_beside(out: &mut [u8], row: usize, make: impl Fn(usize, &mut [u8]) + Sync) {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-    let each = (out.len() / row).div_ceil(threads).max(1);
-    std::thread::scope(|s| {
-        for (part, rows) in out.chunks_mut(each * row).enumerate() {
-            let make = &make;
-            s.spawn(move || rows.chunks_exact_mut(row).enumerate().for_each(|(i, r)| make(part * each + i, r)));
-        }
-    });
 }
 
 /// llama.cpp's resize (mtmd-image.cpp resize_pillow, a copy of Pillow's): bicubic with a = -0.5,
@@ -865,23 +749,17 @@ fn bytes_of(v: &[f32]) -> Vec<u8> {
     gpu::bytes(v).to_vec()
 }
 
-/// The header of a projector file (`mmproj-...gguf`) the encoder reads, Qwen3.8-Flash-Next's or
+/// Refuses a projector file (`mmproj-...gguf`) that is not one the encoder reads, Qwen3.8-Flash-Next's or
 /// Qwen4-35B-A3B's: a qwen3vl_merger of 27 blocks of 1152 without deepstack features (no
-/// `v.deepstack.*` tensor), of any width out (`width`). None of its weights are read.
-pub fn header(path: &Path) -> io::Result<gguf::Gguf> {
-    let g = gguf::read(path)?;
+/// `v.deepstack.*` tensor), of any width out. `g` is the header of the file at `path`.
+pub fn fits(g: &gguf::Gguf, path: &Path) -> io::Result<()> {
     let int = |key: &str| g.ints.get(&format!("clip.vision.{key}")).map_or(0, |&v| v as usize);
     let shape = (int("block_count"), int("embedding_length"), int("attention.head_count"), int("feed_forward_length"), int("patch_size"), int("spatial_merge_size"));
     let fit = g.strings.get("clip.projector_type").is_some_and(|t| t == "qwen3vl_merger") && shape == (LAYERS, C, HEADS, FF, PATCH, 2) && int("projection_dim") > 0;
     match fit && !g.tensors.keys().any(|name| name.starts_with("v.deepstack")) {
-        true => Ok(g),
+        true => Ok(()),
         false => Err(io::Error::other(format!("{} is not a projector this encoder reads (a qwen3vl_merger of 27 blocks of 1152, without deepstack features)", path.display()))),
     }
-}
-
-/// The width of a projector's rows (`header`'s): the text model's, which the rows stand in for.
-pub fn width(g: &gguf::Gguf) -> usize {
-    g.ints["clip.vision.projection_dim"] as usize
 }
 
 impl Vision {
@@ -889,8 +767,10 @@ impl Vision {
     /// for pictures of up to `tokens` tokens. Where VRAM has no room for it, an error that says so:
     /// nothing of it is kept.
     pub fn open(path: &Path, gpu: &Gpu, tokens: usize) -> io::Result<Vision> {
-        let g = header(path)?;
-        let (eps, width) = (g.float("clip.vision.attention.layer_norm_epsilon"), width(&g));
+        let g = gguf::read(path)?;
+        fits(&g, path)?;
+        // The width of a row is the text model's, for whose embeddings the rows stand in.
+        let (eps, width) = (g.float("clip.vision.attention.layer_norm_epsilon"), g.ints["clip.vision.projection_dim"] as usize);
         let mut file = File::open(path)?;
         // A vector or table in f32, read as the file stores it: F32, or F16 (Qwen4-35B-A3B's patch embedding).
         let floats = |file: &mut File, name: &str| -> io::Result<Vec<f32>> {
@@ -977,23 +857,7 @@ impl Vision {
         Ok(Vision { width, ram, vram, block, patch, mm0, mm2, fixed, work, blocks, table, pipes })
     }
 
-    /// The rows of a picture given as RGB [y][x][3], w x h, after resizing it to at most `max_tokens`.
-    pub fn encode(&self, gpu: &Gpu, rgb: &[u8], w: usize, h: usize, max_tokens: usize) -> (Rows, Report) {
-        let start = Instant::now();
-        let (w2, h2) = target_size(w, h, MIN_TOKENS, max_tokens);
-        let resized;
-        let rgb = if (w2, h2) == (w, h) {
-            rgb
-        } else {
-            resized = resize(rgb, w, h, w2, h2);
-            &resized
-        };
-        let resize_s = start.elapsed().as_secs_f64();
-        let (rows, report) = self.encode_sized(gpu, rgb, w2, h2);
-        (rows, Report { cpu_s: resize_s + report.cpu_s, ..report })
-    }
-
-    /// The rows of a picture already of the size the encoder takes (`target_size`, as `encode` resizes it): RGB
+    /// The rows of a picture already of the size the encoder takes (`target_size`): RGB
     /// [y][x][3], w2 x h2, each side a multiple of 32. The server resizes a picture as soon as it is decoded and
     /// holds it so until it is encoded (server/pictures.rs, `look`).
     pub fn encode_sized(&self, gpu: &Gpu, rgb: &[u8], w2: usize, h2: usize) -> (Rows, Report) {
@@ -1138,113 +1002,6 @@ impl Vision {
     }
 }
 
-/// A .npy file of f32 (as lab/qwen4_vision.py saves rows): (shape, values).
-pub fn npy(path: &Path) -> io::Result<(Vec<usize>, Vec<f32>)> {
-    let b = std::fs::read(path)?;
-    let bad = |what: &str| io::Error::other(format!("{}: {what}", path.display()));
-    if b.len() < 10 || &b[..6] != b"\x93NUMPY" {
-        return Err(bad("not a .npy file"));
-    }
-    let (len, start) = if b[6] == 1 { (u16::from_le_bytes([b[8], b[9]]) as usize, 10) } else { (u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize, 12) };
-    let header = String::from_utf8_lossy(&b[start..start + len]);
-    if !header.contains("'descr': '<f4'") || !header.contains("'fortran_order': False") {
-        return Err(bad("not little-endian f32 in C order"));
-    }
-    let dims = header.split("'shape': (").nth(1).and_then(|s| s.split(')').next()).ok_or_else(|| bad("no shape"))?;
-    let shape: Vec<usize> = dims.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| s.parse().map_err(|_| bad("a bad shape"))).collect::<io::Result<_>>()?;
-    let values = gguf::f32s(&b[start + len..]);
-    if values.len() != shape.iter().product::<usize>() {
-        return Err(bad("data and shape disagree"));
-    }
-    Ok((shape, values))
-}
-
-/// Rows of `width` against a reference's, as lab/qwen4_vision.py compare: ‖a − b‖ / ‖b‖ over all
-/// values, and per token the relative difference (median, largest) and the cosine (smallest).
-pub fn compare(a: &[f32], b: &[f32], width: usize) -> (f64, f64, f64, f64) {
-    let mut per: Vec<(f64, f64)> = a
-        .chunks_exact(width)
-        .zip(b.chunks_exact(width))
-        .map(|(x, y)| {
-            let (mut dd, mut yy, mut xx, mut xy) = (0.0, 0.0, 0.0, 0.0);
-            for (&p, &q) in x.iter().zip(y) {
-                let (p, q) = (p as f64, q as f64);
-                (dd, yy, xx, xy) = (dd + (p - q) * (p - q), yy + q * q, xx + p * p, xy + p * q);
-            }
-            ((dd / yy).sqrt(), xy / (xx * yy).sqrt())
-        })
-        .collect();
-    let (dd, yy) = a.iter().zip(b).fold((0.0, 0.0), |(d, y), (&p, &q)| (d + (p as f64 - q as f64).powi(2), y + (q as f64).powi(2)));
-    let worst_cos = per.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-    per.sort_by(|x, y| x.0.total_cmp(&y.0));
-    ((dd / yy).sqrt(), per[per.len() / 2].0, per.last().unwrap().0, worst_cos)
-}
-
-/// The largest relative difference from the lab's rows (`--against`) that passes: two f32
-/// implementations differ by the order of their additions alone (measured in the report).
-const TOLERANCE: f64 = 1e-4;
-
-/// `engine vision MMPROJ.gguf PICTURE OUT.bin [--max-tokens N] [--runs N] [--against LAB.npy [MORE.npy ...]]`:
-/// writes the picture's rows to OUT.bin (u32 nx, u32 ny, then f32 [ny * nx][width], little-endian);
-/// with --against, compares them with the lab's (lab/qwen4_vision.py embed), the first being the
-/// gate: exit status 1 beyond TOLERANCE.
-pub fn command(args: &[String]) -> io::Result<()> {
-    let number = |name: &str, default: usize| args.iter().position(|a| a == name).map_or(default, |i| args[i + 1].parse().unwrap_or_else(|_| panic!("{name} needs a number")));
-    let against: Vec<&String> = args.iter().skip_while(|a| *a != "--against").skip(1).take_while(|a| !a.starts_with("--")).collect();
-    if args.len() < 4 || args[1].starts_with("--") || args[2].starts_with("--") || args[3].starts_with("--") {
-        eprintln!("usage: engine vision MMPROJ.gguf PICTURE OUT.bin [--max-tokens N] [--runs N] [--against LAB.npy [MORE.npy ...]]");
-        std::process::exit(2);
-    }
-    let (max_tokens, runs) = (number("--max-tokens", MAX_TOKENS), number("--runs", 1).max(1));
-    let gpu = Gpu::new().map_err(io::Error::other)?;
-    let mb = |v: Option<(u64, u64)>| v.map_or("unknown".into(), |(_, used)| format!("{:.0} MB", used as f64 / 1e6));
-    let before = gpu.vram();
-    let t = Instant::now();
-    let vision = Vision::open(Path::new(&args[1]), &gpu, max_tokens)?;
-    let width = vision.width;
-    println!("projector loaded in {:.2} s on {}, rows of {width}, {:.0} MB of weights in RAM; VRAM in use {} before, {} after", t.elapsed().as_secs_f64(), gpu.name, vision.ram as f64 / 1e6, mb(before), mb(gpu.vram()));
-    let t = Instant::now();
-    let (w, h, rgb) = decode(&std::fs::read(&args[2])?).map_err(io::Error::other)?;
-    println!("{}: {w} x {h}, decoded in {:.3} s", args[2], t.elapsed().as_secs_f64());
-    let mut rows = None;
-    for run in 0..runs {
-        let (r, report) = vision.encode(&gpu, &rgb, w, h, max_tokens);
-        let peak = report.peak_vram.map_or("unknown".into(), |v| format!("{:.0} MB", v as f64 / 1e6));
-        println!("run {run}: {} x {} tokens ({} x {} pixels): CPU {:.3} s, GPU {:.3} s; VRAM in use at the end {peak}", r.nx, r.ny, r.nx * 32, r.ny * 32, report.cpu_s, report.gpu_s);
-        if !report.profile.is_empty() {
-            let all: f64 = report.profile.iter().map(|k| k.1).sum();
-            println!("  on the GPU's clock (KEYHOLE_VISION_PROFILE), ms: {}: {:.1}", report.profile.iter().map(|(name, s)| format!("{name} {:.1}", s * 1e3)).collect::<Vec<_>>().join(", "), all * 1e3);
-        }
-        rows = Some(r);
-    }
-    let rows = rows.unwrap();
-    gpu.wait();
-    println!("VRAM in use after the encode {}", mb(gpu.vram()));
-    let mut bytes = Vec::with_capacity(8 + rows.rows.len() * 4);
-    bytes.extend((rows.nx as u32).to_le_bytes());
-    bytes.extend((rows.ny as u32).to_le_bytes());
-    bytes.extend(gpu::bytes(&rows.rows));
-    std::fs::write(&args[3], bytes)?;
-    let mut pass = true;
-    for (i, path) in against.iter().enumerate() {
-        let (shape, lab) = npy(Path::new(path))?;
-        if shape != [rows.rows.len() / width, width] {
-            return Err(io::Error::other(format!("{path} holds {shape:?}, the engine {} rows of {width}", rows.rows.len() / width)));
-        }
-        let (all, median, largest, cos) = compare(&rows.rows, &lab, width);
-        println!("against {path}: relative difference {all:.2e} in all, per token median {median:.2e} max {largest:.2e}; cosine min {cos:.6}");
-        pass &= i > 0 || all <= TOLERANCE;
-    }
-    drop(vision);
-    gpu.wait();
-    println!("VRAM in use with the encoder dropped {}", mb(gpu.vram()));
-    if !pass {
-        println!("the rows differ from the first file's by more than {TOLERANCE:e}");
-        std::process::exit(1);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1299,7 +1056,7 @@ pub(crate) mod tests {
         }
         assert_eq!(target_size(1, 5, MIN_TOKENS, 1024), target_size(0, 5, MIN_TOKENS, 1024));
         let gif = b"GIF89a\0\0\x05\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
-        let read = decode(gif).map(|(w, h, rgb)| (w, h, rgb.len()));
+        let read = crate::vision::decode(gif).map(|(w, h, rgb)| (w, h, rgb.len()));
         assert!(read.as_ref().map_or(true, |&(w, h, n)| w > 0 && h > 0 && n == w * h * 3), "{read:?}");
     }
 
@@ -1345,129 +1102,6 @@ pub(crate) mod tests {
         let th = 5.0 * 10000f64.powf(-2.0 / 18.0); // column 5, frequency 2: dim 18 + 2
         assert_eq!(r[72 + 20], th.cos() as f32);
         assert_eq!(r[72 + 36 + 20], th.sin() as f32);
-    }
-
-    /// A PNG of 8-bit RGB (3 channels) or RGBA (4), in stored DEFLATE blocks, rows unfiltered.
-    pub(crate) fn png(w: usize, h: usize, channels: usize, pixels: &[u8]) -> Vec<u8> {
-        let crc = |b: &[u8]| {
-            let mut c = !0u32;
-            for &x in b {
-                c ^= x as u32;
-                for _ in 0..8 {
-                    c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
-                }
-            }
-            !c
-        };
-        let raw: Vec<u8> = pixels.chunks_exact(w * channels).flat_map(|row| [&[0u8][..], row].concat()).collect();
-        let (mut a, mut b) = (1u32, 0u32);
-        raw.iter().for_each(|&x| (a, b) = ((a + x as u32) % 65521, (b + (a + x as u32) % 65521) % 65521));
-        let mut z = vec![0x78, 0x01];
-        let blocks = raw.chunks(0xffff).count();
-        for (k, block) in raw.chunks(0xffff).enumerate() {
-            z.push((k + 1 == blocks) as u8); // the last block's flag
-            z.extend((block.len() as u16).to_le_bytes());
-            z.extend((!(block.len() as u16)).to_le_bytes());
-            z.extend(block);
-        }
-        z.extend((b << 16 | a).to_be_bytes());
-        let mut header = (w as u32).to_be_bytes().to_vec();
-        header.extend((h as u32).to_be_bytes());
-        header.extend([8, if channels == 4 { 6 } else { 2 }, 0, 0, 0]);
-        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-        for (kind, body) in [(&b"IHDR"[..], header), (b"IDAT", z), (b"IEND", vec![])] {
-            out.extend((body.len() as u32).to_be_bytes());
-            let chunk = [kind, &body].concat();
-            out.extend(&chunk);
-            out.extend(crc(&chunk).to_be_bytes());
-        }
-        out
-    }
-
-    #[test]
-    fn decodes_png_and_drops_alpha() {
-        let rgb: Vec<u8> = (0..3 * 2 * 3).map(|i| (i * 29 % 256) as u8).collect();
-        assert_eq!(decode(&png(3, 2, 3, &rgb)), Ok((3, 2, rgb.clone())));
-        let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 128]).collect();
-        assert_eq!(decode(&png(3, 2, 4, &rgba)), Ok((3, 2, rgb)));
-        assert!(decode(b"not a picture").is_err());
-    }
-
-    /// Only the formats clients send reach Windows' decoders: a BMP is decoded, and an icon, which Windows decodes
-    /// too (here one that holds a PNG), is refused before any decoder sees it.
-    #[test]
-    fn only_the_formats_clients_send_are_decoded() {
-        let rgb: Vec<u8> = (0..3 * 2 * 3).map(|i| (i * 29 % 256) as u8).collect();
-        // A BMP of 24 bits, rows bottom-up in BGR, each padded to four bytes.
-        let rows: Vec<u8> = rgb.chunks_exact(9).rev().flat_map(|row| row.chunks_exact(3).flat_map(|p| [p[2], p[1], p[0]]).chain([0, 0, 0])).collect();
-        let mut bmp = b"BM".to_vec();
-        for v in [54 + rows.len() as u32, 0, 54, 40, 3, 2] {
-            bmp.extend(v.to_le_bytes());
-        }
-        bmp.extend([1, 0, 24, 0]);
-        bmp.extend([0u32, rows.len() as u32, 2835, 2835, 0, 0].iter().flat_map(|v| v.to_le_bytes()));
-        bmp.extend(&rows);
-        assert_eq!(decode(&bmp), Ok((3, 2, rgb.clone())));
-        let inner = png(3, 2, 3, &rgb);
-        let mut icon = vec![0, 0, 1, 0, 1, 0, 3, 2, 0, 0, 1, 0, 24, 0];
-        icon.extend((inner.len() as u32).to_le_bytes());
-        icon.extend(22u32.to_le_bytes());
-        icon.extend(&inner);
-        assert_eq!(decode(&icon), Err("the picture is not a PNG, JPEG, GIF, WebP, BMP or TIFF file".into()));
-        assert!(decoded_format(b"RIFF\0\0\0\0WEBPVP8 ") && !decoded_format(b"RIFF\0\0\0\0WAVEfmt ") && decoded_format(b"GIF89a") && decoded_format(b"MM\0*"));
-    }
-
-    /// Off Windows a TIFF, which WIC reads, is refused by name: the `image` crate is built without it.
-    #[test]
-    #[cfg(not(windows))]
-    fn tiff_is_refused_off_windows() {
-        assert_eq!(decode(b"II*\0\x08\0\0\0"), Err("the picture is a TIFF file: off Windows only PNG, JPEG, GIF, WebP and BMP are decoded".into()));
-    }
-
-    /// Off Windows, the formats other than PNG and BMP, written by the crate's own encoders: a GIF (four colours,
-    /// so its palette holds them all) and a lossless WebP come back exact, a JPEG within a few values.
-    #[test]
-    #[cfg(not(windows))]
-    fn gif_webp_and_jpeg_are_decoded_off_windows() {
-        use image::{codecs, ExtendedColorType, ImageEncoder};
-        let (w, h) = (16u32, 8u32);
-        let four = [[200u8, 30, 30], [30, 200, 30], [30, 30, 200], [240, 240, 240]];
-        let rgb: Vec<u8> = (0..w * h).flat_map(|i| four[((i % w) / 4 + (i / w) / 4) as usize % 4]).collect();
-        let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
-        let mut gif = vec![];
-        codecs::gif::GifEncoder::new(&mut gif).encode(&rgba, w, h, ExtendedColorType::Rgba8).unwrap();
-        assert_eq!(decode(&gif), Ok((16, 8, rgb.clone())));
-        let mut webp = vec![];
-        codecs::webp::WebPEncoder::new_lossless(&mut webp).write_image(&rgb, w, h, ExtendedColorType::Rgb8).unwrap();
-        assert_eq!(decode(&webp), Ok((16, 8, rgb.clone())));
-        let mut jpeg = vec![];
-        codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100).write_image(&rgb, w, h, ExtendedColorType::Rgb8).unwrap();
-        let (jw, jh, got) = decode(&jpeg).unwrap();
-        let most = got.iter().zip(&rgb).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-        assert!((jw, jh) == (16, 8) && most <= 12, "a JPEG at quality 100 came back {most} values apart at most");
-    }
-
-    #[test]
-    fn npy_reads_what_numpy_writes() {
-        let dir = std::env::temp_dir().join(format!("keyhole-npy-{}", std::process::id()));
-        let header = "{'descr': '<f4', 'fortran_order': False, 'shape': (2, 3), }";
-        let pad = 64 - (10 + header.len() + 1) % 64;
-        let mut b = b"\x93NUMPY\x01\x00".to_vec();
-        b.extend(((header.len() + pad + 1) as u16).to_le_bytes());
-        b.extend(header.bytes().chain(std::iter::repeat_n(b' ', pad)).chain([b'\n']));
-        b.extend(gpu::bytes(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.5]));
-        std::fs::write(&dir, &b).unwrap();
-        assert_eq!(npy(&dir).unwrap(), (vec![2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.5]));
-        std::fs::remove_file(&dir).unwrap();
-    }
-
-    #[test]
-    fn compare_measures_as_the_lab() {
-        let b: Vec<f32> = (0..2 * 2048).map(|i| (i as f32 * 0.37).sin()).collect();
-        assert_eq!(compare(&b, &b, 2048), (0.0, 0.0, 0.0, 1.0));
-        let a: Vec<f32> = b.iter().map(|v| v * 1.01).collect();
-        let (all, _, _, cos) = compare(&a, &b, 2048);
-        assert!((all - 0.01).abs() < 1e-6 && (cos - 1.0).abs() < 1e-12);
     }
 
     /// The products of Ornith-1.5's BF16 matrices (LOAD_BF16) give the bits of the same weights in

@@ -2,6 +2,7 @@
 //! rest (`command`).
 
 use super::*;
+use crate::report::report;
 
 /// Whether the file is (one of the files of) a qwen4exp model.
 pub fn is(path: &Path) -> bool {
@@ -130,22 +131,6 @@ fn open_budget(args: &[String], warm: &Path, ctx: usize, batch: usize, budget: O
         println!("  --vram-gb asks for {} experts in VRAM and it has room for {}: the hot set is NOT pinned, and no two such runs give the same bits", pin as usize, m.in_vram);
     }
     Ok(m)
-}
-
-/// The speed of what `s` counts, and where its time went.
-fn report(what: &str, s: &Stats, seconds: f64) {
-    let reads = (s.from_vram + s.from_ram + s.from_ssd).max(1) as f64;
-    let per = |v: f64| v / s.tokens.max(1) as f64;
-    println!("{what}: {} tokens in {seconds:.1} s = {:.2} tok/s", s.tokens, s.tokens as f64 / seconds);
-    println!("  expert reads: VRAM {:.1}%, RAM {:.1}%, SSD {:.1}%", 100.0 * s.from_vram as f64 / reads, 100.0 * s.from_ram as f64 / reads, 100.0 * s.from_ssd as f64 / reads);
-    println!("  ms per token: GPU and hand-offs {:.1}, SSD {:.1}, CPU experts {:.1}", 1e3 * per(s.gpu), 1e3 * per(s.ssd), 1e3 * per(s.cpu_experts));
-    println!("  per token: {:.1} picks of experts read from the SSD, {:.2} waited for while on their way", per(s.from_ssd as f64), per(s.late as f64));
-    if s.substitutes > 0 {
-        println!("  per token: {:.1} picks wanted and not held ({:.1}% of picks)", per(s.substitutes as f64), 100.0 * s.substitutes as f64 / reads);
-    }
-    if s.moves > 0 {
-        println!("  {} experts moved into VRAM", s.moves);
-    }
 }
 
 /// The whole model against the lab's reference, token by token, or in batches with --batch.

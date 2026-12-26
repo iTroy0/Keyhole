@@ -28,4 +28,5 @@ mod tests;
 
 pub use markup::{Markup, Shape};
 pub use reader::{Reader, CUT};
-pub use template::{effort, effort_in, qwen4exp, render, Template, CLOSE, TOO_LONG};
+pub use crate::prompt::TOO_LONG;
+pub use template::{effort, effort_in, qwen4exp, render, Template, CLOSE};

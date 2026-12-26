@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # For the user: talk to the engine from a terminal, or (serve.sh) serve it to other programs.
 #
-#   bash chat.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-q3kxl|qwen4-35b-q2kxl|qwen4-35b-iq2xxs|qwen4-35b-gsq-q3k|qwen4-35b-gsq-q3kxl|qwen4-35b-gsq-q4ks|qwen4-35b-gsq-q3kxxs|qwen4-35b-gsq-iq3xxs|qwen4-35b-gsq-iq3s|qwen4-35b-gsq-q2kxl|qwen4-35b-gsq-iq2s|qwen4-35b-unc-q8|qwen4-35b-swift|qwen4-35b-swift-exact|qwen4-35b-swift-q5km|qwen4-35b-swift-q4km|qwen4-35b-swift-q4kxl|qwen4-35b-swift-q5kxl|qwen4-35b-swift-q6kxl|own] [flags of `engine chat`: --reasoning low, --show-reasoning, --temperature 0.8 ...]
-#   bash serve.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-q3kxl|qwen4-35b-q2kxl|qwen4-35b-iq2xxs|qwen4-35b-gsq-q3k|qwen4-35b-gsq-q3kxl|qwen4-35b-gsq-q4ks|qwen4-35b-gsq-q3kxxs|qwen4-35b-gsq-iq3xxs|qwen4-35b-gsq-iq3s|qwen4-35b-gsq-q2kxl|qwen4-35b-gsq-iq2s|qwen4-35b-unc-q8|qwen4-35b-swift|qwen4-35b-swift-exact|qwen4-35b-swift-q5km|qwen4-35b-swift-q4km|qwen4-35b-swift-q4kxl|qwen4-35b-swift-q5kxl|qwen4-35b-swift-q6kxl|own] [flags of `engine serve`: --port 8080, --ctx 4096 ...]
+#   bash chat.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-q3kxl|qwen4-35b-q2kxl|qwen4-35b-iq2xxs|qwen4-35b-gsq-q3k|qwen4-35b-gsq-q3kxl|qwen4-35b-gsq-q4ks|qwen4-35b-gsq-q3kxxs|qwen4-35b-gsq-iq3xxs|qwen4-35b-gsq-iq3s|qwen4-35b-gsq-q2kxl|qwen4-35b-gsq-iq2s|qwen4-35b-unc-q8|qwen4-35b-unc-iq4xs|qwen4-35b-unc-q4km|qwen4-35b-unc-q5km|qwen4-35b-unc-iq3s|qwen4-35b-unc-iq2xs|qwen4-35b-unc-iq2xxs|qwen4-35b-swift|qwen4-35b-swift-exact|qwen4-35b-swift-q5km|qwen4-35b-swift-q4km|qwen4-35b-swift-q4kxl|qwen4-35b-swift-q5kxl|qwen4-35b-swift-q6kxl|nemochonk-q4kxl|nemochonk-gsq-iq3xxs|nemochonk-gsq-iq3s|nemochonk-gsq-iq2s|nemochonk-gsq-iq2xs|nemochonk-gsq-iq2xxs|own] [flags of `engine chat`: --reasoning low, --show-reasoning, --temperature 0.8 ...]
+#   bash serve.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-q3kxl|qwen4-35b-q2kxl|qwen4-35b-iq2xxs|qwen4-35b-gsq-q3k|qwen4-35b-gsq-q3kxl|qwen4-35b-gsq-q4ks|qwen4-35b-gsq-q3kxxs|qwen4-35b-gsq-iq3xxs|qwen4-35b-gsq-iq3s|qwen4-35b-gsq-q2kxl|qwen4-35b-gsq-iq2s|qwen4-35b-unc-q8|qwen4-35b-unc-iq4xs|qwen4-35b-unc-q4km|qwen4-35b-unc-q5km|qwen4-35b-unc-iq3s|qwen4-35b-unc-iq2xs|qwen4-35b-unc-iq2xxs|qwen4-35b-swift|qwen4-35b-swift-exact|qwen4-35b-swift-q5km|qwen4-35b-swift-q4km|qwen4-35b-swift-q4kxl|qwen4-35b-swift-q5kxl|qwen4-35b-swift-q6kxl|nemochonk-q4kxl|nemochonk-gsq-iq3xxs|nemochonk-gsq-iq3s|nemochonk-gsq-iq2s|nemochonk-gsq-iq2xs|nemochonk-gsq-iq2xxs|own] [flags of `engine serve`: --port 8080, --ctx 4096 ...]
 #
 # No word, or qwen: Qwen3.8-Flash-Next with a context of 32,768, never waiting for the SSD, with
 # its drafting head where the head's file is (its output differs from exact). qwen-lean: the same, with two
@@ -16,7 +16,9 @@
 # half of qwen-exact's; it needs the 163 GB 8-bit file). qwen4-35b: another model, Qwen4-35B-A3B (60 GB in
 # 8 bits), never waiting, with its drafting head; qwen4-35b-exact: the same, exact (66 to 77 tok/s on a 600-token
 # reply); qwen4-35b-q4: the same model with its experts in 4 bits, a file made once from the 8-bit one, exact (98
-# to 120 tok/s; see below). own: a model file of one's own of either family (a fine-tune), from KEYHOLE_OWN_MODEL and
+# to 120 tok/s; see below). nemochonk-q4kxl: a third model, NemoChonk-Nano-95B-A7B, a preview by Mistral and NVIDIA (53 GB
+# in 4 bits), exact, its one mode (see below); nemochonk-gsq-iq3xxs and the other nemochonk-gsq- words: the same model from ISTA-DASLab's
+# files of 28 to 40 GB. own: a model file of one's own of either family (a fine-tune), from KEYHOLE_OWN_MODEL and
 # the variables beside it (see below). `bash chat.sh models` lists the words.
 #
 # It takes the rig (`rig.sh`) for as long as the chat lasts and gives it back at the end: two
@@ -76,6 +78,12 @@ case "$word" in
             qwen4-35b-gsq-q2kxl "Qwen4-35B-A3B from the GSQ-RCO Q2_K_XL file (3.0 bits; experts IQ1_S and IQ2_XXS to IQ3_S by layer): exact, with the stock model's drafting head" \
             qwen4-35b-gsq-iq2s "Qwen4-35B-A3B from the GSQ-RCO IQ2_S file (2.75 bits; experts IQ1_S to IQ3_S by layer): exact, with the stock model's drafting head; its makers' smallest" \
             qwen4-35b-unc-q8 "Qwen4-35B-A3B uncensored from OpenUncensored's 8-bit file: exact, with the stock model's drafting head" \
+            qwen4-35b-unc-iq4xs "Qwen4-35B-A3B uncensored from AtomicChat's AD-IQ4_XS file: exact, with the stock model's drafting head" \
+            qwen4-35b-unc-q4km "Qwen4-35B-A3B uncensored from AtomicChat's AD-Q4_K_M file: exact, with the stock model's drafting head" \
+            qwen4-35b-unc-q5km "Qwen4-35B-A3B uncensored from AtomicChat's AD-Q5_K_M file: exact, with the stock model's drafting head" \
+            qwen4-35b-unc-iq3s "Qwen4-35B-A3B uncensored from AtomicChat's AD-IQ3_S file: exact, with the stock model's drafting head" \
+            qwen4-35b-unc-iq2xs "Qwen4-35B-A3B uncensored from AtomicChat's AD-IQ2_XS file: exact, with the stock model's drafting head" \
+            qwen4-35b-unc-iq2xxs "Qwen4-35B-A3B uncensored from AtomicChat's AD-IQ2_XXS file: exact, with the stock model's drafting head" \
             qwen4-35b-swift "Swift-Qwen4-35B-A3B (ukisai's fine-tune of Qwen4-35B-A3B) from its IQ4_XS file, in the packings of unsloth's UD-IQ4_XS: exact, with the stock model's drafting head" \
             qwen4-35b-swift-exact "Swift-Qwen4-35B-A3B from its 8-bit file: exact, with the stock model's drafting head, as qwen4-35b-exact" \
             qwen4-35b-swift-q5km "Swift-Qwen4-35B-A3B from its Q5_K_M file, UD-Q5_K_M's packings: exact, with the stock model's drafting head" \
@@ -83,9 +91,15 @@ case "$word" in
             qwen4-35b-swift-q4kxl "Swift-Qwen4-35B-A3B from its Q4_K_XL file, UD-Q4_K_XL's packings: exact, with the stock model's drafting head" \
             qwen4-35b-swift-q5kxl "Swift-Qwen4-35B-A3B from its Q5_K_XL file, UD-Q5_K_XL's packings: exact, with the stock model's drafting head" \
             qwen4-35b-swift-q6kxl "Swift-Qwen4-35B-A3B from its Q6_K_XL file, UD-Q6_K_XL's packings: exact, with the stock model's drafting head" \
+            nemochonk-q4kxl "NemoChonk-Nano-95B-A7B-Preview, a model by Mistral and NVIDIA, from unsloth's UD-Q4_K_XL file (experts MXFP4): exact, with its drafting head and its vision file, its experts read from the drive where RAM does not hold them" \
+            nemochonk-gsq-iq3xxs "NemoChonk-Nano-95B-A7B-Preview from ISTA-DASLab's GSQ-RCO IQ3_XXS file (3.0 bits a weight, 37 GB): exact, with NemoChonk-Nano's drafting head and vision file" \
+            nemochonk-gsq-iq3s "NemoChonk-Nano-95B-A7B-Preview from ISTA-DASLab's GSQ-RCO IQ3_S file (3.25 bits a weight, 40 GB): exact, with NemoChonk-Nano's drafting head and vision file" \
+            nemochonk-gsq-iq2s "NemoChonk-Nano-95B-A7B-Preview from ISTA-DASLab's GSQ-RCO IQ2_S file (2.75 bits a weight, 34 GB): exact, with NemoChonk-Nano's drafting head and vision file" \
+            nemochonk-gsq-iq2xs "NemoChonk-Nano-95B-A7B-Preview from ISTA-DASLab's GSQ-RCO IQ2_XS file (2.5 bits a weight, 31 GB): exact, with NemoChonk-Nano's drafting head and vision file" \
+            nemochonk-gsq-iq2xxs "NemoChonk-Nano-95B-A7B-Preview from ISTA-DASLab's GSQ-RCO IQ2_XXS file (2.25 bits a weight, 28 GB): exact, with NemoChonk-Nano's drafting head and vision file" \
             own "A model file of one's own of Qwen4-35B-A3B or Qwen3.8-Flash-Next (a fine-tune), named by KEYHOLE_OWN_MODEL: exact, with the drafting head the engine finds that fits"
         exit ;;
-    qwen | qwen-lean | qwen-exact | qwen-fixed8 | qwen-q8 | qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-exact | qwen4-35b | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-q3kxl | qwen4-35b-q2kxl | qwen4-35b-iq2xxs | qwen4-35b-gsq-q3k | qwen4-35b-gsq-q3kxl | qwen4-35b-gsq-q4ks | qwen4-35b-gsq-q3kxxs | qwen4-35b-gsq-iq3xxs | qwen4-35b-gsq-iq3s | qwen4-35b-gsq-q2kxl | qwen4-35b-gsq-iq2s | qwen4-35b-unc-q8 | qwen4-35b-swift | qwen4-35b-swift-exact | qwen4-35b-swift-q5km | qwen4-35b-swift-q4km | qwen4-35b-swift-q4kxl | qwen4-35b-swift-q5kxl | qwen4-35b-swift-q6kxl | own) shift ;;
+    qwen | qwen-lean | qwen-exact | qwen-fixed8 | qwen-q8 | qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-exact | qwen4-35b | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-q3kxl | qwen4-35b-q2kxl | qwen4-35b-iq2xxs | qwen4-35b-gsq-q3k | qwen4-35b-gsq-q3kxl | qwen4-35b-gsq-q4ks | qwen4-35b-gsq-q3kxxs | qwen4-35b-gsq-iq3xxs | qwen4-35b-gsq-iq3s | qwen4-35b-gsq-q2kxl | qwen4-35b-gsq-iq2s | qwen4-35b-unc-q8 | qwen4-35b-unc-iq4xs | qwen4-35b-unc-q4km | qwen4-35b-unc-q5km | qwen4-35b-unc-iq3s | qwen4-35b-unc-iq2xs | qwen4-35b-unc-iq2xxs | qwen4-35b-swift | qwen4-35b-swift-exact | qwen4-35b-swift-q5km | qwen4-35b-swift-q4km | qwen4-35b-swift-q4kxl | qwen4-35b-swift-q5kxl | qwen4-35b-swift-q6kxl | nemochonk-q4kxl | nemochonk-gsq-iq3xxs | nemochonk-gsq-iq3s | nemochonk-gsq-iq2s | nemochonk-gsq-iq2xs | nemochonk-gsq-iq2xxs | own) shift ;;
     *) word=qwen ;; # no word (what follows is the engine's flags): the model this project is built for
 esac
 case "$word" in
@@ -187,10 +201,11 @@ case "$word" in
     # packings under 4 bits"). Their experts are in the packings Q2_0, Q2_K, Q3_K and IQ1_S to IQ3_S, by layer; each runs
     # as qwen4-35b-iq4xs runs its own file (`like`), with the stock model's head and vision part, exact to its file:
     # a GSQ-RCO build's tensors in BF16, and the attention's in a K-quant, are computed in their packings. They are
-    # smaller and further from the 8-bit file: for a PC whose VRAM and RAM hold no 4-bit file's experts.
-    qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b | qwen4-35b-exact | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-q3kxl | qwen4-35b-q2kxl | qwen4-35b-iq2xxs | qwen4-35b-gsq-q3k | qwen4-35b-gsq-q3kxl | qwen4-35b-gsq-q4ks | qwen4-35b-gsq-q3kxxs | qwen4-35b-gsq-iq3xxs | qwen4-35b-gsq-iq3s | qwen4-35b-gsq-q2kxl | qwen4-35b-gsq-iq2s | qwen4-35b-unc-q8 | qwen4-35b-swift | qwen4-35b-swift-exact | qwen4-35b-swift-q5km | qwen4-35b-swift-q4km | qwen4-35b-swift-q4kxl | qwen4-35b-swift-q5kxl | qwen4-35b-swift-q6kxl)
+    # smaller and further from the 8-bit file: for a PC whose VRAM and RAM hold no 4-bit file's experts. qwen4-35b-unc-iq4xs and the
+    # words after it: AtomicChat's uncensored edit from its AD- files, each run as the stock word of its packing.
+    qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b | qwen4-35b-exact | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-q3kxl | qwen4-35b-q2kxl | qwen4-35b-iq2xxs | qwen4-35b-gsq-q3k | qwen4-35b-gsq-q3kxl | qwen4-35b-gsq-q4ks | qwen4-35b-gsq-q3kxxs | qwen4-35b-gsq-iq3xxs | qwen4-35b-gsq-iq3s | qwen4-35b-gsq-q2kxl | qwen4-35b-gsq-iq2s | qwen4-35b-unc-q8 | qwen4-35b-unc-iq4xs | qwen4-35b-unc-q4km | qwen4-35b-unc-q5km | qwen4-35b-unc-iq3s | qwen4-35b-unc-iq2xs | qwen4-35b-unc-iq2xxs | qwen4-35b-swift | qwen4-35b-swift-exact | qwen4-35b-swift-q5km | qwen4-35b-swift-q4km | qwen4-35b-swift-q4kxl | qwen4-35b-swift-q5kxl | qwen4-35b-swift-q6kxl)
         like=$word
-        case $word in qwen4-35b-swift | qwen4-35b-q3kxl | qwen4-35b-q2kxl | qwen4-35b-iq2xxs | qwen4-35b-gsq-*) like=qwen4-35b-iq4xs ;; qwen4-35b-swift-*) like=qwen4-35b-${word#qwen4-35b-swift-} ;; esac
+        case $word in qwen4-35b-swift | qwen4-35b-q3kxl | qwen4-35b-q2kxl | qwen4-35b-iq2xxs | qwen4-35b-gsq-* | qwen4-35b-unc-iq*) like=qwen4-35b-iq4xs ;; qwen4-35b-unc-q[45]km) like=qwen4-35b-${word#qwen4-35b-unc-} ;; qwen4-35b-swift-*) like=qwen4-35b-${word#qwen4-35b-swift-} ;; esac
         dir=$models/Qwen4-35B-A3B-GGUF
         head=$dir/mtp-Qwen4-35B-A3B-Q8_0.gguf
         # The 4-bit words draft with the head's 4-bit copy where it has been made (docs/qwen4-35b.md, section 9): a
@@ -284,6 +299,9 @@ case "$word" in
                 qwen4-35b-gsq-*)
                     case ${word#qwen4-35b-gsq-} in q3k) gsq=Q3_K ;; q3kxl) gsq=Q3_K_XL ;; q4ks) gsq=Q4_K_S ;; q3kxxs) gsq=Q3_K_XXS ;; iq3xxs) gsq=IQ3_XXS ;; iq3s) gsq=IQ3_S ;; q2kxl) gsq=Q2_K_XL ;; iq2s) gsq=IQ2_S ;; esac
                     model=$models/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-$gsq-00001-of-00002.gguf ;;
+                qwen4-35b-unc-*)
+                    case ${word#qwen4-35b-unc-} in iq4xs) ad=IQ4_XS ;; q4km) ad=Q4_K_M ;; q5km) ad=Q5_K_M ;; iq3s) ad=IQ3_S ;; iq2xs) ad=IQ2_XS ;; iq2xxs) ad=IQ2_XXS ;; esac
+                    model=$models/Qwen4-35B-A3B-Uncensored-AtomicChat-GGUF/Qwen4-35B-A3B-Uncensored-AD-$ad-00001-of-00002.gguf ;;
             esac
             export KEYHOLE_HALVES=${KEYHOLE_HALVES:-0}
         else
@@ -298,6 +316,28 @@ case "$word" in
         # tensors, which are 2,048 wide where Flash-Next's are 2,560; the engine would refuse to load. It is left out.
         case "${KEYHOLE_LORA:-}" in *Flash-Next*) echo "KEYHOLE_LORA names an adapter for Flash-Next: not used with Qwen4-35B-A3B" >&2; unset KEYHOLE_LORA ;; esac
         set -- "$model" "$warm" --ctx "${KEYHOLE_CTX:-32768}" --ram-gb "${KEYHOLE_RAM_GB:-$ram}" "${fast[@]}" "${vision[@]}" "$@" ;;
+    # nemochonk-q4kxl and the nemochonk-gsq- words: NemoChonk-Nano, exact, and nothing else to choose: none of the switches above are its engine's. The context, the GPU's room and the RAM as the Qwen words
+    # have them (24 GB, KEYHOLE_RAM_GB for another amount: the 4-bit file's experts are 48 GB, the others' 24 to 36, and what RAM does not hold is read from
+    # the drive). The room of its context's keys and values (KEYHOLE_CTX) is made at the load, and holds experts until the text
+    # comes to it.
+    nemochonk-*)
+        gsq=NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO
+        case "$word" in
+            nemochonk-q4kxl) model=$models/NemoChonk-Nano-95B-A7B-Preview-GGUF/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf ;;
+            nemochonk-gsq-iq3xxs) model=$models/$gsq-GGUF/$gsq-IQ3_XXS.gguf ;;
+            nemochonk-gsq-iq3s) model=$models/$gsq-GGUF/$gsq-IQ3_S.gguf ;;
+            nemochonk-gsq-iq2s) model=$models/$gsq-GGUF/$gsq-IQ2_S.gguf ;;
+            nemochonk-gsq-iq2xs) model=$models/$gsq-GGUF/$gsq-IQ2_XS.gguf ;;
+            nemochonk-gsq-iq2xxs) model=$models/$gsq-GGUF/$gsq-IQ2_XXS.gguf ;;
+        esac
+        # With its drafting head where the head's file is (KEYHOLE_HEAD=0: without); the same text.
+        head=$models/NemoChonk-Nano-95B-A7B-Preview-GGUF/mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf fast=()
+        [ "${KEYHOLE_HEAD:-1}" != 0 ] && [ -f "$head" ] && fast=(--head "$head")
+        # Served, it sees pictures through its vision file where that is there (KEYHOLE_VISION=0: without).
+        eyes=$models/NemoChonk-Nano-95B-A7B-Preview-GGUF/mmproj-BF16.gguf vision=()
+        [ "${KEYHOLE_COMMAND:-chat}" != chat ] && [ -f "$eyes" ] && [ "${KEYHOLE_VISION:-1}" != 0 ] && vision=(--vision "$eyes")
+        set -- "$model" engine/fixtures/nemo-warm-1200.bin \
+            --ctx "${KEYHOLE_CTX:-32768}" --ram-gb "${KEYHOLE_RAM_GB:-24}" "${fast[@]}" "${vision[@]}" "$@" ;;
     # own: a model file of one's own, as the app's "Use own model" starts it (app/engine/modes.mjs, `ownPlan`), exact.
     # KEYHOLE_OWN_MODEL: the model's GGUF file (its first part, where it is split). KEYHOLE_OWN_PLE: the n-gram (engram,
     # PLE) table's file, for a fine-tune's file that leaves it out (`--ple`: a file of the table alone, unsloth's

@@ -1,4 +1,4 @@
-//! The GPU's kernels for the K-quants Q2_K to Q6_K, for IQ4_XS and for Q2_0 (kquants.rs), in WGSL: a
+//! The GPU's kernels for the K-quants Q2_K to Q6_K, for IQ4_XS, Q2_0 and MXFP4 (kquants.rs), in WGSL: a
 //! dense matrix's product for a step and for a batch, and the experts in VRAM for a run of
 //! positions and, for a long batch, by expert; and how a matrix is laid out in VRAM for them.
 //!
@@ -12,14 +12,16 @@
 //! (`split_of`): Q2_K's d and dmin, and Q2_0's four d, go after the blocks' codes, and a Q3_K block's
 //! scales and d take a vec4 of their own, 16 bytes for the file's 14, so a Q3_K matrix takes 112
 //! bytes a block in VRAM for the file's 110; so does an IQ3_S one, whose vec4 holds the codes'
-//! ninth bits, the scales and d. An expert is its gate, up and down one after
-//! another (`Layout`, `pack_expert`): Ornith-1.5-122B's 5,308,416 bytes with a Q4_K down and
+//! ninth bits, the scales and d. An MXFP4 matrix, eight blocks of 32 weights to one of 256 here, lies as
+//! an IQ4_XS one does: every block's 128 bytes of codes, then the blocks' eight exponent bytes, two
+//! blocks to a vec4. An expert is its gate, up and down one after
+//! another (`Layout`, `pack_expert`), or its up and down where it has no gate (`Layout::two`, `pack_two`): Ornith-1.5-122B's 5,308,416 bytes with a Q4_K down and
 //! 6,119,424 with a Q6_K one, Ornith-1.5-35B-A3B's 1,769,472 and 2,039,808; Qwen4-35B-A3B's
 //! files of unsloth's (docs/quants.md) 1,703,936 to 2,301,952. Every size comes from the caller:
 //! rows of any multiple of 256 weights.
 //!
 //! **One skeleton, a decode step a packing.** A row is cut into units of 32 weights, 8 a block. The
-//! decode step (`Q4K`, `Q5K`, `Q6K`, `IQ4XS`, `Q2K`, `Q3K`, `Q2_0` and those of the IQ packings below 4 bits) is what differs by format: `unit` reads what a unit's weights need
+//! decode step (`Q4K`, `Q5K`, `Q6K`, `IQ4XS`, `Q2K`, `Q3K`, `Q2_0`, `MXFP4` and those of the IQ packings below 4 bits) is what differs by format: `unit` reads what a unit's weights need
 //! (its codes and its sub-blocks' factors), `weights` gives its i-th vec4 of weights (i = 0 to
 //! 7), each the f32 value ggml's dequantize_row gives, and `place` the vec4 of the row's input it
 //! multiplies. The kernels (`PRODUCT`, `EXPERTS_IN`, `EXPERTS_OUT`) are written once and take
@@ -136,7 +138,8 @@ fn bytes_of(pieces: Pieces) -> usize {
 /// its tail the codes' ninth bits, its scales and its d, in 16 bytes; IQ3_XXS's, IQ2_XXS's and
 /// IQ1_S's body all but their d, which is their tail; IQ2_XS's and IQ2_S's body their codes (and
 /// signs), then an area of their scales (IQ2_S's with the codes' top bits before them) and one of
-/// their d; IQ1_M's body its codes and nibbles, its tail its words of scales.
+/// their d; IQ1_M's body its codes and nibbles, its tail its words of scales; MXFP4's body the 16
+/// bytes of codes of each of its eight blocks of 32 weights, its tail their exponent bytes.
 fn split_of(kq: Kq) -> Option<Split> {
     match kq {
         Kq::Q4k | Kq::Q5k => None,
@@ -152,6 +155,10 @@ fn split_of(kq: Kq) -> Option<Split> {
         Kq::Iq2s => Some(Split { body: &[(2, 64)], tails: &[(&[(66, 16)], 16), (&[(0, 2)], 2)] }),
         Kq::Iq1s => Some(Split { body: &[(2, 48)], tails: &[(&[(0, 2)], 2)] }),
         Kq::Iq1m => Some(Split { body: &[(0, 48)], tails: &[(&[(48, 8)], 8)] }),
+        Kq::Mxfp4 => Some(Split {
+            body: &[(1, 16), (18, 16), (35, 16), (52, 16), (69, 16), (86, 16), (103, 16), (120, 16)],
+            tails: &[(&[(0, 1), (17, 1), (34, 1), (51, 1), (68, 1), (85, 1), (102, 1), (119, 1)], 8)],
+        }),
     }
 }
 
@@ -164,6 +171,96 @@ pub fn vram_bytes(kq: Kq, rows: usize, cols: usize) -> usize {
         None => blocks * kq.block_bytes(),
         Some(s) => blocks * bytes_of(s.body) + s.tails.iter().map(|&(_, stride)| (blocks * stride).div_ceil(16) * 16).sum::<usize>(),
     }
+}
+
+/// Where `count` blocks from block `first` on of a matrix of `blocks` blocks lie as VRAM holds it: the first byte of each stretch of them, and
+/// how long it is.
+pub fn stretches(kq: Kq, first: usize, count: usize, blocks: usize) -> Vec<(usize, usize)> {
+    let body = body_bytes(kq);
+    let (mut all, mut area) = (vec![(first * body, count * body)], blocks * body);
+    for &(_, stride) in split_of(kq).map_or(&[][..], |s| s.tails) {
+        all.push((area + first * stride, count * stride));
+        area += (blocks * stride).div_ceil(16) * 16;
+    }
+    all
+}
+
+/// N bytes from one place to another.
+///
+/// Safety: both are inside their memory.
+#[inline(always)]
+unsafe fn copy<const N: usize>(from: *const u8, to: *mut u8) {
+    to.cast::<[u8; N]>().write_unaligned(from.cast::<[u8; N]>().read_unaligned());
+}
+
+/// Blocks that are taken apart at a time: a file's bytes of them stay in a core's first cache until their tails are taken.
+const NEAR: usize = 32;
+
+/// The blocks `range` of a matrix of `blocks` as the file has them (`file`) apart as VRAM does (`vram`), or with `BACK` the other way: what
+/// `gather` and `scatter` do with the pieces of `split_of`, for the packings of ISTA-DASLab's files by moves whose lengths the compiler
+/// knows. False for another packing, of which nothing was moved.
+///
+/// Safety: both are the matrix's bytes in their layouts, those of these blocks at the least, and nothing else writes what this reads or
+/// uses what it writes.
+unsafe fn moved<const BACK: bool>(kq: Kq, file: *mut u8, vram: *mut u8, blocks: usize, range: std::ops::Range<usize>) -> bool {
+    let (n, body) = (kq.block_bytes(), body_bytes(kq));
+    let mut areas = [std::ptr::null_mut::<u8>(); 2];
+    let mut area = blocks * body;
+    for (at, &(_, stride)) in areas.iter_mut().zip(split_of(kq).map_or(&[][..], |s| s.tails)) {
+        *at = vram.add(area);
+        area += (blocks * stride).div_ceil(16) * 16;
+    }
+    #[inline(always)]
+    unsafe fn one<const BACK: bool, const N: usize>(file: *mut u8, vram: *mut u8) {
+        if BACK { copy::<N>(vram, file) } else { copy::<N>(file, vram) }
+    }
+    /// Every block's body, then every block's tails, some blocks at a time.
+    #[inline(always)]
+    fn each(range: std::ops::Range<usize>, body: impl Fn(usize), tails: impl Fn(usize)) {
+        for first in range.clone().step_by(NEAR) {
+            let some = first..range.end.min(first + NEAR);
+            some.clone().for_each(&body);
+            some.for_each(&tails);
+        }
+    }
+    let (f, v, [t, u]) = (|b: usize| file.wrapping_add(b * n), |b: usize| vram.add(b * body), areas);
+    match kq {
+        Kq::Iq4xs => each(range, |b| one::<BACK, 128>(f(b).add(8), v(b)), |b| one::<BACK, 8>(f(b), t.add(8 * b))),
+        Kq::Iq3s => each(
+            range,
+            |b| {
+                one::<BACK, 64>(f(b).add(2), v(b));
+                one::<BACK, 32>(f(b).add(74), v(b).add(64));
+            },
+            |b| {
+                let to = t.add(16 * b);
+                if BACK {
+                    copy::<8>(to, f(b).add(66));
+                    copy::<4>(to.add(8), f(b).add(106));
+                    copy::<2>(to.add(12), f(b));
+                    return;
+                }
+                let mut tail = [0u8; 16];
+                copy::<8>(f(b).add(66), tail.as_mut_ptr());
+                copy::<4>(f(b).add(106), tail.as_mut_ptr().add(8));
+                copy::<2>(f(b), tail.as_mut_ptr().add(12));
+                copy::<16>(tail.as_ptr(), to);
+            },
+        ),
+        Kq::Iq3xxs => each(range, |b| one::<BACK, 96>(f(b).add(2), v(b)), |b| one::<BACK, 2>(f(b), t.add(2 * b))),
+        Kq::Iq2xxs => each(range, |b| one::<BACK, 64>(f(b).add(2), v(b)), |b| one::<BACK, 2>(f(b), t.add(2 * b))),
+        Kq::Iq1s => each(range, |b| one::<BACK, 48>(f(b).add(2), v(b)), |b| one::<BACK, 2>(f(b), t.add(2 * b))),
+        Kq::Iq1m => each(range, |b| one::<BACK, 48>(f(b), v(b)), |b| one::<BACK, 8>(f(b).add(48), t.add(8 * b))),
+        Kq::Iq2xs | Kq::Iq2s => {
+            let s = kq == Kq::Iq2s;
+            each(range, |b| one::<BACK, 64>(f(b).add(2), v(b)), |b| {
+                if s { one::<BACK, 16>(f(b).add(66), t.add(16 * b)) } else { one::<BACK, 8>(f(b).add(66), t.add(8 * b)) }
+                one::<BACK, 2>(f(b), u.add(2 * b));
+            })
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The pieces of a file's block one after another into `to`.
@@ -186,11 +283,55 @@ fn scatter(from: &[u8], pieces: Pieces, block: &mut [u8]) {
     }
 }
 
+/// MXFP4's blocks of 32 weights, 17 bytes each in the file (the exponent, then 16 bytes of codes), apart as VRAM has them:
+/// `gather` of that packing in one walk over the source, where a call a piece took some ten times as long. Whether the
+/// kernels decode them all (`packable`).
+fn mx_apart(src: &[u8], codes: &mut [u8], exponents: &mut [u8]) -> bool {
+    let (mut least, mut most) = (u8::MAX, 0);
+    for ((block, codes), exponent) in src.chunks_exact(17).zip(codes.chunks_exact_mut(16)).zip(exponents) {
+        let e = block[0];
+        codes.copy_from_slice(&block[1..17]);
+        *exponent = e;
+        (least, most) = (least.min(e), most.max(e));
+    }
+    src.is_empty() || least >= 2 && most <= 254
+}
+
+/// `mx_apart` undone.
+fn mx_together(codes: &[u8], exponents: &[u8], dst: &mut [u8]) {
+    for ((block, codes), exponent) in dst.chunks_exact_mut(17).zip(codes.chunks_exact(16)).zip(exponents) {
+        block[0] = *exponent;
+        block[1..17].copy_from_slice(codes);
+    }
+}
+
+/// Whether the kernels decode every block of a matrix as the file stores it (`src`, whole blocks), or in words the first
+/// that they do not: an MXFP4 block whose exponent byte is 0 or 1, a factor that is a denormal, or 255, which the format
+/// has for "not a number". Any bytes of the other packings are weights.
+pub fn packable(kq: Kq, src: &[u8]) -> Result<(), String> {
+    if kq != Kq::Mxfp4 {
+        return Ok(());
+    }
+    match src.iter().step_by(17).position(|e| !(2..=254).contains(e)) {
+        Some(k) => Err(format!("block {k} of {} in an MXFP4 matrix has the exponent byte {}, where the engine computes with 2 to 254", src.len() / 17, src[17 * k])),
+        None => Ok(()),
+    }
+}
+
 /// A matrix as the file stores it (`src`, whole blocks) into its layout in VRAM (`dst`,
-/// `vram_bytes` long).
+/// `vram_bytes` long). Its blocks must be `packable`, which only MXFP4's can fail: for a matrix of a file that nothing
+/// has looked through yet, ask first, or this ends the program with `packable`'s words.
 pub fn pack(kq: Kq, src: &[u8], dst: &mut [u8]) {
     let blocks = src.len() / kq.block_bytes();
     assert!(src.len() == blocks * kq.block_bytes() && dst.len() == vram_bytes(kq, blocks, 256), "not whole blocks, or no room for them in VRAM's layout");
+    if kq == Kq::Mxfp4 {
+        let (codes, exponents) = dst.split_at_mut(blocks * 128);
+        if !mx_apart(src, codes, exponents) {
+            panic!("{}", packable(kq, src).unwrap_err());
+        }
+        exponents[blocks * 8..].fill(0);
+        return;
+    }
     match split_of(kq) {
         None => dst.copy_from_slice(src),
         Some(s) => {
@@ -276,27 +417,45 @@ pub fn unpack(kq: Kq, src: &[u8], dst: &mut [u8]) {
 
 /// Blocks `range` of a matrix as the file stores it (`src`, all of it) into its layout in VRAM (`dst`, where the matrix's
 /// `vram_bytes` begin), as `pack` puts them; the range that ends the matrix fills the layout's own end too. For several
-/// threads, each its blocks.
+/// threads, each its blocks. Returns whether the kernels decode them all (`packable`).
 ///
 /// Safety: `dst` is writable for the whole matrix's bytes, and nothing else reads or writes those of these blocks meanwhile.
-pub unsafe fn pack_blocks(kq: Kq, src: &[u8], dst: *mut u8, range: std::ops::Range<usize>) {
+pub unsafe fn pack_blocks(kq: Kq, src: &[u8], dst: *mut u8, range: std::ops::Range<usize>) -> bool {
     let n = kq.block_bytes();
-    let blocks = src.len() / n;
+    assert!(src.len() % n == 0);
+    pack_some(kq, &src[range.start * n..range.end * n], dst, src.len() / n, range)
+}
+
+/// `pack_blocks` where `src` has the blocks `range` alone, of a matrix of `blocks`.
+///
+/// Safety: as `pack_blocks`'.
+pub unsafe fn pack_some(kq: Kq, src: &[u8], dst: *mut u8, blocks: usize, range: std::ops::Range<usize>) -> bool {
+    let n = kq.block_bytes();
+    assert!(range.end <= blocks && src.len() == range.len() * n);
     // Safety: this function's own; every place below is inside the matrix's bytes.
     let to = |at: usize, len: usize| unsafe { std::slice::from_raw_parts_mut(dst.add(at), len) };
+    if kq == Kq::Mxfp4 {
+        if range.end == blocks {
+            to(blocks * 136, vram_bytes(kq, blocks, 256) - blocks * 136).fill(0);
+        }
+        return mx_apart(src, to(range.start * 128, range.len() * 128), to(blocks * 128 + range.start * 8, range.len() * 8));
+    }
     match split_of(kq) {
-        None => to(range.start * n, range.len() * n).copy_from_slice(&src[range.start * n..range.end * n]),
+        None => to(range.start * n, range.len() * n).copy_from_slice(src),
         Some(s) => {
-            let body = bytes_of(s.body);
-            for b in range.clone() {
-                gather(&src[b * n..][..n], s.body, to(b * body, body));
+            let (body, block) = (bytes_of(s.body), |b: usize| &src[(b - range.start) * n..][..n]);
+            // Safety: these blocks in the file's layout and the whole matrix in VRAM's, as asked above and by the caller. The file's bytes
+            // are only read.
+            let done = unsafe { moved::<false>(kq, src.as_ptr().cast_mut().wrapping_sub(range.start * n), dst, blocks, range.clone()) };
+            for b in range.clone().filter(|_| !done) {
+                gather(block(b), s.body, to(b * body, body));
             }
             let mut at = blocks * body;
             for &(pieces, stride) in s.tails {
                 let (own, end) = (bytes_of(pieces), (blocks * stride).div_ceil(16) * 16);
-                for b in range.clone() {
+                for b in range.clone().filter(|_| !done) {
                     let tail = to(at + b * stride, stride);
-                    gather(&src[b * n..][..n], pieces, tail);
+                    gather(block(b), pieces, tail);
                     tail[own..].fill(0);
                 }
                 if range.end == blocks {
@@ -306,15 +465,48 @@ pub unsafe fn pack_blocks(kq: Kq, src: &[u8], dst: *mut u8, range: std::ops::Ran
             }
         }
     }
+    true
+}
+
+/// Bytes of a block in the first part of its layout in VRAM: block b's begin at b times as many, and `pack_blocks` writes them whole.
+pub fn body_bytes(kq: Kq) -> usize {
+    split_of(kq).map_or(kq.block_bytes(), |s| bytes_of(s.body))
+}
+
+/// Blocks from `first` on of a matrix of `blocks` blocks, as the file stores them (`src`), laid out as VRAM holds them: the bytes behind one
+/// another into `out`, and for each stretch of them where it goes in the matrix's layout and how long it is. For a matrix that is brought
+/// there piece by piece. All pieces but the last are of a multiple of 8 blocks, so that each stretch begins and ends at a word.
+pub fn pack_piece(kq: Kq, src: &[u8], first: usize, blocks: usize, out: &mut Vec<u8>) -> Vec<(usize, usize)> {
+    let (count, body) = (src.len() / kq.block_bytes(), body_bytes(kq));
+    assert!(src.len() == count * kq.block_bytes() && first % 8 == 0 && (count % 8 == 0 || first + count == blocks) && first + count <= blocks, "blocks {first} to {} of {blocks}", first + count);
+    out.resize(vram_bytes(kq, count, 256), 0);
+    pack(kq, src, out);
+    let mut to = vec![(first * body, count * body)];
+    let mut area = blocks * body;
+    for &(_, stride) in split_of(kq).map_or(&[][..], |s| s.tails) {
+        // The piece's own area is rounded up to 16 bytes, and so is the matrix's: that end lies inside it.
+        to.push((area + first * stride, (count * stride).div_ceil(16) * 16));
+        area += (blocks * stride).div_ceil(16) * 16;
+    }
+    to
 }
 
 /// Blocks `range` of a matrix of `blocks` blocks in VRAM's layout (`src`, all of it) back as the
 /// file stores them, into the same blocks of `dst` (the whole matrix as the file stores it).
 pub fn unpack_blocks(kq: Kq, src: &[u8], blocks: usize, dst: &mut [u8], range: std::ops::Range<usize>) {
     let n = kq.block_bytes();
+    if kq == Kq::Mxfp4 {
+        let (codes, exponents) = src.split_at(blocks * 128);
+        return mx_together(&codes[range.start * 128..range.end * 128], &exponents[range.start * 8..range.end * 8], &mut dst[range.start * n..range.end * n]);
+    }
     match split_of(kq) {
         None => dst[range.start * n..range.end * n].copy_from_slice(&src[range.start * n..range.end * n]),
         Some(s) => {
+            assert!(range.end <= blocks && src.len() >= vram_bytes(kq, blocks, 256) && dst.len() == blocks * n);
+            // Safety: the whole matrix in either layout, as just asked. VRAM's bytes are only read.
+            if unsafe { moved::<true>(kq, dst.as_mut_ptr(), src.as_ptr().cast_mut(), blocks, range.clone()) } {
+                return;
+            }
             let body = bytes_of(s.body);
             for b in range.clone() {
                 scatter(&src[b * body..][..body], s.body, &mut dst[b * n..][..n]);
@@ -328,6 +520,19 @@ pub fn unpack_blocks(kq: Kq, src: &[u8], blocks: usize, dst: &mut [u8], range: s
                 at += (blocks * stride).div_ceil(16) * 16;
             }
         }
+    }
+}
+
+/// Block `b` of a matrix of `blocks` blocks in VRAM's layout (`src`, all of it) as the file stores it.
+pub fn block_of(kq: Kq, src: &[u8], blocks: usize, b: usize, to: &mut [u8]) {
+    let n = kq.block_bytes();
+    let Some(s) = split_of(kq) else { return to.copy_from_slice(&src[b * n..][..n]) };
+    let body = bytes_of(s.body);
+    scatter(&src[b * body..][..body], s.body, to);
+    let mut at = blocks * body;
+    for &(pieces, stride) in s.tails {
+        scatter(&src[at + b * stride..][..bytes_of(pieces)], pieces, to);
+        at += (blocks * stride).div_ceil(16) * 16;
     }
 }
 
@@ -345,6 +550,14 @@ impl Layout {
         assert!(kinds[0] == kinds[1] && cols % 256 == 0 && ff % 256 == 0, "gate and up of one packing, and rows of whole blocks");
         let gate = vram_bytes(kinds[0], ff, cols) / 16;
         Layout { gate, expert: 2 * gate + vram_bytes(kinds[2], cols, ff).div_ceil(16) }
+    }
+
+    /// Where the two matrices of an expert without a gate are, in packings of their own (`kinds`, up's and down's): up, `ff`
+    /// rows of `cols`, at 0; down, `cols` rows of `ff`, at `gate`, which is up's size here; the next expert at `expert`.
+    pub fn two(cols: usize, ff: usize, kinds: [Kq; 2]) -> Layout {
+        assert!(cols % 256 == 0 && ff % 256 == 0, "rows of whole blocks");
+        let gate = vram_bytes(kinds[0], ff, cols) / 16;
+        Layout { gate, expert: gate + vram_bytes(kinds[1], cols, ff) / 16 }
     }
 
     /// Bytes of an expert in VRAM.
@@ -370,6 +583,27 @@ pub fn pack_expert(matrices: [(&[u8], Kq); 3], cols: usize, ff: usize, dst: &mut
     let used = vram_bytes(matrices[2].1, cols, ff);
     pack(matrices[2].1, matrices[2].0, &mut down[..used]);
     down[used..].fill(0);
+}
+
+/// `pack_expert` of an expert of two matrices, up and down (`Layout::two`), or in words why the kernels cannot compute one of
+/// them (`packable`); what `dst` holds then is no expert.
+pub fn pack_two(matrices: [(&[u8], Kq); 2], cols: usize, ff: usize, dst: &mut [u8]) -> Result<(), String> {
+    let layout = Layout::two(cols, ff, matrices.map(|m| m.1));
+    assert_eq!(dst.len(), layout.bytes(), "room for one expert");
+    let (up, down) = dst.split_at_mut(16 * layout.gate);
+    for (((src, kq), dst), part) in matrices.into_iter().zip([up, down]).zip(["up", "down"]) {
+        let blocks = src.len() / kq.block_bytes();
+        if kq != Kq::Mxfp4 || src.len() % kq.block_bytes() != 0 || dst.len() != vram_bytes(kq, blocks, 256) {
+            pack(kq, src, dst); // refuses sizes that do not fit
+            continue;
+        }
+        let (codes, exponents) = dst.split_at_mut(blocks * 128);
+        if !mx_apart(src, codes, exponents) {
+            return Err(format!("the expert's {part}: {}", packable(kq, src).unwrap_err()));
+        }
+        exponents[blocks * 8..].fill(0);
+    }
+    Ok(())
 }
 
 /// `pack_expert` undone, into the three matrices as the file stores them.
@@ -711,6 +945,42 @@ fn weights(n: Unit, i: u32) -> vec4<f32> {
     let byte = (n.q[i / 4u] >> (8u * (i % 4u))) & 0xffu;
     let code = (vec4<u32>(byte) >> vec4<u32>(0u, 2u, 4u, 6u)) & vec4<u32>(3u);
     return (vec4<f32>(code) - 1.0) * n.d;
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// MXFP4's decode step. Unit a (0 to 7) of a block of 256 is its block a of 32 weights: code vec4 a, the low nibbles its
+/// weights 0 to 15 and the high ones 16 to 31, and that block's factor, 2^(e - 128) for its exponent byte e. The factor is
+/// made by its bits, which are right for the bytes 2 to 254 alone: `packable` refuses a matrix that holds another.
+const MXFP4: &str = r#"
+// MXFP4 as `pack` lays it out: every block of 256's 128 bytes of codes (vec4 0 to 7), then the blocks' eight exponent
+// bytes, two blocks to a vec4.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 8u + (rows * blocks + 1u) / 2u;
+}
+
+// A code's number, to be multiplied by its block's factor (`shared` puts them in workgroup memory).
+const LEVELS = array<f32, 16>(0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 0.0, -1.0, -2.0, -3.0, -4.0, -6.0, -8.0, -12.0);
+
+struct Unit {
+    q: vec4<u32>,  // the block's 16 bytes of codes
+    d: f32,        // its factor
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let k = r * blocks * 8u + u;
+    let e = (w[m + rows * blocks * 8u + k / 16u][k % 16u / 4u] >> (8u * (k % 4u))) & 255u;
+    return Unit(w[m + k], bitcast<f32>((e - 1u) << 23u));
+}
+
+// The unit's weights 4i to 4i + 3: the low nibbles of word i for i < 4, then the high nibbles of
+// word i - 4; each the factor times its number, exact.
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let c = (n.q[i % 4u] >> (4u * (i / 4u))) & 0x0f0f0f0fu;
+    return n.d * vec4<f32>(LEVELS[c & 15u], LEVELS[(c >> 8u) & 15u], LEVELS[(c >> 16u) & 15u], LEVELS[c >> 24u]);
 }
 
 fn place(u: u32, i: u32) -> u32 {
@@ -1282,7 +1552,7 @@ fn swap(text: &str, from: &str, to: &str) -> String {
     text.replace(from, to)
 }
 
-/// IQ4_XS's levels (`LEVELS`) in a table of workgroup memory that the first thread fills before
+/// IQ4_XS's or MXFP4's levels (`LEVELS`) in a table of workgroup memory that the first thread fills before
 /// anything else, in place of a constant array the kernel indexes by codes it reads. This card's
 /// driver makes each such index a load from memory, counted with the weights' loads, which come
 /// back in order: a thread then waits for every weight it asked for before it can use a level. A
@@ -1312,10 +1582,10 @@ fn shared(text: String) -> String {
     format!("{}    if (lane == 0u) {{\n        LEVELS = {levels};\n    }}\n    workgroupBarrier();\n{}", &text[..from], &text[to..])
 }
 
-/// Where `shared` puts the fill of IQ4_XS's levels in a kernel that marks it.
+/// Where `shared` puts the fill of the levels in a kernel that marks it.
 const LEVELS_HERE: &str = "    // the levels\n";
 
-fn decode(kq: Kq) -> &'static str {
+pub(crate) fn decode(kq: Kq) -> &'static str {
     match kq {
         Kq::Q4k => Q4K,
         Kq::Q5k => Q5K,
@@ -1331,6 +1601,7 @@ fn decode(kq: Kq) -> &'static str {
         Kq::Iq2s => iq2s(),
         Kq::Iq1s => iq1s(),
         Kq::Iq1m => iq1m(),
+        Kq::Mxfp4 => MXFP4,
     }
 }
 
@@ -1345,7 +1616,7 @@ pub(crate) fn from_first(kq: Kq, v: usize) -> usize {
 }
 
 /// A kernel of another file that decodes `kq` as these do (`unit`, `weights` and `place` on its
-/// binding `w`): Pos, DOT4, the decode and `text`, IQ4_XS's levels in workgroup memory (`shared`).
+/// binding `w`): Pos, DOT4, the decode and `text`, IQ4_XS's and MXFP4's levels in workgroup memory (`shared`).
 pub fn with_decode(kq: Kq, text: &str) -> String {
     shared([POS, DOT4, decode(kq), text].concat())
 }
@@ -1561,9 +1832,9 @@ pub fn fewer_threads() -> bool {
     std::env::var("KEYHOLE_KQ_SHAPE").is_ok_and(|v| v == "1")
 }
 
-/// Whether a row of `units` can be laid on `threads` threads (`partials`).
+/// Whether a row of `units` can be laid on `threads` threads (`partials`): not one of 48 units, on any number of them.
 pub fn fits(units: usize, threads: usize) -> bool {
-    units % 32 == 0 || (units < 32 && units % threads == 0)
+    threads.is_power_of_two() && threads <= 32 && (units % 32 == 0 || (units < 32 && units % threads == 0))
 }
 
 /// `experts_in` with `rows` rows a workgroup (dispatch (ff / rows, used, count)): every number of
@@ -1595,7 +1866,7 @@ pub struct Shape {
 /// Rows of a multiple of 32 units, or of fewer units than 32 that `threads` divides: then the
 /// sums past the units have none, and are 0.0.
 pub(crate) fn partials(units: usize, threads: usize) -> Vec<Vec<usize>> {
-    assert!(threads.is_power_of_two() && threads <= 32 && (units % 32 == 0 || (units < 32 && units % threads == 0)), "{units} units a row on {threads} threads");
+    assert!(fits(units, threads), "{units} units a row on {threads} threads");
     (0..32 / threads).map(|s| (0..).map(|m| threads * s + 32 * m).take_while(|&o| o < units).collect()).collect()
 }
 
@@ -2431,7 +2702,7 @@ mod tests {
 
     #[test]
     fn the_layout_in_vram_gives_the_file_back() {
-        for (kq, blocks) in [(Q4k, 12), (Q5k, 12), (Q6k, 12), (Q6k, 13), (Iq4xs, 12), (Iq4xs, 13), (Q2k, 12), (Q2k, 13), (Q3k, 12), (Q3k, 13), (Q20, 12), (Q20, 13), (Iq3s, 12), (Iq3s, 13), (Iq3xxs, 12), (Iq3xxs, 13), (Iq2xxs, 12), (Iq2xxs, 13), (Iq2xs, 12), (Iq2xs, 13), (Iq2s, 12), (Iq2s, 13), (Iq1s, 12), (Iq1s, 13), (Iq1m, 12), (Iq1m, 13)] {
+        for (kq, blocks) in [(Q4k, 12), (Q5k, 12), (Q6k, 12), (Q6k, 13), (Iq4xs, 12), (Iq4xs, 13), (Q2k, 12), (Q2k, 13), (Q3k, 12), (Q3k, 13), (Q20, 12), (Q20, 13), (Iq3s, 12), (Iq3s, 13), (Iq3xxs, 12), (Iq3xxs, 13), (Iq2xxs, 12), (Iq2xxs, 13), (Iq2xs, 12), (Iq2xs, 13), (Iq2s, 12), (Iq2s, 13), (Iq1s, 12), (Iq1s, 13), (Iq1m, 12), (Iq1m, 13), (Mxfp4, 12), (Mxfp4, 13)] {
             let file = random_blocks(kq, blocks, 3);
             let mut packed = vec![0xaa; vram_bytes(kq, blocks, 256)];
             pack(kq, &file, &mut packed);
@@ -2471,6 +2742,7 @@ mod tests {
             (2048, 512, Iq3xxs, Iq2xxs, 1_073_152),
             (2048, 512, Iq2xs, Iq2s, 942_080),
             (2048, 512, Iq1s, Iq1m, 638_976),
+            (2048, 512, Mxfp4, Mxfp4, 1_671_168),
         ];
         for (cols, ff, gate, down, bytes) in shapes {
             let layout = Layout::new(cols, ff, [gate, gate, down]);
@@ -2480,7 +2752,7 @@ mod tests {
         let q3 = Layout::new(2048, 512, [Q3k, Q3k, Q3k]);
         assert_eq!((q3.bytes(), 3 * Q3k.row_bytes(2048) * 512), (3 * 4096 * 112, 3 * 4096 * 110));
         let (cols, ff) = (512, 256);
-        for (gate, down) in [(Q4k, Q6k), (Iq4xs, Q5k), (Q5k, Q6k), (Q2k, Q3k), (Q3k, Q20), (Q20, Q2k), (Iq3s, Iq3s), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs)] {
+        for (gate, down) in [(Q4k, Q6k), (Iq4xs, Q5k), (Q5k, Q6k), (Q2k, Q3k), (Q3k, Q20), (Q20, Q2k), (Iq3s, Iq3s), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs), (Mxfp4, Mxfp4), (Iq3xxs, Mxfp4)] {
             let m: Vec<Vec<u8>> = [gate, gate, down].iter().zip([5, 6, 7]).map(|(&kq, s)| random_blocks(kq, cols * ff / 256, s)).collect();
             let mut expert = vec![0; Layout::new(cols, ff, [gate, gate, down]).bytes()];
             pack_expert([(&m[0], gate), (&m[1], gate), (&m[2], down)], cols, ff, &mut expert);
@@ -2488,6 +2760,124 @@ mod tests {
             let [a, b, c] = &mut back[..] else { unreachable!() };
             unpack_expert(&expert, [gate, gate, down], cols, ff, [a, b, c]);
             assert_eq!(back, m, "{gate:?} {down:?}");
+        }
+    }
+
+    /// The MXFP4 block written out by hand (kquants.rs `mxfp4_by_hand`), twice: where its bytes lie in VRAM, and each of its
+    /// weights alone out of the kernel.
+    #[test]
+    fn an_mxfp4_block_by_hand_in_vram() {
+        let (block, want) = crate::kquants::tests::mxfp4_by_hand();
+        let mut other = block.clone();
+        (0..8).for_each(|k| other[17 * k] = 70 + k as u8);
+        let mut packed = vec![0xaa; vram_bytes(Mxfp4, 2, 256)];
+        pack(Mxfp4, &[&block[..], &other].concat(), &mut packed);
+        let codes = [0xf0u8, 0xe1, 0xd2, 0xc3, 0xb4, 0xa5, 0x96, 0x87, 0x78, 0x69, 0x5a, 0x4b, 0x3c, 0x2d, 0x1e, 0x0f];
+        let lies: Vec<u8> = [&codes[..], &codes, &[0x97; 96], &codes, &codes, &[0x97; 96], &[127, 130, 2, 61, 126, 128, 129, 252], &[70, 71, 72, 73, 74, 75, 76, 77]].concat();
+        assert_eq!(packed, lies);
+        let Some(gpu) = Gpu::of_a_test() else { return };
+        // Position t's input is 1 at t and 0 elsewhere: its product with row r is weight t of block r.
+        let x: Vec<f32> = (0..256 * 256).map(|i| if i / 256 == i % 256 { 1.0 } else { 0.0 }).collect();
+        let pos = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        gpu.queue.write_buffer(&pos, 0, &crate::qwen4_kernels::pos(0, 256));
+        let (w, xb, y) = (gpu.weights(&packed), gpu.weights(bytes(&x)), gpu.storage(256 * 2 * 4));
+        let got = run(&gpu, &[(&gpu.kernel(&product(Mxfp4, 1, 1), &[("ROWS", 2.0), ("BLOCKS", 1.0)]), &[&pos, &w, &xb, &y], product_groups(2, 256, 1, 1))], &y, 512);
+        let mut second = vec![0f32; 256];
+        Mxfp4.dequantize(&other, &mut second);
+        for t in 0..256 {
+            assert_eq!((got[2 * t], got[2 * t + 1]), (want[t], second[t]), "weight {t}");
+        }
+    }
+
+    /// Where each block of 32 weights of an MXFP4 matrix lies, for rows of 24, 48 and 96 of them, over a matrix's first and last
+    /// rows: block u of row r at vec4 r units + u with its codes, and its exponent byte at the same place of the bytes behind
+    /// all codes; so does `pack_blocks` lay it, in ranges that end within a row, and each part of an expert of two matrices.
+    #[test]
+    fn mxfp4_lies_in_vram_block_by_block() {
+        let check = |file: &[u8], vram: &[u8], units: usize, rows: usize, what: &str| {
+            for (r, u) in (0..rows).flat_map(|r| (0..units).map(move |u| (r, u))) {
+                let k = r * units + u;
+                assert_eq!(vram[16 * k..][..16], file[17 * k + 1..][..16], "{what}: the codes of row {r}, unit {u}");
+                assert_eq!(vram[16 * units * rows + k], file[17 * k], "{what}: the exponent of row {r}, unit {u}");
+            }
+            assert!(vram[17 * units * rows..].iter().all(|&b| b == 0), "{what}: the end");
+        };
+        let mut next = crate::kquants::tests::random(77);
+        let mut matrix = |blocks: usize| -> Vec<u8> { (0..17 * 8 * blocks).map(|i| if i % 17 == 0 { 2 + (next() % 253) as u8 } else { next() as u8 }).collect() };
+        for (cols, rows) in [(768usize, 1usize), (768, 5), (768, 64), (1536, 3), (1536, 7), (3072, 1), (3072, 5)] {
+            let (units, blocks) = (cols / 32, rows * cols / 256);
+            let file = matrix(blocks);
+            let what = format!("{rows} x {cols}");
+            let mut whole = vec![0xaa; vram_bytes(Mxfp4, rows, cols)];
+            pack(Mxfp4, &file, &mut whole);
+            check(&file, &whole, units, rows, &what);
+            // One, two, three blocks at a time, the last ones first.
+            let mut parts = vec![0xaa; whole.len()];
+            let (mut end, mut n) = (blocks, 1);
+            while end > 0 {
+                let from = end.saturating_sub(n);
+                // Safety: the matrix's own bytes, one range after the other.
+                unsafe { pack_blocks(Mxfp4, &file, parts.as_mut_ptr(), from..end) };
+                (end, n) = (from, n % 3 + 1);
+            }
+            assert!(parts == whole, "{what} in parts");
+        }
+        let (cols, ff) = (768, 4096);
+        let (up, down) = (matrix(cols * ff / 256), matrix(cols * ff / 256));
+        let mut expert = vec![0xaa; Layout::two(cols, ff, [Mxfp4; 2]).bytes()];
+        pack_two([(&up, Mxfp4), (&down, Mxfp4)], cols, ff, &mut expert).unwrap();
+        let (up_there, down_there) = expert.split_at(up.len());
+        check(&up, up_there, cols / 32, ff, "up");
+        check(&down, down_there, ff / 32, cols, "down");
+    }
+
+    /// An exponent byte the kernels cannot take is refused in words, wherever in a matrix it is, and the least and the
+    /// greatest that they take are not; an expert's words say which matrix, and its place is left as it was.
+    #[test]
+    fn an_mxfp4_exponent_out_of_range_is_refused() {
+        let good = random_blocks(Mxfp4, 3, 8);
+        for (block, e) in [(0, 0u8), (0, 1), (11, 1), (23, 255), (23, 0)] {
+            let mut bad = good.clone();
+            bad[17 * block] = e;
+            assert_eq!(packable(Mxfp4, &bad).unwrap_err(), format!("block {block} of 24 in an MXFP4 matrix has the exponent byte {e}, where the engine computes with 2 to 254"));
+            assert!(packable(Iq4xs, &bad).is_ok(), "the same bytes as another packing");
+        }
+        for e in [2, 254] {
+            let mut edge = good.clone();
+            (0..24).for_each(|k| edge[17 * k] = e);
+            assert_eq!(packable(Mxfp4, &edge), Ok(()));
+        }
+        // A code byte of 0 or 255 is no exponent.
+        let mut codes = good.clone();
+        codes.iter_mut().enumerate().filter(|(i, _)| i % 17 != 0).for_each(|(i, b)| *b = if i % 2 == 0 { 0 } else { 255 });
+        assert_eq!(packable(Mxfp4, &codes), Ok(()));
+        let (cols, ff) = (256, 512);
+        let (up, mut down) = (random_blocks(Mxfp4, 512, 9), random_blocks(Mxfp4, 512, 10));
+        down[17 * 4095] = 255;
+        let mut place = vec![0xaa; Layout::two(cols, ff, [Mxfp4; 2]).bytes()];
+        let said = pack_two([(&up, Mxfp4), (&down, Mxfp4)], cols, ff, &mut place).unwrap_err();
+        assert!(said.starts_with("the expert's down: block 4095 of 4096 "), "{said}");
+    }
+
+    /// An expert of two matrices: up at 0 and down behind it, each as `pack` lays it out, at the sizes of 4,096 rows of 768 in
+    /// MXFP4 (its bytes in the file), of two packings, and of an odd count of blocks, whose tails are rounded up.
+    #[test]
+    fn an_expert_of_two_matrices() {
+        let layout = Layout::two(768, 4096, [Mxfp4; 2]);
+        assert_eq!((layout.gate * 16, layout.bytes(), 2 * Mxfp4.row_bytes(768) * 4096), (1_671_168, 3_342_336, 3_342_336));
+        for (cols, ff, up, down) in [(768usize, 1024usize, Mxfp4, Mxfp4), (512, 256, Iq3xxs, Mxfp4), (512, 256, Mxfp4, Q4k), (256, 256, Iq2s, Iq1s), (768, 256, Mxfp4, Iq2xs)] {
+            // Up is ff rows of cols and down cols rows of ff: as many blocks each.
+            let m = [(random_blocks(up, ff * cols / 256, 5), up), (random_blocks(down, ff * cols / 256, 6), down)];
+            let layout = Layout::two(cols, ff, [up, down]);
+            let mut expert = vec![0xaa; layout.bytes()];
+            pack_two([(&m[0].0, up), (&m[1].0, down)], cols, ff, &mut expert).unwrap();
+            assert_eq!(expert.len(), vram_bytes(up, ff, cols) + vram_bytes(down, cols, ff));
+            let halves = expert.split_at(16 * layout.gate);
+            for ((file, kq), half) in m.iter().zip([halves.0, halves.1]) {
+                let mut back = vec![0; file.len()];
+                unpack(*kq, half, &mut back);
+                assert!(back == *file, "{up:?} and {down:?}: {kq:?}");
+            }
         }
     }
 
@@ -2559,6 +2949,17 @@ mod tests {
         }
     }
 
+    /// `fits` says what `partials` takes, for the rows of 24, 48 and 96 units too: a caller that asks first is not refused.
+    #[test]
+    fn a_row_is_laid_where_fits_says_so() {
+        for units in [8, 16, 24, 32, 48, 64, 96, 128, 384] {
+            for threads in [1, 2, 3, 4, 8, 12, 16, 24, 32, 64] {
+                let laid = std::panic::catch_unwind(|| partials(units, threads)).is_ok();
+                assert_eq!(fits(units, threads), laid, "{units} units on {threads} threads");
+            }
+        }
+    }
+
     /// A dense matrix of 37 rows for 11 positions: the step's kernel and the batch's give the same
     /// bits, and both what the CPU's kernel gives within the rounding of the order of the sums.
     /// So do the kernels of every shape a run takes and of a batch's blocks of workgroups, for runs
@@ -2567,7 +2968,7 @@ mod tests {
     fn dense_products_of_a_step_and_of_a_batch() {
         let Some(gpu) = Gpu::of_a_test() else { return };
         let (rows, count) = (37usize, 11usize);
-        for (kq, cols) in [(Q4k, 1024usize), (Q6k, 1024), (Q4k, 512), (Q6k, 768), (Q5k, 1024), (Q5k, 512), (Iq4xs, 1024), (Iq4xs, 768), (Q2k, 1024), (Q2k, 512), (Q3k, 1024), (Q3k, 768), (Q20, 1024), (Q20, 512), (Iq3s, 1024), (Iq3s, 768), (Iq3xxs, 1024), (Iq3xxs, 768), (Iq2xxs, 1024), (Iq2xxs, 512), (Iq2xs, 1024), (Iq2xs, 768), (Iq2s, 1024), (Iq2s, 512), (Iq1s, 1024), (Iq1s, 768), (Iq1m, 1024), (Iq1m, 512)] {
+        for (kq, cols) in [(Q4k, 1024usize), (Q6k, 1024), (Q4k, 512), (Q6k, 768), (Q5k, 1024), (Q5k, 512), (Iq4xs, 1024), (Iq4xs, 768), (Q2k, 1024), (Q2k, 512), (Q3k, 1024), (Q3k, 768), (Q20, 1024), (Q20, 512), (Iq3s, 1024), (Iq3s, 768), (Iq3xxs, 1024), (Iq3xxs, 768), (Iq2xxs, 1024), (Iq2xxs, 512), (Iq2xs, 1024), (Iq2xs, 768), (Iq2s, 1024), (Iq2s, 512), (Iq1s, 1024), (Iq1s, 768), (Iq1m, 1024), (Iq1m, 512), (Mxfp4, 1024), (Mxfp4, 768), (Mxfp4, 1536), (Mxfp4, 3072)] {
             let file = random_blocks(kq, rows * cols / 256, 30);
             let mut packed = vec![0; vram_bytes(kq, rows, cols)];
             pack(kq, &file, &mut packed);
@@ -2592,6 +2993,11 @@ mod tests {
                 }
             }
             gpu.queue.write_buffer(&pos, 0, &crate::qwen4_kernels::pos(0, count));
+            // The step in fewer threads a row, for the packing whose rows have 24, 48 and 96 units.
+            for shape in [(32, 1), (16, 1), (8, 1), (8, 2), (4, 2)].map(|(threads, rows)| Shape { threads, rows }).into_iter().filter(|s| kq == Mxfp4 && fits(cols / 32, s.threads)) {
+                let got = run(&gpu, &[(&gpu.kernel(&step_as(kq, cols, shape), &constants), &[&pos, &w, &xb, &y], groups_of(rows, count, rows_a_group(shape)))], &y, count * rows);
+                assert_eq!(bits(&got), bits(&step), "{kq:?} {cols}: {shape:?}: not a step's bits");
+            }
         }
     }
 
@@ -2608,7 +3014,7 @@ mod tests {
         let picks: [&[u32]; 3] = [&[2, 0, 1], &[1, 2], &[0]];
         let weights: [&[f32]; 3] = [&[0.5, 0.3, 0.2], &[0.7, 0.3], &[1.0]];
         let x: Vec<f32> = (0..count as u64).flat_map(|t| input(cols, 60 + t)).collect();
-        for (gk, down, more) in [(Q4k, Q4k, 0), (Q4k, Q6k, 0), (Iq4xs, Q5k, 0), (Q5k, Q6k, 0), (Iq4xs, Q4k, 0), (Q4k, Q5k, 37), (Q6k, Q6k, 0), (Q2k, Q3k, 0), (Q20, Q2k, 37), (Q3k, Q20, 0), (Iq3s, Q4k, 0), (Iq4xs, Iq3s, 0), (Iq3xxs, Iq2xxs, 0), (Iq2xxs, Iq3xxs, 37), (Iq2xs, Iq2s, 0), (Iq2s, Iq1s, 0), (Iq1s, Iq1m, 37), (Iq1m, Iq2xs, 0)] {
+        for (gk, down, more) in [(Q4k, Q4k, 0), (Q4k, Q6k, 0), (Iq4xs, Q5k, 0), (Q5k, Q6k, 0), (Iq4xs, Q4k, 0), (Q4k, Q5k, 37), (Q6k, Q6k, 0), (Q2k, Q3k, 0), (Q20, Q2k, 37), (Q3k, Q20, 0), (Iq3s, Q4k, 0), (Iq4xs, Iq3s, 0), (Iq3xxs, Iq2xxs, 0), (Iq2xxs, Iq3xxs, 37), (Iq2xs, Iq2s, 0), (Iq2s, Iq1s, 0), (Iq1s, Iq1m, 37), (Iq1m, Iq2xs, 0), (Mxfp4, Mxfp4, 0), (Iq4xs, Mxfp4, 37)] {
             let kinds = [gk, gk, down];
             let mut layout = Layout::new(cols, ff, kinds);
             layout.expert += more;
@@ -2742,7 +3148,7 @@ mod tests {
             let w: Vec<f32> = (0..used).map(|j| 1.0 / (2.0 + j as f32 + t as f32 * 0.37)).collect();
             weights.push(w);
         }
-        for (gk, down) in [(Iq4xs, Iq4xs), (Iq4xs, Q4k), (Iq4xs, Q5k), (Iq4xs, Q6k), (Q4k, Q6k), (Q2k, Q3k), (Q3k, Q20), (Q20, Q2k), (Iq3s, Q4k), (Iq4xs, Iq3s), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs)] {
+        for (gk, down) in [(Iq4xs, Iq4xs), (Iq4xs, Q4k), (Iq4xs, Q5k), (Iq4xs, Q6k), (Q4k, Q6k), (Q2k, Q3k), (Q3k, Q20), (Q20, Q2k), (Iq3s, Q4k), (Iq4xs, Iq3s), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs), (Mxfp4, Mxfp4)] {
             let kinds = [gk, gk, down];
             let layout = Layout::new(cols, ff, kinds);
             let mut layer = vec![0u8; n_experts as usize * layout.bytes()];

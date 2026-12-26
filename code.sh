@@ -49,7 +49,11 @@ effort=
 # of VRAM). Qwen4-35B-A3B (the words qwen4-35b and qwen4-35b-exact) is told the same: its template's own efforts
 # are xhigh, high and low, and medium is its high (docs/qwen4-35b.md, "The chat format"); how long it thinks under
 # Claude Code was not measured.
-case "${1:-}" in *Qwen3.8-Flash-Next* | *Qwen4-35B-A3B*) effort="--effort medium" ;; esac
+# A family is told by the file's path, but for NemoChonk-Nano's, which is told first, by its own name: its folder may be in one
+# that is named after another model.
+told=${1:-}
+case "${told##*[/\\]}" in NemoChonk-Nano-*) told= ;; esac
+case "$told" in *Qwen3.8-Flash-Next* | *Qwen4-35B-A3B*) effort="--effort medium" ;; esac
 # KEYHOLE_SERVED=1: Claude Code on an engine that runs already (the Keyhole app's, on KEYHOLE_PORT), in the folder
 # this is called from: no rig is taken and no server started, and what follows are Claude Code's arguments. The
 # context is the engine's own, as /v1/models says it. The app opens it in a terminal of its own, which stays open
@@ -125,7 +129,7 @@ out=$((ctx / 4))
 log=$PWD/results/cache/code.log
 if [ -z "$served" ]; then # the server, unless one runs already
 shed=()
-case "${serve[0]:-}" in *Qwen3.8-Flash-Next* | *Qwen4-35B-A3B*)
+case "$told" in *Qwen3.8-Flash-Next* | *Qwen4-35B-A3B*)
     if [ "$ctx" -ge 131072 ]; then whole=4; else whole=2; fi
     mark=${KEYHOLE_SHED:-0} whole=${KEYHOLE_SHED_WHOLE:-$whole}
     [ "$mark" -gt 0 ] && shed=(--shed "$mark" --shed-whole "$whole") ;;

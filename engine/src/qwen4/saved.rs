@@ -52,7 +52,7 @@ impl Plan {
     }
 
     /// Where the row of `block` of the buffer `unit` begins in the rows' file.
-    fn at(&self, unit: usize, block: usize) -> u64 {
+    pub(crate) fn at(&self, unit: usize, block: usize) -> u64 {
         let before: u64 = self.units[..unit].iter().sum();
         (block / BLOCKS) as u64 * self.chunk() + before * BLOCKS as u64 + (block % BLOCKS) as u64 * self.units[unit]
     }

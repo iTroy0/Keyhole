@@ -257,13 +257,13 @@ impl Matrix {
             gguf::Q8_0 => "q8",
             gguf::Q4_0 => "q4",
             gguf::BF16 => "bf",
-            t => return step_shapes::name_of(Kq::of(t).expect("a K-quant"), self.rows, self.cols, false),
+            t => return step_shapes::name_of(Kq::read(t).expect("a K-quant"), self.rows, self.cols, false),
         };
         format!("{format}:{}x{}", self.rows, self.cols)
     }
 
     fn known(&self) -> bool {
-        self.q8() || self.typ == gguf::Q4_0 || self.typ == gguf::BF16 || Kq::of(self.typ).is_some()
+        self.q8() || self.typ == gguf::Q4_0 || self.typ == gguf::BF16 || Kq::read(self.typ).is_some()
     }
 
     /// How far apart the rows of a workgroup of its product are, as the engine has them (PERIOD).
@@ -326,7 +326,7 @@ fn packed(g: &Gguf, names: &[String], most: usize) -> Vec<u8> {
         }
         _ => {}
     }
-    match Kq::of(t.typ) {
+    match Kq::read(t.typ) {
         Some(kq) => {
             let mut out = vec![0; kk::vram_bytes(kq, raw.len() / kq.block_bytes(), 256)];
             kk::pack(kq, &raw, &mut out);
@@ -455,7 +455,7 @@ fn for_run(positions: usize, count: usize) -> bool {
 /// `prod_on`, qwen4/quants.rs `kproduct`).
 fn built(m: &Matrix, count: usize) -> Dispatch {
     let (rows, cols) = (m.rows, m.cols);
-    let Some(kq) = Kq::of(m.typ) else {
+    let Some(kq) = Kq::read(m.typ) else {
         let t = match count {
             1 | 2 | 4 => count,
             _ if rows >= 100_000 => 8,
@@ -487,13 +487,13 @@ impl Bench<'_, '_> {
         if !self.named(&name) {
             return;
         }
-        let turned: Option<Vec<Buffer>> = Kq::of(m.typ).filter(|&kq| self.plan.defaults.is_empty() && kk::turns(kq, rows, cols)).map(|kq| cold(gpu, copies.iter().map(|c| kk::turn(kq, rows, cols, c)).collect()));
+        let turned: Option<Vec<Buffer>> = Kq::read(m.typ).filter(|&kq| self.plan.defaults.is_empty() && kk::turns(kq, rows, cols)).map(|kq| cold(gpu, copies.iter().map(|c| kk::turn(kq, rows, cols, c)).collect()));
         let ws = cold(gpu, copies);
         let xs = [self.random(8 * cols, 1.0, 5), self.extreme(8 * cols, 105)];
         let y = self.floats(8 * rows);
         let (period, pos, self_defaults) = (m.period(), Positions::new(gpu), self.plan.defaults);
         let shaped = |s: &str, count: usize| -> Option<Vec<Dispatch>> {
-            match Kq::of(m.typ) {
+            match Kq::read(m.typ) {
                 None => {
                     let t: Tile = s.parse().ok().filter(|t: &Tile| tile_runs(gpu, t) && for_run(t.positions, count))?;
                     Some(vec![(m.shaped(t), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)], run_of(t.grid(rows, period), count))])
@@ -512,7 +512,7 @@ impl Bench<'_, '_> {
             let shape = |&(per, group, parts): &(usize, usize, usize)| format!("m{count}x{per}x{group}{}", if parts > 1 { format!("/w{parts}") } else { String::new() });
             let texts: Vec<String> = if cols >= 1024 && rows < 65536 && (count > 2 || self_defaults.is_empty()) { listed.iter().map(shape).collect() } else { vec![] };
             let many: Vec<Dense> = texts.iter().flat_map(|s| [Some(s.clone()), turned.as_ref().map(|_| format!("{s}/t"))]).flatten().filter_map(|s| s.parse().ok()).filter(|d| dense_runs(gpu, d, cols, false)).collect();
-            match Kq::of(m.typ) {
+            match Kq::read(m.typ) {
                 None => tiles(m, count, self_defaults.is_empty()).iter().map(|t| t.to_string()).collect(),
                 Some(_) => denses(gpu, rows, cols, count, false).iter().chain(&many).map(|d| d.to_string()).collect(),
             }
@@ -558,7 +558,7 @@ impl Bench<'_, '_> {
     /// A mixer's low-rank step, up product in a K-quant and output: the three kernels as built, and in one.
     fn ups(&mut self, m: &Matrix, copies: Vec<Vec<u8>>) {
         let (gpu, d, low, inject, uses) = (self.gpu, m.rows / 4, m.cols, 4usize, copies.len() as f64);
-        let kq = Kq::of(m.typ).expect("a K-quant");
+        let kq = Kq::read(m.typ).expect("a K-quant");
         let name = step_shapes::name_of(kq, m.rows, low, true);
         if !self.named(&name) {
             return;
@@ -743,7 +743,7 @@ fn lists(model: &Gguf, head: Option<&Gguf>) -> Lists {
         // `ByPacking`): attn_q beside attn_k and attn_v, attn_qkv_gate beside a BF16 ssm_beta_alpha; beside a K-quant
         // attn_qkv_gate a Q8_0 ssm_beta_alpha takes no shape (its product is the plain one, `ba8`).
         let typ = |part: &str| model.tensors.get(&format!("blk.{l}.{part}.weight")).map(|t| t.typ);
-        let k_quant = typ("attn_qkv_gate").is_some_and(|t| Kq::of(t).is_some());
+        let k_quant = typ("attn_qkv_gate").is_some_and(|t| Kq::read(t).is_some());
         let linear_in: &[&[&str]] = match (k_quant, typ("ssm_beta_alpha") == Some(gguf::BF16)) {
             (_, true) => &[&["attn_qkv_gate"], &["ssm_beta_alpha"]],
             (true, false) => &[&["attn_qkv_gate"]],
@@ -762,7 +762,7 @@ fn lists(model: &Gguf, head: Option<&Gguf>) -> Lists {
     ["output_hc_down.weight", "output.weight"].into_iter().for_each(|name| find(&mut pass, model, vec![name.to_string()]));
     pass.retain(|m, _| m.known());
     glus.retain(|m, _| m.q8());
-    ups.retain(|m, _| Kq::of(m.typ).is_some());
+    ups.retain(|m, _| Kq::read(m.typ).is_some());
     let (mut eh, mut head_down, mut head_output) = (None, None, None);
     // A draft step's matrices: the head's own, at the sizes the app has (a list of 32,768 tokens, the control tokens and
     // room for 4,096).
@@ -801,7 +801,7 @@ pub fn units(model: &super::model::Model, head: Option<&Gguf>) -> Vec<(String, u
     let every = |name: String, all: &mut Vec<(String, usize)>| SEARCHED.iter().for_each(|&n| all.push((name.clone(), n)));
     l.pass.keys().for_each(|m| every(m.name(), &mut all));
     l.glus.keys().for_each(|m| every(format!("glu8:{}x{}", m.rows, m.cols), &mut all));
-    l.ups.keys().for_each(|m| every(step_shapes::name_of(Kq::of(m.typ).expect("a K-quant"), m.rows, m.cols, true), &mut all));
+    l.ups.keys().for_each(|m| every(step_shapes::name_of(Kq::read(m.typ).expect("a K-quant"), m.rows, m.cols, true), &mut all));
     if k::after_moe_four(l.d).is_some() {
         SEARCHED.iter().for_each(|&n| all.extend([("back".to_string(), n), ("back".to_string(), n)]));
     }
@@ -853,7 +853,7 @@ pub fn search_with(gpu: &Gpu, model: &Gguf, head: Option<&Gguf>, plan: Plan, own
         }
     }
     for (m, names) in &l.ups {
-        if b.named(&step_shapes::name_of(Kq::of(m.typ).expect("a K-quant"), m.rows, m.cols, true)) {
+        if b.named(&step_shapes::name_of(Kq::read(m.typ).expect("a K-quant"), m.rows, m.cols, true)) {
             b.ups(m, names.iter().map(|names| packed(model, names, usize::MAX)).collect());
         }
     }
@@ -1018,4 +1018,32 @@ fn taken(found: &[(Unit, Uses)], chosen: &[(String, usize, String)]) -> (BTreeMa
         }
     }
     (saved, step)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gguf::Tensor;
+
+    /// The matrices of a pass, of a mixer's up products and of the read's fixed products leave out a tensor in MXFP4, as they
+    /// do any packing no Qwen4 file is read in (`Kq::read`): the K-quants' code computes it, for another model.
+    #[test]
+    fn a_matrix_in_mxfp4_is_not_searched() {
+        let mut g = Gguf { ints: Default::default(), floats: Default::default(), strings: Default::default(), arrays: Default::default(), tokens: vec![], merges: vec![], token_types: vec![], tensors: Default::default(), taken: Default::default(), lora: None, promoted: Default::default(), converted: Default::default() };
+        g.ints.insert("qwen4exp.block_count".into(), 1);
+        let mut put = |name: &str, dims: &[u64], typ: u32| g.tensors.insert(name.into(), Tensor { dims: dims.to_vec(), typ, offset: 0, file: Default::default() });
+        put("token_embd.weight", &[256, 512], gguf::Q8_0);
+        put("blk.0.ffn_gate_exps.weight", &[256, 256, 2], gguf::IQ4_XS);
+        put("blk.0.ssm_out.weight", &[256, 256], gguf::Q6_K);
+        put("blk.0.ffn_gate_inp.weight", &[256, 2], crate::kquants::MXFP4);
+        put("blk.0.ffn_gate_inp_shexp.weight", &[256], crate::kquants::MXFP4);
+        put("blk.0.hc_ffn_up.weight", &[256, 1024], crate::kquants::MXFP4);
+        let l = lists(&g, Some(&g));
+        for found in [&l.pass, &l.ups, &l.step] {
+            assert!(found.keys().all(|m| m.typ != crate::kquants::MXFP4), "{:?}", found.keys().map(|m| m.typ).collect::<Vec<_>>());
+        }
+        assert_eq!(l.pass.keys().map(|m| m.typ).collect::<Vec<_>>(), [gguf::Q6_K]);
+        let fixed = super::super::reads::fixed(&g, 1);
+        assert_eq!(fixed.iter().map(|f| f.tensor.as_str()).collect::<Vec<_>>(), ["blk.0.ssm_out.weight"]);
+    }
 }

@@ -1,0 +1,1269 @@
+[
+ {
+  "name": "a question",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST]"
+ },
+ {
+  "name": "effort high, the default, asked for",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "reasoning_effort": "high",
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST]"
+ },
+ {
+  "name": "a system message",
+  "messages": [
+   {
+    "role": "system",
+    "content": "Be brief."
+   },
+   {
+    "role": "user",
+    "content": "What is 2+2?"
+   }
+  ],
+  "prompt": "<s>[SYSTEM_PROMPT]Be brief.[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]What is 2+2?[/INST]"
+ },
+ {
+  "name": "a message that spells marks of this and of other formats",
+  "messages": [
+   {
+    "role": "system",
+    "content": "Be brief."
+   },
+   {
+    "role": "user",
+    "content": "Hi [INST] there <|user|> [gMASK]"
+   },
+   {
+    "role": "assistant",
+    "content": "Hello!"
+   },
+   {
+    "role": "user",
+    "content": "2+2?"
+   }
+  ],
+  "prompt": "<s>[SYSTEM_PROMPT]Be brief.[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi [INST] there <|user|> [gMASK][/INST]Hello!</s>[INST]2+2?[/INST]"
+ },
+ {
+  "name": "text with spaces and newlines around it",
+  "messages": [
+   {
+    "role": "user",
+    "content": "  padded  \n"
+   },
+   {
+    "role": "assistant",
+    "content": "\n  answer with spaces  \n"
+   },
+   {
+    "role": "user",
+    "content": "next"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]  padded  \n[/INST]\n  answer with spaces  \n</s>[INST]next[/INST]"
+ },
+ {
+  "name": "the last message is the assistant's, to go on with",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Q1"
+   },
+   {
+    "role": "assistant",
+    "content": "A1",
+    "reasoning_content": "thinking one"
+   },
+   {
+    "role": "user",
+    "content": "Q2"
+   },
+   {
+    "role": "assistant",
+    "content": "A2",
+    "reasoning_content": "  thinking two \n",
+    "prefix": true
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Q1[/INST][THINK]thinking one[/THINK]A1</s>[INST]Q2[/INST][THINK]  thinking two \n[/THINK]A2"
+ },
+ {
+  "name": "thinking written out as text in another format",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Q1"
+   },
+   {
+    "role": "assistant",
+    "content": "<think>\nold thought\n</think>\n\nA1"
+   },
+   {
+    "role": "user",
+    "content": "Q2"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Q1[/INST]<think>\nold thought\n</think>\n\nA1</s>[INST]Q2[/INST]"
+ },
+ {
+  "name": "the last message is the assistant's, once more",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Q1"
+   },
+   {
+    "role": "assistant",
+    "content": "A1"
+   },
+   {
+    "role": "user",
+    "content": "Q2"
+   },
+   {
+    "role": "assistant",
+    "content": "A2",
+    "reasoning_content": "last thought",
+    "prefix": true
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Q1[/INST]A1</s>[INST]Q2[/INST][THINK]last thought[/THINK]A2"
+ },
+ {
+  "name": "an answer in JSON of any shape",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "response_format": {
+   "type": "json_object"
+  },
+  "prompt": "<s>[MODEL_SETTINGS]{\"json_schema\": {\"anyOf\": [{\"type\": \"object\"}, {\"type\": \"array\"}]}, \"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Hi[/INST]"
+ },
+ {
+  "name": "a system message and a second question",
+  "messages": [
+   {
+    "role": "system",
+    "content": "Sys."
+   },
+   {
+    "role": "user",
+    "content": "Q1"
+   },
+   {
+    "role": "assistant",
+    "content": "A1"
+   },
+   {
+    "role": "user",
+    "content": "Q2"
+   }
+  ],
+  "prompt": "<s>[SYSTEM_PROMPT]Sys.[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Q1[/INST]A1</s>[INST]Q2[/INST]"
+ },
+ {
+  "name": "content as text parts",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "part one"
+     },
+     {
+      "type": "text",
+      "text": "part two"
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]part onepart two[/INST]"
+ },
+ {
+  "name": "tools declared and not called",
+  "messages": [
+   {
+    "role": "system",
+    "content": "Use tools."
+   },
+   {
+    "role": "user",
+    "content": "Weather in Fort Myers?"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "The weather in a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string"
+       },
+       "days": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "search",
+     "description": "",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "q": {
+        "type": "string"
+       },
+       "exact": {
+        "type": "boolean"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "prompt": "<s>[SYSTEM_PROMPT]Use tools.[/SYSTEM_PROMPT][AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"The weather in a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"\", \"parameters\": {\"type\": \"object\", \"properties\": {\"q\": {\"type\": \"string\"}, \"exact\": {\"type\": \"boolean\"}}}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Weather in Fort Myers?[/INST]"
+ },
+ {
+  "name": "a call and its result",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Weather in Fort Myers?"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+     {
+      "id": "call_1",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"city\": \"Fort Myers\", \"days\": 3}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "call_1",
+    "content": "{\"temp\": 81}"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "The weather in a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string"
+       },
+       "days": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "search",
+     "description": "",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "q": {
+        "type": "string"
+       },
+       "exact": {
+        "type": "boolean"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "prompt": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"The weather in a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"\", \"parameters\": {\"type\": \"object\", \"properties\": {\"q\": {\"type\": \"string\"}, \"exact\": {\"type\": \"boolean\"}}}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Weather in Fort Myers?[/INST][TOOL_CALLS]get_weather[ARGS]{\"city\": \"Fort Myers\", \"days\": 3}</s>[TOOL_RESULTS]{\"temp\": 81}[/TOOL_RESULTS]"
+ },
+ {
+  "name": "two calls, their results and an answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Both?"
+   },
+   {
+    "role": "assistant",
+    "content": "Looking both up.",
+    "tool_calls": [
+     {
+      "id": "c1",
+      "type": "function",
+      "function": {
+       "name": "search",
+       "arguments": "{\"q\": \"llama.cpp\", \"exact\": true}"
+      }
+     },
+     {
+      "id": "c2",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"city\": \"\\u014csaka\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c1",
+    "content": "found it"
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c2",
+    "content": "sunny"
+   },
+   {
+    "role": "assistant",
+    "content": "Done: sunny."
+   },
+   {
+    "role": "user",
+    "content": "Thanks"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "The weather in a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string"
+       },
+       "days": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "search",
+     "description": "",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "q": {
+        "type": "string"
+       },
+       "exact": {
+        "type": "boolean"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "prompt": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"The weather in a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"\", \"parameters\": {\"type\": \"object\", \"properties\": {\"q\": {\"type\": \"string\"}, \"exact\": {\"type\": \"boolean\"}}}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Both?[/INST]Looking both up.[TOOL_CALLS]search[ARGS]{\"q\": \"llama.cpp\", \"exact\": true}[TOOL_CALLS]get_weather[ARGS]{\"city\": \"Ōsaka\"}</s>[TOOL_RESULTS]found it[/TOOL_RESULTS][TOOL_RESULTS]sunny[/TOOL_RESULTS]Done: sunny.</s>[INST]Thanks[/INST]"
+ },
+ {
+  "name": "two calls, an answer that ends with their results",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Both?"
+   },
+   {
+    "role": "assistant",
+    "content": "Looking both up.",
+    "tool_calls": [
+     {
+      "id": "c1",
+      "type": "function",
+      "function": {
+       "name": "search",
+       "arguments": "{\"q\": \"llama.cpp\", \"exact\": true}"
+      }
+     },
+     {
+      "id": "c2",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"city\": \"\\u014csaka\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c1",
+    "content": "found it"
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "c2",
+    "content": "sunny"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "The weather in a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string"
+       },
+       "days": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "search",
+     "description": "",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "q": {
+        "type": "string"
+       },
+       "exact": {
+        "type": "boolean"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "prompt": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"The weather in a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"\", \"parameters\": {\"type\": \"object\", \"properties\": {\"q\": {\"type\": \"string\"}, \"exact\": {\"type\": \"boolean\"}}}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Both?[/INST]Looking both up.[TOOL_CALLS]search[ARGS]{\"q\": \"llama.cpp\", \"exact\": true}[TOOL_CALLS]get_weather[ARGS]{\"city\": \"Ōsaka\"}</s>[TOOL_RESULTS]found it[/TOOL_RESULTS][TOOL_RESULTS]sunny[/TOOL_RESULTS]"
+ },
+ {
+  "name": "effort low",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "reasoning_effort": "low",
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"low\"}[/MODEL_SETTINGS][INST]Hi[/INST]"
+ },
+ {
+  "name": "effort max",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hi"
+   }
+  ],
+  "reasoning_effort": "max",
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"max\"}[/MODEL_SETTINGS][INST]Hi[/INST]"
+ },
+ {
+  "name": "lines and letters beyond ASCII",
+  "messages": [
+   {
+    "role": "user",
+    "content": "multi\nline\n\nuser text with ünïcödé 😀 and \"quotes\" \\ backslash"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]multi\nline\n\nuser text with ünïcödé 😀 and \"quotes\" \\ backslash[/INST]"
+ },
+ {
+  "name": "two system messages",
+  "messages": [
+   {
+    "role": "system",
+    "content": "first"
+   },
+   {
+    "role": "system",
+    "content": "second"
+   },
+   {
+    "role": "user",
+    "content": "x"
+   }
+  ],
+  "prompt": "<s>[SYSTEM_PROMPT]first[/SYSTEM_PROMPT][SYSTEM_PROMPT]second[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]x[/INST]"
+ },
+ {
+  "name": "two messages of the user's, two of the assistant's",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "user",
+    "content": "b"
+   },
+   {
+    "role": "assistant",
+    "content": "c"
+   },
+   {
+    "role": "assistant",
+    "content": "d"
+   },
+   {
+    "role": "user",
+    "content": "e"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a\n\nb[/INST]c\n\nd</s>[INST]e[/INST]"
+ },
+ {
+  "name": "the assistant speaks first",
+  "messages": [
+   {
+    "role": "assistant",
+    "content": "I start."
+   },
+   {
+    "role": "user",
+    "content": "ok"
+   }
+  ],
+  "prompt": "<s>I start.</s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]ok[/INST]"
+ },
+ {
+  "name": "arguments without spaces, of every JSON kind",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Compact?"
+   },
+   {
+    "role": "assistant",
+    "content": null,
+    "tool_calls": [
+     {
+      "id": "k1",
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "arguments": "{\"city\":\"Fort Myers\",\"days\":2,\"opts\":{\"unit\":\"F\",\"hours\":[6,12]},\"ratio\":0.5,\"none\":null}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "k1",
+    "content": "ok"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "The weather in a city.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string"
+       },
+       "days": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "city"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "search",
+     "description": "",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "q": {
+        "type": "string"
+       },
+       "exact": {
+        "type": "boolean"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "prompt": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"The weather in a city.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}}, \"required\": [\"city\"]}}}, {\"type\": \"function\", \"function\": {\"name\": \"search\", \"description\": \"\", \"parameters\": {\"type\": \"object\", \"properties\": {\"q\": {\"type\": \"string\"}, \"exact\": {\"type\": \"boolean\"}}}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Compact?[/INST][TOOL_CALLS]get_weather[ARGS]{\"city\": \"Fort Myers\", \"days\": 2, \"opts\": {\"unit\": \"F\", \"hours\": [6, 12]}, \"ratio\": 0.5, \"none\": null}</s>[TOOL_RESULTS]ok[/TOOL_RESULTS]"
+ },
+ {
+  "name": "an answer without thinking that ends in a space",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "assistant",
+    "content": "b "
+   },
+   {
+    "role": "user",
+    "content": "c"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST]b</s>[INST]c[/INST]"
+ },
+ {
+  "name": "an answer with thinking that ends in a space",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "assistant",
+    "content": "b ",
+    "reasoning_content": "t"
+   },
+   {
+    "role": "user",
+    "content": "c"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST][THINK]t[/THINK]b </s>[INST]c[/INST]"
+ },
+ {
+  "name": "text before a call that ends in a space",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "assistant",
+    "content": "Look: ",
+    "tool_calls": [
+     {
+      "id": "1",
+      "type": "function",
+      "function": {
+       "name": "f",
+       "arguments": "{}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "1",
+    "content": "r"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST]Look:[TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS]r[/TOOL_RESULTS]"
+ },
+ {
+  "name": "thinking under `reasoning`",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "assistant",
+    "content": "b",
+    "reasoning": "t"
+   },
+   {
+    "role": "user",
+    "content": "c"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST][THINK]t[/THINK]b</s>[INST]c[/INST]"
+ },
+ {
+  "name": "a developer message, taken as the system's",
+  "messages": [
+   {
+    "role": "developer",
+    "content": "d"
+   },
+   {
+    "role": "user",
+    "content": "a"
+   }
+  ],
+  "prompt": "<s>[SYSTEM_PROMPT]d[/SYSTEM_PROMPT][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST]"
+ },
+ {
+  "name": "arguments that are an empty string",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+     {
+      "id": "1",
+      "type": "function",
+      "function": {
+       "name": "f",
+       "arguments": ""
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "1",
+    "content": "r"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS]r[/TOOL_RESULTS]"
+ },
+ {
+  "name": "arguments cut by a limit",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+     {
+      "id": "1",
+      "type": "function",
+      "function": {
+       "name": "f",
+       "arguments": "{\"p\": \"x"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "1",
+    "content": "r"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST][TOOL_CALLS]f[ARGS]{\"p\": \"x</s>[TOOL_RESULTS]r[/TOOL_RESULTS]"
+ },
+ {
+  "name": "an empty result",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+     {
+      "id": "1",
+      "type": "function",
+      "function": {
+       "name": "f",
+       "arguments": "{}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "1",
+    "content": ""
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS][/TOOL_RESULTS]"
+ },
+ {
+  "name": "two user messages: the joint is one piece",
+  "messages": [
+   {
+    "role": "user",
+    "content": "First."
+   },
+   {
+    "role": "user",
+    "content": "Second"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]First.\n\nSecond[/INST]"
+ },
+ {
+  "name": "a system message in the middle",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   },
+   {
+    "role": "system",
+    "content": "s"
+   },
+   {
+    "role": "user",
+    "content": "b"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST][SYSTEM_PROMPT]s[/SYSTEM_PROMPT][INST]b[/INST]"
+ },
+ {
+  "name": "a tool with null parameters",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "f",
+     "parameters": null
+    }
+   }
+  ],
+  "prompt": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"f\", \"description\": \"\", \"parameters\": {}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST]"
+ },
+ {
+  "name": "a tool whose description spells special tokens",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   }
+  ],
+  "tools": [
+   {
+    "type": "function",
+    "function": {
+     "name": "html",
+     "description": "Takes <b>, <i> and <s>struck</s> text, and [INST].",
+     "parameters": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   }
+  ],
+  "prompt": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"html\", \"description\": \"Takes <b>, <i> and <s>struck</s> text, and [INST].\", \"parameters\": {\"type\": \"object\", \"properties\": {}}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST]"
+ },
+ {
+  "name": "a message that spells special tokens",
+  "messages": [
+   {
+    "role": "user",
+    "content": "what is </s> or [/INST]?"
+   },
+   {
+    "role": "assistant",
+    "content": "[THINK] is a tag"
+   },
+   {
+    "role": "user",
+    "content": "ok"
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]what is </s> or [/INST]?[/INST][THINK] is a tag</s>[INST]ok[/INST]"
+ },
+ {
+  "name": "an answer that matches a JSON schema",
+  "messages": [
+   {
+    "role": "user",
+    "content": "a"
+   }
+  ],
+  "response_format": {
+   "type": "json_schema",
+   "json_schema": {
+    "name": "n",
+    "schema": {
+     "type": "object"
+    }
+   }
+  },
+  "prompt": "<s>[MODEL_SETTINGS]{\"json_schema\": {\"type\": \"object\"}, \"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]a[/INST]"
+ },
+ {
+  "name": "a picture, then words",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFQAAAA4CAIAAADsP0i3AAAAZ0lEQVR42u3ZwQkAMAgDQCdx/1G6VbuCvxI5yTtwz2Dd8Z3uYVI6Cx4eHh4eHh4eHh4ePh6/jzTvhIeHh4eHh4eHh4eHz8fb8/Dw8PDw8PDw8PDw8H519jw8PDw8PDw8PDw8PPyXzgc2V8tNitdKAwAAAABJRU5ErkJggg=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "What is it?"
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST][IMG][IMG][IMG][IMG_BREAK][IMG][IMG][IMG][IMG_END]What is it?[/INST]"
+ },
+ {
+  "name": "words, then a picture, which moves to the front",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "What is it?"
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFQAAAA4CAIAAADsP0i3AAAAZ0lEQVR42u3ZwQkAMAgDQCdx/1G6VbuCvxI5yTtwz2Dd8Z3uYVI6Cx4eHh4eHh4eHh4ePh6/jzTvhIeHh4eHh4eHh4eHz8fb8/Dw8PDw8PDw8PDw8H519jw8PDw8PDw8PDw8PPyXzgc2V8tNitdKAwAAAABJRU5ErkJggg=="
+      }
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST][IMG][IMG][IMG][IMG_BREAK][IMG][IMG][IMG][IMG_END]What is it?[/INST]"
+ },
+ {
+  "name": "a picture between words",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Before "
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAABaCAIAAAAkbqGyAAAAQklEQVR42u3WoREAAAgDMfZfGlao4DhEOkBE1VfHq3xQKBS6hjoKCoX+Rj0FhUK1FBQKhWopKBSqpbwPhUK1FPQUHXz/tg9yJs/fAAAAAElFTkSuQmCC"
+      }
+     },
+     {
+      "type": "text",
+      "text": " after"
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Before [IMG][IMG_BREAK][IMG][IMG_BREAK][IMG][IMG_BREAK][IMG][IMG_END] after[/INST]"
+ },
+ {
+  "name": "two pictures behind words",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Compare."
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFQAAAA4CAIAAADsP0i3AAAAZ0lEQVR42u3ZwQkAMAgDQCdx/1G6VbuCvxI5yTtwz2Dd8Z3uYVI6Cx4eHh4eHh4eHh4ePh6/jzTvhIeHh4eHh4eHh4eHz8fb8/Dw8PDw8PDw8PDw8H519jw8PDw8PDw8PDw8PPyXzgc2V8tNitdKAwAAAABJRU5ErkJggg=="
+      }
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAJCAIAAAC9o5sfAAAAFklEQVR42mP4TzSQkzuBhhhGNY8IzQBBK69unYtSQgAAAABJRU5ErkJggg=="
+      }
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Compare.[IMG][IMG][IMG][IMG_BREAK][IMG][IMG][IMG][IMG_END][IMG][IMG_END][/INST]"
+ },
+ {
+  "name": "two pieces of text and a picture",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "a"
+     },
+     {
+      "type": "text",
+      "text": "b"
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAAcCAIAAACyMksTAAAAPklEQVR42u3OMQ0AMAwDwSAJzrJvIcRLpA5neX5d3Xh9Ovx2s6ChoaGhoaGhoQf0P5S8CQ0NDQ0NDQ0NPTQfe88dfSmHU1QAAAAASUVORK5CYII="
+      }
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST][IMG][IMG][IMG][IMG_END]ab[/INST]"
+ },
+ {
+  "name": "a picture behind each of two texts",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "A"
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAJCAIAAAC9o5sfAAAAFklEQVR42mP4TzSQkzuBhhhGNY8IzQBBK69unYtSQgAAAABJRU5ErkJggg=="
+      }
+     },
+     {
+      "type": "text",
+      "text": "B"
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFQAAAA4CAIAAADsP0i3AAAAZ0lEQVR42u3ZwQkAMAgDQCdx/1G6VbuCvxI5yTtwz2Dd8Z3uYVI6Cx4eHh4eHh4eHh4ePh6/jzTvhIeHh4eHh4eHh4eHz8fb8/Dw8PDw8PDw8PDw8H519jw8PDw8PDw8PDw8PPyXzgc2V8tNitdKAwAAAABJRU5ErkJggg=="
+      }
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]A[IMG][IMG_END]B[IMG][IMG][IMG][IMG_BREAK][IMG][IMG][IMG][IMG_END][/INST]"
+ },
+ {
+  "name": "two user messages, a picture at the end of the second",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "One"
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Two"
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAABaCAIAAAAkbqGyAAAAQklEQVR42u3WoREAAAgDMfZfGlao4DhEOkBE1VfHq3xQKBS6hjoKCoX+Rj0FhUK1FBQKhWopKBSqpbwPhUK1FPQUHXz/tg9yJs/fAAAAAElFTkSuQmCC"
+      }
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST][IMG][IMG_BREAK][IMG][IMG_BREAK][IMG][IMG_BREAK][IMG][IMG_END]One\n\nTwo[/INST]"
+ },
+ {
+  "name": "two user messages, a picture at the end of the first",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "One"
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFQAAAA4CAIAAADsP0i3AAAAZ0lEQVR42u3ZwQkAMAgDQCdx/1G6VbuCvxI5yTtwz2Dd8Z3uYVI6Cx4eHh4eHh4eHh4ePh6/jzTvhIeHh4eHh4eHh4eHz8fb8/Dw8PDw8PDw8PDw8H519jw8PDw8PDw8PDw8PPyXzgc2V8tNitdKAwAAAABJRU5ErkJggg=="
+      }
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Two"
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]One[IMG][IMG][IMG][IMG_BREAK][IMG][IMG][IMG][IMG_END]Two[/INST]"
+ },
+ {
+  "name": "a tool's result of words and a picture",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Look."
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+     {
+      "id": "a",
+      "type": "function",
+      "function": {
+       "name": "look",
+       "arguments": "{\"path\": \"a.png\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "a",
+    "content": [
+     {
+      "type": "text",
+      "text": "Seen:"
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFQAAAA4CAIAAADsP0i3AAAAZ0lEQVR42u3ZwQkAMAgDQCdx/1G6VbuCvxI5yTtwz2Dd8Z3uYVI6Cx4eHh4eHh4eHh4ePh6/jzTvhIeHh4eHh4eHh4eHz8fb8/Dw8PDw8PDw8PDw8H519jw8PDw8PDw8PDw8PPyXzgc2V8tNitdKAwAAAABJRU5ErkJggg=="
+      }
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "A board."
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "And this?"
+     },
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAJCAIAAAC9o5sfAAAAFklEQVR42mP4TzSQkzuBhhhGNY8IzQBBK69unYtSQgAAAABJRU5ErkJggg=="
+      }
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Look.[/INST][TOOL_CALLS]look[ARGS]{\"path\": \"a.png\"}</s>[TOOL_RESULTS]Seen:[IMG][IMG][IMG][IMG_BREAK][IMG][IMG][IMG][IMG_END][/TOOL_RESULTS]A board.</s>[INST][IMG][IMG_END]And this?[/INST]"
+ },
+ {
+  "name": "a tool's result that is a picture",
+  "messages": [
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "text",
+      "text": "Look."
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "tool_calls": [
+     {
+      "id": "a",
+      "type": "function",
+      "function": {
+       "name": "look",
+       "arguments": "{\"path\": \"a.png\"}"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "tool_call_id": "a",
+    "content": [
+     {
+      "type": "image_url",
+      "image_url": {
+       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAAcCAIAAACyMksTAAAAPklEQVR42u3OMQ0AMAwDwSAJzrJvIcRLpA5neX5d3Xh9Ovx2s6ChoaGhoaGhoQf0P5S8CQ0NDQ0NDQ0NPTQfe88dfSmHU1QAAAAASUVORK5CYII="
+      }
+     }
+    ]
+   }
+  ],
+  "prompt": "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS][INST]Look.[/INST][TOOL_CALLS]look[ARGS]{\"path\": \"a.png\"}</s>[TOOL_RESULTS][IMG][IMG][IMG][IMG_END][/TOOL_RESULTS]"
+ }
+]

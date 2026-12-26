@@ -5,7 +5,7 @@ import path from "node:path";
 import { KEYHOLE, fold } from "../common.mjs";
 import { inspect } from "../engine/inspect.mjs";
 import { nameOf, plan } from "../engine/modes.mjs";
-import { earlierFigures, fit, ramVars } from "../fit.mjs";
+import { beginNano, earlierFigures, fit, ramVars } from "../fit.mjs";
 import { releaseHome } from "../host/update-install.mjs";
 import { STARTS, bytes, where } from "../models/catalog.mjs";
 import { present } from "../models/download.mjs";
@@ -39,6 +39,23 @@ export function startOf(name, own = []) {
     if (file || at) throw new Error(`${last} is not a file of Keyhole's list: a model file of your own is added in Keyhole's window, with "Use own model", and served here by the name it has there`);
     throw new Error(`there is no model ${typed}${meant(near(bare(typed), [...NAMES, ...own.map(p => [p.name])].map(names => [names[0], ...names.map(bare)]))) || ":"} keyhole-cli list names them`);
 }
+/** Whether a name is NemoChonk-Nano's own, no file's: a pull, a serve or a tune then takes the file of it that suits this PC. */
+export const namesNano = name => ["nemochonk", "nemochonknano", "nemochonknano95ba7bpreview"].includes(bare(name ?? ""));
+/** The start of the file of NemoChonk-Nano picked for this PC (app/fit/picks.mjs); with `folder` the one picked of its files there, where there are
+ *  any: the first of them where none of those loads here or this PC is not read, whose start then says why it does not. */
+export function nanoStart(given, folder = null) {
+    const all = STARTS.filter(s => s.file.kind === "nemo"), there = folder ? all.filter(s => here(folder, s.file)) : [];
+    const id = beginNano(given.pc, 0, given.loads, there.length ? there.map(s => s.file.id) : null), pick = all.find(s => s.file.id === id) ?? there[0];
+    if (pick) return pick;
+    throw new Error(given.pc?.gpu ? "no file of NemoChonk-Nano loads on this PC: keyhole-cli list says which files fit it" : "which file of NemoChonk-Nano? This PC's GPU could not be read, so none is picked for it: keyhole-cli list names them");
+}
+/** Why a file of NemoChonk-Nano does not load on this PC, by its figures `f` (app/fit.mjs) at the context they are of, and what would; "" where it does,
+ *  where this PC's parts are not read, and for the other models. */
+export function noLoad(file, f) {
+    if (file.kind !== "nemo" || f?.fits == null || !(f.short > 0 || f.more > 0)) return "";
+    if (!(f.more > 0) && f.loadsAt) return `${file.id} does not load on this PC's card at a context of ${f.full.toLocaleString("en-US")}: ${f.loadsAt.toLocaleString("en-US")} is the longest it has the VRAM for`;
+    return `${file.id} does not load on this PC: it lacks ${[f.short > 0 && `${f.short} GB of VRAM`, f.more > 0 && `${f.more} GB of RAM`].filter(Boolean).join(" and ")}`;
+}
 /** `startOf` for a command of the list's files alone, which refuses a file of one's own: `why` ends the sentence. */
 export function listed(name, { settings }, why) {
     const start = startOf(name, settings?.own);
@@ -52,6 +69,7 @@ export function listed(name, { settings }, why) {
  *  the list's file where it is here, else one's own. */
 export function startFor(name, given) {
     const { mode, own = [], ownId } = given.settings ?? {};
+    if (namesNano(name)) return nanoStart(given, folderOf(given));
     if (name) {
         const start = startOf(name, own), mine = !start.own && own.find(p => bare(p.name) === bare(name));
         return mine && !here(folderOf(given), start.file) ? ownStart(mine) : start;

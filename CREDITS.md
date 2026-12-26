@@ -18,6 +18,9 @@ possible.
 |---|---|---|---|---|
 | **Qwen3.8-Flash-Next** | the Qwen Team, Alibaba Group (`Qwen/Qwen3.8-Flash-Next`, a gated repository) | `ggml-org/Qwen3.8-Flash-Next-GGUF`, revision `a3e717e66206`: the weights in IQ4_NL (two files), the vision file `mmproj-...-Q8_0.gguf`, the drafting head `mtp-...-Q4_0.gguf`, "automatically converted using https://github.com/ggml-org/convert" from Qwen's model and Inco AI's draft model; from the same repository and revision, the weights in Q8_0 (two files, for `qwen-q8`), of which `qwen-fixed8` takes 100 tensors, 0.38 GB, by range requests (`results/files.md`) | the Qwen Community License 1.0 (tag `qwen-community-1.0`; "Copyright (c) 2026 Qwen"); the GGUF repository's tag is "other". Read the license on the model's page before you use it | the model the engine runs (`engine/src/qwen4.rs`, `qwen4_vision.rs`); its tokenizer, chat template and sampling settings come from the file (`tokenizer.rs`, `qwen.rs`, `sampling.rs`) |
 | **Qwen4-35B-A3B, the GSQ-RCO files** | ISTA-DASLab (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`), quantized from the Qwen Team's `Qwen/Qwen4-35B-A3B` by their GSQ and RCO methods | revision `38e9fe264223`: the eight builds (IQ2_S to Q4_K_S) and the n-gram table in Q8_0, downloaded by the app or by hand; none is in this repository | Apache-2.0, on its card (read 2026-12-20) | the catalog's files of 2.75 to 4.5 bits a weight ([docs/quants.md](docs/quants.md), "The files with packings under 4 bits"); their card's figures are quoted as theirs |
+| **NemoChonk-Nano-95B-A7B-Preview** | Mistral AI and NVIDIA (`mistralai/NemoChonk-Nano-95B-A7B-Preview`); GGUF by Unsloth | `unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF`, revision `230bd63684ec`: UD-Q4_K_XL (two files), the drafting head `mtp-...-Q8_0.gguf` and the vision file `mmproj-BF16.gguf`, and `imatrix_unsloth.gguf_file`, whose counts of each expert's uses are the model's warm-up file (`engine/fixtures/nemo-warm-1200.bin`, made by `lab/nemocheck.py`) | `mistral-5-ecosystem-open-weight-license`, as the file's header names it: an MIT licence with a condition by revenue. Read it on the model's page before you use the model | the third model family the engine runs (`engine/src/nemo.rs`, `nemo_kernels.rs`, [docs/nemochonk.md](docs/nemochonk.md)); its tokenizer, chat template and sampling settings come from the file |
+| **NemoChonk-Nano-95B-A7B-Preview, the GSQ-RCO files** | ISTA-DASLab (`ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF`), quantized from the makers' model by their GSQ and RCO methods | revision `e91443894077`: the five builds of 2.25 to 3.25 bits a weight, of which IQ3_XXS and IQ2_XXS were run | `mistral-5-ecosystem-open-weight-license`, on their card (read 2026-12-26): the model's own licence | the catalog's smaller files of it ([docs/nemochonk.md](docs/nemochonk.md#2-the-files)); their card's scores are quoted as theirs |
+| **Qwen4-35B-A3B-Uncensored, the AD files** | AtomicChat (`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`), an edit of the Qwen Team's `Qwen/Qwen4-35B-A3B` | revision `15a106ab34b6`: six builds of 2 to 5 bits, whose headers were checked; none was run | Apache-2.0, on its card (read 2026-12-26) | the catalog's **Qwen4 Uncensored** list ([docs/qwen4-35b.md](docs/qwen4-35b.md#10-an-uncensored-copy)) |
 | **Qwen3.8-27B** | the Qwen Team (`Qwen/Qwen3.8-27B`); GGUF by Unsloth | `unsloth/Qwen3.8-27B-GGUF`: `Qwen3.8-27B-UD-Q3_K_XL.gguf` and its head `MTP/mtp-Qwen3.8-27B-Q4_0.gguf` | Apache-2.0, on both cards | the dense model the big one is compared with, on llama.cpp only; it also served as llama.cpp's tokenizer for the text fixtures (`lab/qwenfixture.py`) |
 | **Ornith-1.5-122B, Ornith-1.5-35B-A3B** | `ornith-ai` (by their cards, Ornith-1.0 "was developed on top of Qwen3.5 and Gemma4") | `ornith-ai/Ornith-1.5-122B-GGUF`, revision `8d5893d767c4`: `Ornith-1.5-122B-Q4_K_M.gguf`; `ornith-ai/Ornith-1.5-35B-A3B-GGUF`, revision `12393612fd4f`: `Ornith-1.5-35B-Q4_K_M.gguf` | MIT (`license: mit` on the cards downloaded with the files) | a model the engine ran until 2026-12-04 (`results/archive/ornith.md`): the lab's reference of its architecture, checked against llama.cpp on the file, and the check and warm-up files it makes for the engine (`results/archive/ornith.md`) |
 | **gpt-oss-120b, gpt-oss-20b** (run by the engine until 2026-12-04; `results/archive/engine.md`) | OpenAI (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`); GGUF by ggml-org, "automatically converted using https://github.com/ggml-org/convert", as the cards downloaded with the files state | `ggml-org/gpt-oss-120b-GGUF`, `ggml-org/gpt-oss-20b-GGUF`, MXFP4 | Apache-2.0 on OpenAI's cards, and on the GGUF repositories' cards as downloaded with the files | the second model family the engine runs (`engine/src/model.rs`, `batch.rs`, `harmony.rs`) |
@@ -29,7 +32,9 @@ possible.
 modelling code for this architecture in `transformers` (`modeling_qwen4_exp.py`; Apache-2.0, as the
 header of the copy read on the project's PC states) was read, with llama.cpp's `src/models/qwen4exp.cpp`, to write the model down
 (`docs/qwen4exp.md`) and the lab's reference (`lab/qwen4.py`); neither is copied into this
-repository (`docs/prior-art.md`, "What Qwen3.8-Flash-Next is built from").
+repository (`docs/prior-art.md`, "What Qwen3.8-Flash-Next is built from"). For NemoChonk-Nano llama.cpp's
+`src/models/nemochonk.cpp` and `src/models/delta-net-base.cpp` were read in the same way, at commit 237d04487, to write
+`docs/nemochonk.md` and `lab/nemochonk.py`.
 
 ## llama.cpp and ggml
 
@@ -52,7 +57,8 @@ parts were written after their functions step for step (below, and `NOTICE`):
   cuts text into tokens as it does, Unicode tables of the same version included. All three are
   checked token for token against fixtures made with llama.cpp b12675 (`engine/src/qwen.rs`,
   `harmony.rs`, `tokenizer.rs`, `tokenizer/letters.rs`; `lab/qwenfixture.py`, `lab/servefixture.py`;
-  `engine/fixtures/`).
+  `engine/fixtures/`). NemoChonk-Nano's (`mistral.rs`, `tokenizer/tekken.rs`) are checked against the model
+  file's own template, run by Jinja2, and texts cut by llama.cpp b13708 (commit 237d04487).
 - **Pictures.** The engine resizes a picture as llama.cpp's `mtmd-image.cpp` does (`resize_pillow`,
   itself a port of Pillow's bicubic resize) and takes llama.cpp's limits on a picture's tokens
   (`engine/src/qwen4_vision.rs`).
@@ -60,7 +66,8 @@ parts were written after their functions step for step (below, and `NOTICE`):
   (`engine against`: its logits on the same file and tokens) and the speed this engine is held
   against on the same PC (`results/archive/baselines.md`, `results/drafting.md`). Its drivers for the drafting
   head and its `--reasoning-budget` were read before the engine's were built; the quantity the
-  engine weighs a draft by is its `--spec-draft-p-min` quantity (`engine/src/qwen4.rs`).
+  engine weighs a draft by is its `--spec-draft-p-min` quantity (`engine/src/qwen4.rs`). NemoChonk-Nano's
+  reference in the lab was held against its build 13708 ([docs/nemochonk.md](docs/nemochonk.md#12-how-it-is-checked)).
 
 **Copied, or written after another project's code step for step.** `NOTICE` carries llama.cpp's MIT
 text ("Copyright (c) 2023-2026 The ggml authors") for all of these, and Pillow's license for the two
@@ -76,6 +83,11 @@ resizes:
 - The pre-tokenizer `qwen35` in `engine/src/tokenizer.rs` follows llama.cpp's
   `unicode_regex_split_custom_qwen35` step for step, and its `gpt-4o` rule takes its alternatives as
   llama.cpp's `llama-vocab.cpp` gives them.
+- The pre-tokenizer `tekken-num3` (`engine/src/tokenizer/tekken.rs`) cuts text as llama.cpp's regular
+  expressions for it do (`src/llama-vocab.cpp`), with its table of characters' categories
+  (`engine/src/tokenizer/cats.rs`, from Python's Unicode data, the same at every character). **Sharkjpg** wrote it
+  (#32), with the texts and the lengths of their pieces that its test reads
+  (`engine/fixtures/tekken-pieces.json`).
 - The lab's roundings in `lab/qwen4_lossy.py` follow llama.cpp's `quantize_row_q4_0_ref`,
   `quantize_row_q8_0_ref` and `quantize_row_iq4_nl_impl`; `lab/qwen4_finer.py` searches a block's
   scale the same way; and `lab/qwen4.py`'s `q8` rounds a product's input as ggml-cpu's

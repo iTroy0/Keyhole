@@ -4,7 +4,7 @@
 // missing, it says less rather than guess. docs/app.md, "Measure this PC", gives the rules in words.
 import { split } from "./lines.mjs";
 
-/** Qwen4-35B-A3B's experts: 40 layers of 256. */
+/** Qwen4-35B-A3B's experts: 40 layers of 256; another model's are given (`experts`). */
 export const EXPERTS = 10240;
 const GB = 1e9, GIB = 2 ** 30;
 /** The thresholds, as shares of a written token's time on the CPU's clock (`ms per token`) or in GB:
@@ -28,14 +28,16 @@ const count = n => n.toLocaleString("en-US");
  *  the bytes of VRAM other programs held before the runs (null where not read; both null on an integrated GPU, whose
  *  memory is the PC's RAM), `headless` where the reply was written without a drafting head ({ change }: how this start gets
  *  one, or null where a setting leaves it out; null where the head drafted), `limits` the start's memory settings
- *  ({ ram: GB locked, ramDefault: this PC's default, ramSet: set by hand, vram: "VRAM for experts, at most" in GB or null }).
+ *  (`instead`: another file of the model that this PC's memory holds, app/fit/picks.mjs, for where the drive is the limit;
+ *  { ram: GB locked, ramDefault: this PC's default, ramSet: set by hand, vram: "VRAM for experts, at most" in GB or null }).
  *  Returns { limit, line, change }: `limit` "memory", "cpu", "drive", "gpu" or null; `line` the whole of it in words;
  *  `change` the suggestion alone, or null. */
-export function verdict({ got = {}, ref = null, write = null, card = null, others = null, headless = null, limits = {} }) {
+export function verdict({ got = {}, ref = null, write = null, card = null, others = null, headless = null, limits = {}, experts = EXPERTS, instead = null }) {
     const head = got.writing != null ? `Writing ${one(got.writing)} tok/s${ref?.writing ? `, ${pct(got.writing / ref.writing)}% of the reference PC` : ""}.` : "";
     const say = (limit, words, change = null) => ({ limit, line: [head, words, change].filter(Boolean).join(" "), change });
-    // Without a head every pass is paid for one token, where the head's drafts share it among some four.
-    if (headless) return say("head", "The main limit: no drafting head, so each pass of the GPU writes one token.", headless.change);
+    // Without a head every pass is paid for one token, where the head's drafts share it among some four; NemoChonk-Nano still
+    // drafts by copying from the context there, and its run says the tokens a pass so.
+    if (headless) return say("head", `The main limit: no drafting head, so ${got.pass != null ? "only what can be copied from the context is drafted" : "each pass of the GPU writes one token"}.`, headless.change);
     const load = write?.load ?? null;
     // The experts a GB holds: RAM's room for experts against the RAM locked for them, both as the load says them.
     const perGb = load?.ram && load?.lockedGb ? load.ram / load.lockedGb : null;
@@ -53,7 +55,7 @@ export function verdict({ got = {}, ref = null, write = null, card = null, other
     const w = write?.written, s = split(w?.ms);
     if (!s) return say(null, "");
     const behind = s.cpu + s.ssd;
-    if (behind <= RULES.gpu) return say("gpu", `The main limit: the GPU itself${load?.vram >= EXPERTS ? ", with every expert in VRAM" : ""}.`);
+    if (behind <= RULES.gpu) return say("gpu", `The main limit: the GPU itself${load?.vram >= experts ? ", with every expert in VRAM" : ""}.`);
     if (behind < RULES.part) return say(null, `No one part stands out: the GPU's work takes ${pct(s.gpu)}% of a written token's time, the CPU's experts ${pct(s.cpu)}% and the drive's reads ${pct(s.ssd)}%.`);
 
     const limit = s.ssd > s.cpu ? "drive" : "cpu";
@@ -63,7 +65,7 @@ export function verdict({ got = {}, ref = null, write = null, card = null, other
         : `The main limit: experts read from the drive${w.drive != null ? `, ${one(w.drive)} a token` : ""}, ${pct(s.ssd)}% of a written token's time${s.cpu >= 0.1 ? `; the CPU's experts take ${pct(s.cpu)}%` : ""}.`;
     // One change, the first the numbers back: VRAM that other programs hold, a cap below what the budget leaves, RAM for
     // experts set below this PC's default where the drive is the limit.
-    const missing = load?.vram != null ? EXPERTS - load.vram : 0;
+    const missing = load?.vram != null ? experts - load.vram : 0;
     if (otherGb != null && otherGb >= RULES.others && perGb && missing > 0) {
         const more = hundreds(Math.min(missing, otherGb * perGb));
         if (more >= 100) return say(limit, words, `Other programs hold ${one(otherGb)} GB of the GPU's memory: closing them lets about ${count(more)} more experts into VRAM.`);
@@ -76,5 +78,6 @@ export function verdict({ got = {}, ref = null, write = null, card = null, other
         const more = hundreds((limits.ramDefault - limits.ram) * perGb);
         if (more >= 100) return say(limit, words, `"RAM for experts" is ${limits.ram} GB, below this PC's default of ${limits.ramDefault} GB: at the default about ${count(more)} more experts stay in RAM.`);
     }
+    if (limit === "drive" && instead) return say(limit, words, `${instead}, the file that the Models page picks for this PC, seldom reads the drive.`);
     return say(limit, words);
 }

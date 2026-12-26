@@ -37,7 +37,7 @@
 //! cache is in use again (`KvRam::taken_back_past`): the blocks are where they were, and so are the bits.
 //! Taking back first puts the engine where its context starts again (`reset`, which takes the cache out of use).
 
-use super::keep::{goes_on_from, Checkpoint};
+use super::keep::Checkpoint;
 use super::*;
 
 /// A checkpoint of a parked context: its place, n-gram tokens, number and its state's bytes.
@@ -67,11 +67,11 @@ pub struct Parked {
 }
 
 impl Parked {
-    /// Where it would go on from, taken back, for a prompt that shares its first `shared` tokens (`goes_on_from`). Parked
-    /// for a prompt that kept a part of it, it left the checkpoints of that part with the context (`Qwen4::park`): a
-    /// prompt that shares no more than that part is read whole with it, however many tokens they share.
-    pub fn goes_on_from(&self, shared: usize) -> usize {
-        goes_on_from(self.checkpoints.iter().map(|c| c.pos), self.pos, shared)
+    /// The places before its end that it goes on from, taken back. Parked for a prompt that kept a part of it, it left the
+    /// checkpoints of that part with the context (`Qwen4::park`): a prompt that shares no more than that part is read whole
+    /// with it, however many tokens they share.
+    pub(super) fn places(&self) -> Vec<usize> {
+        self.checkpoints.iter().map(|c| c.pos).collect()
     }
 }
 

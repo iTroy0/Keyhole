@@ -117,7 +117,7 @@ export function grep(a, env = {}) {
     if (!stat.isDirectory() && piped(target, stat)) throw new Error(`${a.path} is not a file but a pipe or a device: it is not read`);
     if (a.glob) wanted(String(a.glob), root, target);
     return apart({ find: "lines", pattern: source, flags, glob: a.glob ? String(a.glob) : "", root, target, file: !stat.isDirectory(),
-        context: Math.min(AROUND, Math.max(0, Math.trunc(Number(a.context) || 0))), room: Math.round(ROOM * (env.scale?.() ?? 1)) }, GREP_S, env.signal);
+        context: Math.min(AROUND, Math.max(0, Math.trunc(Number(a.context) || 0))), wished: Math.trunc(Number(a.context) || 0), room: Math.round(ROOM * (env.scale?.() ?? 1)) }, GREP_S, env.signal);
 }
 
 /** The files of `list` in their order, each with a promise of what it holds: { size, bytes }, the bytes only of one of WHOLE
@@ -160,8 +160,9 @@ function* pieces(file, bytes) {
  *  a match as `file-line- text`, lines that follow one another together, and `--` between such groups; LINES at most in all.
  *  The model then need not Read around every match it finds. `room`: the characters of a result. A folder's files that hold
  *  secrets by their names (`secret`) are passed over and named at the end, whether or not one would match: the person is
- *  asked about each (host/allow.mjs). So are the files that it could not search. */
-async function search({ pattern: source, flags, glob, root, target, file, context, room }) {
+ *  asked about each (host/allow.mjs). So are the files that it could not search. `wished`: the lines around a match that were
+ *  asked for; where they are more than `context` gives, the result says so. */
+async function search({ pattern: source, flags, glob, root, target, file, context, wished, room }) {
     const matching = new RegExp(source, flags), want = glob && !file ? wanted(glob, root, target) : null, until = performance.now() + (GREP_S - SPARE_S) * 1000;
     const lines = [], told = { over: new Set(), cut: false }, passed = [], held = [], large = [];
     let found = 0, taken = 0, looked = 0, full = false;
@@ -206,7 +207,7 @@ async function search({ pattern: source, flags, glob, root, target, file, contex
             if (file && !any) return `no matches: ${its} is not a text file`;
         } catch { held.push(its); }
     }
-    const notes = [full && "[more matches: narrow the pattern, the path or the glob]", told.cut && `[the search ended after ${GREP_S - SPARE_S} s, with part of it not looked at: narrow the path or the glob]`,
+    const notes = [lines.length && wished > context && `[context is ${context} lines at most: for more of a file, Read it from an offset]`, full && "[more matches: narrow the pattern, the path or the glob]", told.cut && `[the search ended after ${GREP_S - SPARE_S} s, with part of it not looked at: narrow the path or the glob]`,
         passed.length && `[not searched, since they may hold passwords or keys: ${some(passed)}. A Read or Grep of one by its path asks the user]`,
         large.length && `[not searched, larger than ${LARGE / 1e6} MB: ${some(large)}. Name one in path to search it]`, held.length && `[could not be read, held by another program or not this user's: ${some(held)}]`];
     if (!lines.length) notes.push(want && !looked && !passed.length && !told.cut && `[no file matches the glob ${glob}]`, told.over.size && `[not searched: ${some([...told.over])}. Name one in path to search it]`);

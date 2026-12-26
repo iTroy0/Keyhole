@@ -177,7 +177,7 @@ try {
     // 1. Nothing runs before a start; the scripts' words are the modes; every call of the app's needs the token.
     await until(s => s.app?.modes, "the launch script's modes");
     assert.deepStrictEqual([state.app.phase, state.status.state, state.status.ready, state.app.modes.map(m => m.word)], ["idle", "Not started", false, ["qwen4-35b-iq4xs", "qwen4-35b-exact", "qwen4-35b", "qwen4-35b-q5km", "qwen4-35b-q4km", "qwen4-35b-q4", "qwen4-35b-q4kxl", "qwen4-35b-q5kxl", "qwen4-35b-q6kxl", "qwen4-35b-q3kxl", "qwen4-35b-q2kxl", "qwen4-35b-iq2xxs",
-        "qwen4-35b-gsq-q3k", "qwen4-35b-gsq-q3kxl", "qwen4-35b-gsq-q4ks", "qwen4-35b-gsq-q3kxxs", "qwen4-35b-gsq-iq3xxs", "qwen4-35b-gsq-iq3s", "qwen4-35b-gsq-q2kxl", "qwen4-35b-gsq-iq2s", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen4-35b-swift", "qwen4-35b-swift-exact", "qwen4-35b-swift-q5km", "qwen4-35b-swift-q4km", "qwen4-35b-swift-q4kxl", "qwen4-35b-swift-q5kxl", "qwen4-35b-swift-q6kxl", "qwen", "qwen-exact", "qwen-q8"]]);
+        "qwen4-35b-gsq-q3k", "qwen4-35b-gsq-q3kxl", "qwen4-35b-gsq-q4ks", "qwen4-35b-gsq-q3kxxs", "qwen4-35b-gsq-iq3xxs", "qwen4-35b-gsq-iq3s", "qwen4-35b-gsq-q2kxl", "qwen4-35b-gsq-iq2s", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen4-35b-unc-iq4xs", "qwen4-35b-unc-q4km", "qwen4-35b-unc-q5km", "qwen4-35b-unc-iq3s", "qwen4-35b-unc-iq2xs", "qwen4-35b-unc-iq2xxs", "qwen4-35b-swift", "qwen4-35b-swift-exact", "qwen4-35b-swift-q5km", "qwen4-35b-swift-q4km", "qwen4-35b-swift-q4kxl", "qwen4-35b-swift-q5kxl", "qwen4-35b-swift-q6kxl", "qwen", "qwen-exact", "qwen-q8", "nemochonk-q4kxl", "nemochonk-gsq-iq3xxs", "nemochonk-gsq-iq2xxs"]]);
     // A start is a file and a mode, each pair a word: a kept word (the settings' mode) is the same file and mode. The UD
     // files run as the 4-bit-experts file does (results/files.md); the files being checked have no start yet.
     assert.deepStrictEqual([wordOf({ file: "Qwen4-35B-A3B-UD-Q5_K_M", mode: "Exact" }), wordOf({ file: "Qwen4-35B-A3B-Q8_0", mode: "Never waiting" }), wordOf("qwen4-35b-q4"), STARTS.find(s => s.word === "qwen4-35b-q4").file.id,
@@ -185,7 +185,7 @@ try {
     // The side bar's File of each start: the catalog's name of the file after its model's, unsloth's files included.
     assert.deepStrictEqual(state.app.modes.map(m => typeOf(m)), ["UD-IQ4_XS", "Q8_0", "Q8_0", "UD-Q5_K_M", "UD-Q4_K_M", "Q8_0-experts-IQ4_NL", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL",
         "UD-Q3_K_XL", "UD-Q2_K_XL", "UD-IQ2_XXS", "Q3_K", "Q3_K_XL", "Q4_K_S", "Q3_K_XXS", "IQ3_XXS", "IQ3_S", "Q2_K_XL", "IQ2_S",
-        "Q8_0", "Q8_0-experts-IQ4_NL", "IQ4_XS", "Q8_0", "Q5_K_M", "Q4_K_M", "Q4_K_XL", "Q5_K_XL", "Q6_K_XL", "IQ4_NL", "IQ4_NL", "Q8_0"]);
+        "Q8_0", "Q8_0-experts-IQ4_NL", "AD-IQ4_XS", "AD-Q4_K_M", "AD-Q5_K_M", "AD-IQ3_S", "AD-IQ2_XS", "AD-IQ2_XXS", "IQ4_XS", "Q8_0", "Q5_K_M", "Q4_K_M", "Q4_K_XL", "Q5_K_XL", "Q6_K_XL", "IQ4_NL", "IQ4_NL", "Q8_0", "UD-Q4_K_XL", "GSQ-RCO-IQ3_XXS", "GSQ-RCO-IQ2_XXS"]);
     const ud = plan({ file: "Qwen4-35B-A3B-UD-IQ4_XS", mode: "Exact" }, { KEYHOLE_CTX: "262144" }, repo);
     // Each of Swift's files starts as unsloth's file of its packing does, flag for flag and variable for variable, its own
     // file in its place.

@@ -16,6 +16,7 @@ import { engine, pdfOf } from "./fake.mjs";
 import { open } from "./browser.mjs";
 import { removed } from "./scratch.mjs";
 import { start } from "../host/start.mjs";
+import { atomic } from "../tools/files.mjs";
 import { gitBash } from "../tools/run.mjs";
 import { counts, hunks, steps, unified } from "../web/diff.js";
 import { relative } from "../web/pane/paths.js";
@@ -172,6 +173,11 @@ try {
     const changedBefore = state.changed?.at ?? 0;
     fs.writeFileSync("site/style.css", "h1 { color: navy; }\n");
     await until(() => (state.changed?.at ?? 0) > changedBefore && state.changed.files.includes("site/style.css"), "the change to be told");
+    // Nor does it name the file that a write goes through for a moment (tools/files.mjs, `atomic`).
+    const again = state.changed.at;
+    atomic(path.resolve("site/style.css"), "h1 { color: teal; }\n");
+    await until(() => state.changed.at > again && state.changed.files.includes("site/style.css"), "the write to be told");
+    assert.ok(!state.changed.files.some(f => f.endsWith(".tmp")), state.changed.files.join(", "));
     // Show: the model puts a file before the user, never asked, once a reply; the page is told.
     fake.script.push({ blocks: [{ name: "Show", input: { path: "site/index.html", view: "preview" } }, { name: "Show", input: { path: "README.md" } }] },
         { blocks: [{ name: "Show", input: { path: path.join(outside, "secret.txt") } }, { name: "Show", input: { path: "nothing.html" } }] }, { blocks: [{ text: "Shown." }] });

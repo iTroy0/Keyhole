@@ -26,6 +26,8 @@ export const clock = ms => {
     const s = Math.max(0, Math.floor(ms / 1000)), two = n => String(n).padStart(2, "0");
     return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${two(s % 60)}s` : `${Math.floor(s / 3600)}h ${two(Math.floor(s / 60) % 60)}m`;
 };
+/** About how long something takes, from its seconds: to 5 s, from a minute and a half on in minutes. */
+export const lasting = s => (s < 90 ? `${Math.max(5, Math.round(s / 5) * 5)} s` : `${Math.round(s / 60)} minutes`);
 /** A text exactly as it is, with what cannot be seen shown: a command, a path, an address. */
 export const exact = text => visible(String(text ?? "")).map(part => (typeof part === "string" ? part : el("span", { class: "odd", title: "a character that cannot be seen" }, part.odd)));
 /** Code with what cannot be seen shown, as `exact` shows it, while each such character stays in the page, drawn as

@@ -5,12 +5,13 @@ import path from "node:path";
 import { DATA, KEYHOLE, engineExe, fold } from "../common.mjs";
 import { plan } from "../engine/modes.mjs";
 import { shared } from "../engine/rig.mjs";
+import { fitHere } from "../fit.mjs";
 import { ITEMS, where } from "../models/catalog.mjs";
 import { downloads, free } from "../models/download.mjs";
 import { maker } from "../models/make.mjs";
 import { SIGNS, gb, progress, say, span } from "../terminal.mjs";
 import { VERSION } from "../version.mjs";
-import { choices, here, listed, misplaced, notThere } from "./plan.mjs";
+import { choices, here, listed, misplaced, namesNano, nanoStart, noLoad, notThere } from "./plan.mjs";
 import { inWords, offline, passing } from "./words.mjs";
 
 const SPARE = 2e9; // the bytes a download leaves free on the drive (models/download.mjs, MARGIN)
@@ -57,13 +58,15 @@ export async function pull(name, given, { engine = [engineExe()], get, json = fa
     const files = [], failed = [], item = id => ITEMS.find(i => i.id === id);
     let current = "", stopped = false, over = false, tick = null, lost = null, wake = () => {}; // lost: the error a download ended with
     try {
-        const start = listed(name, given, "there is nothing to download"), { vars } = choices(start, given), folder = vars.KEYHOLE_MODELS, lock = path.join(shared(KEYHOLE), "rig.lock");
+        const start = namesNano(name) ? nanoStart(given) : listed(name, given, "there is nothing to download"), { vars } = choices(start, given), folder = vars.KEYHOLE_MODELS, lock = path.join(shared(KEYHOLE), "rig.lock");
         // The app's models' folder on a drive that is not plugged in: nothing goes to another drive in its place. One that is
         // named for this pull is made where it is not there.
         const away = notThere({ absent: given.absent, env: {} }, folder);
         if (away) throw new Error(away);
         const lies = misplaced(start.file, folder);
         if (lies) say(lies); // a download of it again, tens of GB, may not be what is wanted: Ctrl+C keeps it from coming
+        const not = noLoad(start.file, fitHere(start.file, given.pc, +vars.KEYHOLE_CTX, given.loads));
+        if (not) say(not); // said before tens of GB come; another PC may be what they are for
         const running = () => !process.env.KEYHOLE_RIG_HELD && fs.existsSync(lock); // an engine may read the files, or a job holds this PC
         const show = progress(process.stderr, { quiet: json || quiet });
         const d = downloads({ folder: () => folder, tell: () => look(), running, sums: path.join(DATA, "sums.json"), failed: (id, e) => (lost = e), ...(get && { get }) });

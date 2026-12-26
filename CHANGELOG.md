@@ -1,13 +1,43 @@
 # Changelog
 
-## Unreleased
+## 0.1.28 (2026-12-26)
 
 ### The engine (`engine/`)
 
+- **A third model: NemoChonk-Nano-95B-A7B**, a preview by Mistral AI and NVIDIA with 95 billion weights, in six files: unsloth's UD-Q4_K_XL (53 GB) and ISTA-DASLab's five GSQ-RCO files of
+  2.25 to 3.25 bits a weight (28 to 40 GB), of which IQ3_XXS and IQ2_XXS were run. It has exact mode alone, and one text for a file, a prompt and a seed whatever the memory it is given. On an RX 7900 GRE with 21 GB of RAM for
+  experts IQ3_XXS (37 GB) writes 147 tokens a second over five ordinary requests and reads a prompt of 6,500 tokens at 1,352; IQ2_XXS (28 GB) writes 171 and reads at 1,395; UD-Q4_K_XL, two in five of
+  whose experts stay on the drive until a token picks them, 63 and 1,230. Its context goes to 262,144 tokens at the same speed until it fills. It thinks, calls tools, sees pictures and serves both APIs, and drafts with the head its
+  makers trained for it, the same text faster. Other conversations are kept in RAM while one is served, and long chats on the drive with **Keep long chats ready**, as for the other models. **Tune for this card** takes it too. In a
+  terminal: `keyhole-cli pull nemochonk`, and `nemochonk-gsq-iq3xxs`, `nemochonk-gsq-iq2xxs` and `nemochonk-q4kxl` for its files. Its licence has a condition for large companies and for those who sell it as a
+  service: read it first ([docs/nemochonk.md](docs/nemochonk.md)).
 - **Model files written by today's llama.cpp load.** Since 15 December 2026 its programs store four dimensions for every tensor, a 1 for each
   that the tensor does not have, and the engine refused a file of Qwen4-35B-A3B made since then as "a qwen4exp of another shape
   (token_embd.weight is [2048, 248320, 1, 1])". It reads such a file now as the same file in the older form: the same bits and the same tune
   ([docs/custom-models.md](docs/custom-models.md#files-written-by-llamacpp-since-15-december-2026)).
+- **A request's own `min_p` is honoured**, by both APIs: only the tokens stay that are at least that share as likely as the most likely one.
+  It was left out before, and only the log said so. One outside 0 to 1 is refused, and a model file that sets one (`general.sampling.min_p`) has it where a request gives none.
+  With `KEYHOLE_SAMPLING=model`, which the app and the launchers set, the model's own settings hold as before
+  ([docs/other-tools.md](docs/other-tools.md#what-a-request-may-ask)).
+- **More files of Qwen4-35B-A3B load**: those whose n-gram table is in Q4_1 or Q5_0, or whose embedding is in Q4_0. `keyhole-engine inspect` also says now
+  what only the load said before: that a file has some layers' experts in Q8_0 and others in a K-quant, which the engine does not take together.
+
+### The app (`app/`)
+
+- **NemoChonk-Nano's tab names the file for your PC**, reckoned from its VRAM and RAM on Radeon cards from 8 GB up and on integrated Radeon graphics: IQ3_XXS on a 16 GB card with 32 GB of RAM, IQ2_XXS on 8 and 12 GB. Each file has
+  a line that says which PC it is for, and **Measure this PC** measures them.
+- **AtomicChat's uncensored files of Qwen4-35B-A3B** are in the list, under **Qwen4 Uncensored**: AD-IQ2_XXS, IQ2_XS, IQ3_S, IQ4_XS, Q4_K_M and Q5_K_M, 23 to 44 GB. Their
+  headers were checked and no file was run ([docs/qwen4-35b.md](docs/qwen4-35b.md#10-an-uncensored-copy)).
+- **The Models screen's tabs name their model**: **Qwen4 Uncensored**, **Qwen4 Swift** and **Qwen4 GSQ-RCO**, where they said "Uncensored", "Swift" and "GSQ-RCO" alone.
+- **A chat longer than the context goes on.** Opened after a start at a shorter context, it ended at the next message with "prompt is too long". Its older
+  part is summarised now from as far back as fits.
+- **A summary that was stopped or failed no longer leaves "Making room" on the screen** for the rest of the chat, and a call that the window's close cut
+  short is marked so when the chat is opened again.
+- **A tool's row shows a file of your folder by its path in the folder** where the model wrote the whole path, whose end, the file's name, was cut off.
+- **While a long prompt is read, the line over the message box says about how long the rest takes**, also where a chat is read again for its summary.
+- **Formulas are drawn.** What a model writes in LaTeX (`$..$`, `\(..\)`, `$$..$$`, `\[..\]`) shows as mathematics in the chat and in a Markdown file's preview, by the
+  window's own browser. Amounts like $5 and $10 stay text, and a command it does not know stays as it was written.
+- **Restart with other choices** counts the experts that the RAM set there holds, where it showed the running load's, and offers a tune only of files that have one.
 
 ## 0.1.27 (2026-12-25)
 
@@ -163,9 +193,9 @@
 
 ### The engine (`engine/`)
 
-- **Replies are written faster, most where a file is written again** ([results/writing.md](results/writing.md#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24), "A
+- **Replies are written faster** ([results/writing.md](results/writing.md#a-passs-commands-past-wgpu-the-next-layer-read-ahead-by-the-layers-that-wait-and-passes-of-up-to-16-2026-12-24), "A
   pass's commands past wgpu"). On UD-IQ4_XS and an RX 7900 GRE as the app starts the engine, the same tokens by 0.1.25 and
-  by this build: a file written again 563 tok/s for 437, the code prompt 240 for 230, an edit 235 for 229, a chat 217 for 207, with the same
+  by this build: the code prompt 240 for 230, an edit 235 for 229, a chat 217 for 207, with the same
   bits. A pass's commands go to the graphics driver without a second check of each, which spares a slow processor the most (a driver that
   freezes or resets on it: `KEYHOLE_RAW_RUNS=0`, in Settings, "Further switches");
   where a layer waits for the processor's experts the GPU reads the next layer's weights into its cache, on any card whose

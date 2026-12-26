@@ -73,7 +73,7 @@ pub fn fixed(g: &Gguf, layers: usize) -> Vec<Fixed> {
         names.sort();
         for name in names {
             let t = &g.tensors[name];
-            let kind = Kq::of(t.typ);
+            let kind = Kq::read(t.typ);
             if (kind.is_none() && t.typ != gguf::Q8_0) || t.dims.len() != 2 || t.dims[0] % 256 != 0 || ["_exps", "ple_", "indexer", "nextn"].iter().any(|not| name.contains(not)) {
                 continue;
             }

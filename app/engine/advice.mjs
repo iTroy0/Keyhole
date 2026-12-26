@@ -3,28 +3,35 @@
 // the advice, as they are. Words that match no cause give no advice: the log is then the place to look (the Start page
 // offers it).
 import os from "node:os";
+import { keysAtOnce, vramShort } from "../fit.mjs";
 
 const GB = 1e9, GIB = 2 ** 30;
 /** A figure of GB in steps of half a GB, down. */
 const half = gb => Math.floor(gb * 2) / 2;
 
 /** Each known cause: its test on the words, and what to do, given what the start was (`at`: `settings`, the app's;
- *  `pc`, this PC's parts, pc.mjs; `file`, the catalog's file of the start, or none; `load`, the load's figures where the
- *  engine said them, engine/load.mjs). */
+ *  `pc`, this PC's parts, pc.mjs; `file`, the catalog's file of the start, or none; `context`, its context; `load`, the
+ *  load's figures where the engine said them, engine/load.mjs). */
 export const CAUSES = [
     {
         cause: "vram",
         // wgpu's own words, Vulkan's, and the engine's where the context's keys and values do not fit (qwen4/open.rs).
         test: /Not enough memory left|OUT_OF_DEVICE_MEMORY|OutOfDeviceMemory|out of device memory|VRAM has no room|no room in VRAM/i,
-        says: ({ settings, pc, file, load }) => {
+        says: ({ settings, pc, file, load, context = 0 }) => {
             // 1 GB under what the experts took of VRAM: this load's count where it got that far, else the records' load on a
             // 16 GB card scaled to this card, else the cap set.
             const card = pc?.gpu?.integrated ? null : pc?.gpu?.bytes, slot = file?.fit?.mean ?? file?.fit?.slot; // an expert's bytes in VRAM
             const took = settings?.vramGb ?? (load?.vram && slot ? (load.vram * slot) / GB : card && slot && file.fit.vram ? (file.fit.vram * slot + card - 16 * GIB) / GB : null);
+            // A model whose load makes the room of its context's keys at once (NemoChonk-Nano): a card too small for them at this context, or
+            // one whose memory other programs hold. Its load takes what the card gives, so a cap on its experts helps nothing.
+            const atOnce = file && keysAtOnce(file), short = atOnce ? vramShort(file, pc, context) : 0, ends = "close the programs that use the GPU (a browser, a game, another model), and start again.";
+            if (short) return `The GPU ran out of memory: ${file.id} at a context of ${context.toLocaleString("en-US")} takes ${short} GB of VRAM more than this PC's card has. `
+                + (vramShort(file, pc, 32768) ? "It is too large for this card at any context: start another file." : "Choose a shorter context, and start again.");
+            if (atOnce) return `The GPU ran out of memory. ${context > 32768 ? `Choose a shorter context, or ${ends}` : `C${ends.slice(1)}`}`;
             const to = took ? Math.max(1, half(took - 1)) : null;
             return "The GPU ran out of memory. "
                 + (to ? `Lower "VRAM for experts" to ${to} GB under Settings, or choose a shorter context, ` : `Set "VRAM for experts" under Settings 1 GB under what the experts took, or choose a shorter context, `)
-                + "close the programs that use the GPU (a browser, a game, another model), and start again.";
+                + ends;
         },
     },
     {

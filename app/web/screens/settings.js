@@ -11,6 +11,7 @@ import { el, sign } from "../ui/dom.js";
 import { page, redraw } from "../ui/page.js";
 import { changedNotice } from "./engine.js";
 import { mcpCard, typing } from "./mcp.js";
+import * as F from "../figures.js";
 import { drawn, head } from "./parts.js";
 import { about, again, away, changed, scope, set, settingRow, settingsVersion, takes } from "./setting-row.js";
 import { filter } from "./settings-find.js";
@@ -51,7 +52,7 @@ export function drawSettings(root, word) {
     if (root.dataset.screen === "settings" && key === drawnFor) return; // drawn already, and the screen is still this one
     [drawnFor, root.dataset.screen] = [key, "settings"];
     const { view, advanced: deep } = grouped(schema);
-    const mine = keep(view, word, true), mineDeep = keep(deep, word, true), theirs = keep([...view, ...deep], word, false);
+    const mine = keep(view, word, true), mineDeep = keep(deep, word, true), theirs = F.exactAlone(word) ? [] : keep([...view, ...deep], word, false);
     advancedAuto = mineDeep.some(([, items]) => items.some(item => away(item, at)));
     const n = changed(at), typed = filterBox()?.value ?? query;
     const box = el("input", { type: "search", "data-name": "settings-filter", value: typed, placeholder: "Find a setting", "aria-label": "Find a setting by its name or its words", "aria-keyshortcuts": "Control+F /", spellcheck: false,

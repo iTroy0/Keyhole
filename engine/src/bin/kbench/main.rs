@@ -27,6 +27,8 @@
 //!   kbench calls MODEL [GB] [GAP_US] [hot]   the engine's own experts' call in a written pass's shapes: 1 to 4 experts of a layer, 1 to 8 inputs each (cpu.rs)
 //!   kbench pcie [MB] [GB]               what the GPU reads of RAM over its own link beside the CPU's reads (cpu.rs)
 //!   kbench dmashare [TRIALS]            the copy engine fetching 1 to 8 experts of UD-Q5_K_M's size into VRAM, alone and beside a kernel, and the CPU's reads meanwhile (dmashare.rs)
+//!   kbench lanes [GB] [GAP_US]         the CPU's experts in the GPU's order of sums, from RAM, beside a Q8_0 expert of the same bytes and a plain read (lanes.rs)
+//!   kbench packed [GB] [GAP_US] [PACKINGS] [POSITIONS]   the same experts in ggml's packings, beside MXFP4's and a plain read of their bytes (packed.rs)
 //!   kbench request MODEL SOURCES [MB]   what a served request costs before its read: a conversation of MB parsed, rendered, encoded, its kept prefix (request.rs)
 //!   kbench pictures N PNG...            a request holding N pictures: parsed, its pictures looked at by bytes and by text (request.rs)
 //!   kbench argmax                       choosing a token from the logits: sampling.rs against the fold as it was (cpu.rs)
@@ -94,6 +96,21 @@
 //!   kbench bfrows MODEL [ROUNDS] [SHAPE ...]   a batch's products of bf16 rows (the router, the indexer) in the read's shapes against the kernel as built (bfrows.rs)
 //!   kbench headlong [COUNT] [ROUNDS] [SHAPE ...]   the drafting head's products for a long piece, a thread a row, against the batch's kernel (headlong.rs)
 //!   kbench walk [COUNT] [ROUNDS] [FORMS...]   a long piece's delta rule by chunks, the prep and the walk by form, every word against main's (walk.rs)
+//!   kbench nemo token [POS] [ROUNDS] [cpu=US]   a written token of NemoChonk-Nano's on the card: the engine's own plan on made-up
+//!                                       numbers of the real sizes, by kind of kernel (nemo_token.rs)
+//!   kbench nemo head [POS] [ROUNDS]   its drafting head: a step of it, and what its entries add to a written token and to longer runs (nemo_head.rs)
+//!   kbench nemo attention [ROUNDS] [counts=1,4,1024] [try=KIND:FILE@XxYxZ]   its attention's four kernels alone, by the length of the run, beside
+//!                                       texts from files (nemo_attention.rs)
+//!   kbench nemo delta [ROUNDS] [counts=1,2,4,1024]   its DeltaProduct's kernels alone, by the length of the run (nemo_delta.rs)
+//!   kbench nemo streams [ROUNDS] [counts=1,2,4,1024]   the kernel of its residual streams alone, in each of its kinds (nemo_streams.rs)
+//!   kbench nemo direct [ROUNDS]           its experts laid out by the CPU into RAM and straight into VRAM, by threads (nemo_direct.rs)
+//!   kbench nemo kernels FILE dir=DIR | time   every kernel that a load of this file of its makes: their SPIR-V for another card's
+//!                                       compiler, with no GPU, or what this driver takes over each (nemo_kernels.rs)
+//!   kbench nemo holds FILE vram=GB,GB [ctx=N,N]   the experts that cards which give a load so much VRAM would hold, from the header
+//!                                       alone, as a load reckons them (nemo_kernels.rs)
+//!   kbench nemo order | pass | experts | held | many   NemoChonk-Nano's products for one position in the K-quants' order of sums against
+//!                                       the Q8_0 step's, cold, by shape, their bits; `many`: the engine's own for runs of
+//!                                       positions, by shape; no model file (nemo.rs)
 //!   kbench isa KERNEL [CONSTANT=VALUE ...]   a kernel's machine code as the driver compiles it, through VK_AMD_shader_info (isa.rs);
 //!                                        with KBENCH_SPV=FILE its SPIR-V into a file instead, for another card's compiler, with no GPU
 //!   kbench registers                    what the driver says of the card's registers, and which delta rule it takes by that (isa.rs)
@@ -197,6 +214,9 @@ mod dmashare;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod fuse;
+#[cfg(windows)]
+mod lanes;
+mod packed;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod gaps;
@@ -225,6 +245,23 @@ mod mma;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod model;
+#[cfg(windows)]
+mod nemo;
+#[cfg(windows)]
+mod nemo_attention;
+#[cfg(windows)]
+mod nemo_delta;
+mod nemo_streams;
+#[cfg(windows)]
+mod nemo_direct;
+#[cfg(windows)]
+mod nemo_experts;
+#[cfg(windows)]
+mod nemo_head;
+#[cfg(windows)]
+mod nemo_kernels;
+#[cfg(windows)]
+mod nemo_token;
 #[cfg(windows)]
 mod qread;
 #[cfg(windows)]
@@ -311,6 +348,8 @@ fn main() {
         Some("argmax") if args.len() > 1 => cpu::draws(std::path::Path::new(&args[1])),
         Some("argmax") => cpu::argmax(),
         Some("experts") => cpu::experts(std::path::Path::new(&args[1]), float(2, 8.0), float(3, 250.0), num(4, 1)),
+        Some("lanes") => lanes::lanes(float(1, 1.5), float(2, 120.0)),
+        Some("packed") => packed::packed(float(1, 0.8), float(2, 120.0), args.get(3).map(|s| s.as_str()), args.get(4).map(|s| s.as_str())),
         Some("calls") => cpu::calls(std::path::Path::new(&args[1]), float(2, 4.0), float(3, 120.0), args.get(4).is_some_and(|a| a == "hot")),
         Some("cached") => cpu::cached(std::path::Path::new(&args[1]), float(2, 8.0), float(3, 200.0), args.get(4).is_some_and(|a| a == "mixed")),
         Some("kq") => kq::cpu(std::path::Path::new(&args[1]), float(2, 4.0), float(3, 250.0), num(4, 1)),
@@ -377,6 +416,7 @@ fn main() {
         Some("deltat") => deltat::run(num(1, 7), args.get(2..).unwrap_or(&[])),
         Some("bfrows") => bfrows::bfrows(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("headlong") => headlong::headlong(num(1, 1024), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("nemo") => nemo::nemo(&args[1..]),
         Some("isa") => isa::isa(&args[1..]),
         Some("registers") => isa::registers(),
         Some("stats") => isa::stats(),

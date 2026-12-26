@@ -112,13 +112,13 @@ export function drawModels(root) {
     // The model shown: the one chosen, else the first with a file here, else the catalog's first. The file or extra shown:
     // the one chosen where it is this model's, else its first file here, else the fastest for this PC, else its first.
     const m = catalog.find(x => x.id === ui.fam) ?? catalog.find(x => x.files.some(isHere)) ?? catalog[0];
-    const entry = m && ([...m.files, ...m.extras].find(e => e.id === ui.sel) ?? m.files.find(isHere) ?? m.files.find(f => f.id === app.fits?.fastest) ?? m.files[0]);
+    const entry = m && ([...m.files, ...m.extras].find(e => e.id === ui.sel) ?? m.files.find(isHere) ?? m.files.find(f => f.id === app.fits?.fastest || f.id === (app.fits?.picks?.[m.id]?.begin ?? app.fits?.picks?.[m.id]?.auto)) ?? m.files[0]);
     const extra = !!entry && m.extras.includes(entry);
     const show = id => {
         const of = catalog.find(x => [...x.files, ...x.extras].some(e => e.id === id));
         if (!of) return;
         const file = of.files.find(e => e.id === id);
-        if (file && ((ui.only === "fits" && !by[id]?.fits) || (ui.only === "here" && !isHere(file)))) ui.only = "all"; // a file the table had left out
+        if (file && ((ui.only === "fits" && !by[id]?.fits && !by[id]?.nearly) || (ui.only === "here" && !isHere(file)))) ui.only = "all"; // a file the table had left out
         [ui.fam, ui.sel] = [of.id, id];
         again(said);
         // The panel is beside the table, or over it in a narrow window: where its top is out of view, it is scrolled to;
@@ -130,7 +130,7 @@ export function drawModels(root) {
     };
     const on = { show, sort: k => { [ui.dir, ui.sort] = [ui.sort === k ? -ui.dir : 1, k]; again(said); },
         get: id => { [ui.fam, ui.sel] = [m.id, id]; act("/api/app/download", { file: id }); }, make: id => { [ui.fam, ui.sel] = [m.id, id]; act("/api/app/make", { file: id }); } };
-    const left = m ? m.files.filter(e => (ui.only === "fits" ? by[e.id]?.fits : ui.only === "here" ? isHere(e) : true)).length : 0;
+    const left = m ? m.files.filter(e => (ui.only === "fits" ? by[e.id]?.fits || by[e.id]?.nearly : ui.only === "here" ? isHere(e) : true)).length : 0;
     drawn(root,
         // The folder stands on the title's line, beside the button that changes it: the table under all this has the height.
         el("div", { class: "screen-head models-head" }, el("h1", {}, "Models"),
@@ -144,7 +144,7 @@ export function drawModels(root) {
         away && el("p", { class: "notice warm", "data-name": "models-away", role: "status" }, el("code", { class: "path", title: away.path }, away.path), " is not there: plug in its drive, or choose another folder."),
         said && el("p", { class: "notice bad", role: "alert" }, said),
         jobLine(app, folder, show),
-        picks(app, catalog.flatMap(x => x.files), show, catalog.find(x => x.id === "qwen4-35b")?.files ?? []),
+        picks(app, catalog.flatMap(x => x.files), show, catalog.find(x => x.id === "qwen4-35b")?.files ?? [], m),
         m && el("div", { class: "families", role: "group", "aria-label": "The models" }, catalog.map(x => {
             const mine = x.files.filter(isHere).length, going = [...x.files, ...x.extras].map(e => itemOf(app, e.id)).find(busy);
             return el("button", { type: "button", class: "family", "data-name": `family-${x.id}`, "aria-pressed": String(x === m), title: `${x.name}: ${x.files.length} files${mine ? `, ${mine} on this PC` : ""}`,

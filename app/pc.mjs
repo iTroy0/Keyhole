@@ -24,9 +24,16 @@ function output(program, args) {
     });
 }
 
+/** The bytes of RAM that the BIOS set aside for the integrated GPU `name`, by the adapters' entries in the registry ([{ name, bytes }]); 0 where
+ *  none is of that name. Windows and Linux do not count them as the PC's RAM (`ram`), and the GPU's budget has them in it. */
+export function asideOf(name, adapters) {
+    const plain = s => s.replace(/\((?:TM|R)\)/gi, "").replace(/\s+/g, " ").trim().toLowerCase();
+    return adapters.find(a => plain(a.name) === plain(name))?.bytes ?? 0;
+}
+
 /** This PC's parts: the CPU (its name and threads), RAM's bytes, and the GPU the engine takes (its name, bytes and
  *  driver's version; `integrated` where its memory is the PC's RAM, and then its bytes are the engine's budget of it, not
- *  the part the BIOS set aside; null where neither the engine nor the registry says). The GPU is the engine's own answer
+ *  the part the BIOS set aside, which is `aside` where the system says it; null where neither the engine nor the registry says). The GPU is the engine's own answer
  *  (`keyhole-engine gpu`, pc-linux.mjs `said`), on Windows too: on a PC of two GPUs the registry can give no memory for
  *  the card the engine runs on (a laptop's RTX 3070 Laptop GPU beside its Radeon gave none, so the app saw no GPU and
  *  reckoned every file for a 16 GB card), and an integrated GPU's entry there is the BIOS's part of the RAM. The
@@ -50,12 +57,13 @@ export async function parts(program = [engineExe()]) {
         };
         const name = byKey(names, /^\s+DriverDesc\s+REG_SZ\s+(.+?)\s*$/), size = byKey(sizes, /^\s+HardwareInformation\.qwMemorySize\s+REG_QWORD\s+(0x[0-9a-fA-F]+)/);
         const version = byKey(versions, /^\s+DriverVersion\s+REG_SZ\s+(.+?)\s*$/);
-        const listed = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)), driver: version[key] ?? "" })).sort((a, b) => b.bytes - a.bytes)[0] ?? null;
+        const adapters = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)), driver: version[key] ?? "" })).sort((a, b) => b.bytes - a.bytes), listed = adapters[0] ?? null;
         // An integrated GPU's bytes are the engine's budget of the RAM it may use (1 GB of the 50 a Radeon 890M may use in a
         // PC of 96 is the BIOS's part): what a start can use, and what the defaults are reckoned from.
         const integrated = told?.integrated === true, bytes = integrated ? told.budget || told.bytes : told?.bytes;
         const driver = told?.name ? version[Object.keys(name).find(key => name[key] === told.name)] ?? "" : "";
-        gpu = told?.name && bytes > 0 ? { name: told.name, bytes, driver, ...(integrated && { integrated: true }) } : listed;
+        const aside = integrated && told.name ? asideOf(told.name, adapters) : 0;
+        gpu = told?.name && bytes > 0 ? { name: told.name, bytes, driver, ...(integrated && { integrated: true }), ...(aside && { aside }) } : listed;
     } else if (process.platform === "linux") gpu = await linux.gpu(program); // as the engine says it, else the kernel's files (pc-linux.mjs)
     return { cpu, gpu, ram: os.totalmem() };
 }

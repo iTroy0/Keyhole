@@ -5,10 +5,12 @@
 // columns with numbers sort; the files can be narrowed to those that fit this PC or are on it.
 import { el } from "../ui/dom.js";
 import { gb, itemOf, making, nameOf } from "./files.js";
-import { bar, distance, distanceWords, nearness, short } from "./models-shared.js";
+import { shortWords } from "./models-picks.js";
+import { bar, distance, distanceWords, nearness, scoreShare, scored, short } from "./models-shared.js";
 
 const OWN = "The KL of the file's output from the 8-bit file's, on a code reply (results/files.md): less is nearer";
 const THEIRS = "The mean KL from the model's BF16 parent, as its publisher's card gives it (llama.cpp, WikiText-2): another yardstick than the distance from an 8-bit file";
+const SCORE = "The makers' own score of the file, the average of five benchmarks as a share of the full model's: not measured by Keyhole. The file whose experts are as the makers released them has none";
 const RAM = "The RAM a start locks for the experts that VRAM does not hold once the context is full, and what of them would be read from the drive";
 
 /** A file's state in a word or two, for its row, with Download or Make where that is what it waits for. */
@@ -42,15 +44,19 @@ function brief(app, m, entry, item, on) {
  *  "21 GB RAM + 10 GB drive". */
 function ramCell(f, whole) {
     if (!f || f.fits == null) return el("span", { class: "faint" }, "–");
+    if (f.short > 0) return el("span", { class: "fit warm", title: `This PC's card has less VRAM than the model takes beside its experts at a context of ${f.full.toLocaleString("en-US")}: it cannot load.${f.loadsAt ? ` The longest it loads at is ${f.loadsAt.toLocaleString("en-US")}.` : ""}` }, shortWords(f));
     if (f.more > 0) return el("span", { class: "fit warm", title: "This PC leaves the engine less RAM than the 8 GB it locks at least: it cannot load." }, `needs ${f.more} GB more RAM`);
     const drive = f.fits ? 0 : f.drive;
+    if (f.nearly) return el("span", { class: "ram-fit", title: `Nearly fits: with ${f.ram} GB of the ${f.room} GB this PC leaves the engine, VRAM and RAM hold ${Math.floor(100 * f.held)}% of the experts at a load, the ones used most; about ${drive} GB are read from the drive as picked once the context is full` },
+        bar("ram-bar", [f.ram / whole, "in-ram"], [drive / whole, "on-drive"]), el("span", { class: "ram-words" }, el("span", { class: "in-ram" }, `${f.ram} GB · ${Math.floor(100 * f.held)}% held`)));
     return el("span", { class: "ram-fit", title: f.fits ? `Fits: ${f.ram} GB of the ${f.room} GB this PC leaves the engine` : `RAM would need ${f.need} GB and this PC leaves the engine ${f.room}: ${drive} GB of experts are read from the drive when a token picks them` },
         bar("ram-bar", [f.ram / whole, "in-ram"], [drive / whole, "on-drive"]),
         el("span", { class: "ram-words" }, el("span", { class: "in-ram" }, `${f.ram} GB RAM`), drive > 0 && el("span", { class: "on-drive" }, `+ ${drive} GB drive`)));
 }
 
-/** A file's distance as a bar and its number. */
+/** A file's distance as a bar and its number; its makers' score where that is what is known of it. */
 function nearCell(entry) {
+    if (scored(entry)) return el("span", { class: "near" }, bar("near-bar", [scoreShare(entry), "is"]), el("span", { class: "num" }, entry.fit.released ? "as released" : `${entry.fit.score.toFixed(1)}%`));
     const d = distance(entry);
     if (!d || (d.own && d.is === 0)) return el("span", { class: d ? "near-words" : "near-words faint" }, distanceWords(d));
     return el("span", { class: "near" }, bar("near-bar", [nearness(d), "is"]), el("span", { class: "num" }, distanceWords(d)));
@@ -59,12 +65,12 @@ function nearCell(entry) {
 /** `ui`: the file shown (`sel`), the files left in (`only`: all, fits, here) and the column sorted by (`sort`, `dir`).
  *  `on`: `show(id)`, `sort(key)`, `get(id)` (a download), `make(id)`. */
 export function table(app, m, ui, on) {
-    const by = app.fits?.byFile ?? {}, theirs = !m.files.some(e => e.fit?.kl != null) && m.files.some(e => e.fit?.kld != null);
-    const value = { size: e => itemOf(app, e.id)?.size ?? 0, near: e => distance(e)?.is ?? Infinity, ram: e => by[e.id]?.need ?? Infinity };
+    const by = app.fits?.byFile ?? {}, scores = m.files.some(scored), picks = app.fits?.picks?.[m.id], theirs = !m.files.some(e => e.fit?.kl != null) && m.files.some(e => e.fit?.kld != null);
+    const value = { size: e => itemOf(app, e.id)?.size ?? 0, near: e => (scored(e) ? 100 - (e.fit.score ?? 100) : distance(e)?.is ?? Infinity), ram: e => by[e.id]?.need ?? Infinity };
     // One scale for every row's bar, so that the bars compare: the most a file of this model takes here of RAM and the
     // drive, or the RAM this PC leaves the engine, whichever is more.
-    const whole = Math.max(1, ...m.files.map(e => by[e.id]).filter(f => f?.fits != null && !(f.more > 0)).map(f => (f.fits ? Math.max(f.room, f.ram) : f.ram + f.drive)));
-    let rows = m.files.filter(e => (ui.only === "fits" ? by[e.id]?.fits : ui.only === "here" ? itemOf(app, e.id)?.here : true));
+    const whole = Math.max(1, ...m.files.map(e => by[e.id]).filter(f => f?.fits != null && !(f.more > 0) && !(f.short > 0)).map(f => (f.fits ? Math.max(f.room, f.ram) : f.ram + f.drive)));
+    let rows = m.files.filter(e => (ui.only === "fits" ? by[e.id]?.fits || by[e.id]?.nearly : ui.only === "here" ? itemOf(app, e.id)?.here : true));
     if (value[ui.sort]) rows = [...rows].sort((a, b) => (value[ui.sort](a) - value[ui.sort](b) || 0) * ui.dir);
     const sorted = (key, label, title, cls = "") => el("th", { scope: "col", class: cls, "aria-sort": ui.sort === key ? (ui.dir > 0 ? "ascending" : "descending") : null },
         el("button", { type: "button", class: "col-sort", "data-name": `sort-${key}`, title, onclick: () => on.sort(key) }, label, ui.sort === key ? (ui.dir > 0 ? " ↑" : " ↓") : ""));
@@ -73,7 +79,8 @@ export function table(app, m, ui, on) {
         return el("tr", { class: "file" + (item?.here ? " here" : "") + (entry.checking ? " checking" : "") + (chosen ? " chosen" : ""), "data-file": entry.id },
             el("th", { scope: "row", class: "file-what" }, el("button", { type: "button", class: "file-pick", "data-name": `file-${entry.id}`, title: entry.id, "aria-pressed": String(chosen), onclick: () => on.show(entry.id) },
                 el("span", { class: "check-sign " + (item?.here ? "fine" : item?.got ? "some" : "none"), title: item?.here ? "on this PC" : item?.got ? "partly downloaded" : "not on this PC" }),
-                el("b", {}, short(m, entry.id)),
+                entry.says ? el("span", { class: "file-named" }, el("span", {}, el("b", {}, short(m, entry.id)),
+                    picks?.begin === entry.id && !picks.least.length && el("span", { class: "tag good" }, "best here"), picks?.fastest === entry.id && el("span", { class: "tag good" }, "fastest")), el("span", { class: "file-says" }, entry.says)) : el("b", {}, short(m, entry.id)),
                 app.fits?.fastest === entry.id && el("span", { class: "tag good" }, "fastest"), app.fits?.nearest === entry.id && el("span", { class: "tag good" }, "nearest 8-bit"))),
             el("td", { class: "file-size num" }, gb(item?.size ?? 0)),
             el("td", { class: "file-near" }, nearCell(entry)),
@@ -83,7 +90,7 @@ export function table(app, m, ui, on) {
     return el("div", { class: "files-wrap" },
         el("table", { class: "mfiles" },
             el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "File"), sorted("size", "Size", "Sort by the size on the drive", "to-right"),
-                sorted("near", theirs ? "From BF16" : "From 8-bit", theirs ? THEIRS : OWN), sorted("ram", "RAM on this PC", RAM), el("th", { scope: "col", class: "to-right" }, "State"))),
+                sorted("near", scores ? "Score kept" : theirs ? "From BF16" : "From 8-bit", scores ? SCORE : theirs ? THEIRS : OWN), sorted("ram", "RAM on this PC", RAM), el("th", { scope: "col", class: "to-right" }, "State"))),
             el("tbody", {}, rows.map(row))),
         !rows.length && el("p", { class: "mfiles-none" }, `No file of this model ${ui.only === "here" ? "is on this PC" : "fits this PC whole"}. All shows every file.`));
 }

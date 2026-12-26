@@ -13,11 +13,13 @@ import { pathToFileURL } from "node:url";
 import { ISSUES, LONG, LONG_TOKENS, PIECE, PROMPT, REFERENCE, TOOL, WRITTEN, bencher, measurable, othersNow, parse, report, runArgs } from "../bench.mjs";
 import { MOST, history, since } from "../bench/history.mjs";
 import { detail, unitsOf } from "../bench/lines.mjs";
+import { testOf } from "../bench/tests.mjs";
 import { EXPERTS, verdict } from "../bench/verdict.mjs";
 import { where } from "../bench/where.mjs";
 import { shapesOf } from "../tune/shapes.mjs";
 import { APP, KEYHOLE } from "../common.mjs";
 import { plan } from "../engine/modes.mjs";
+import { STARTS } from "../models/catalog.mjs";
 import { MODEL_FILES, sparse } from "./scratch.mjs";
 
 process.env.KEYHOLE_RIG_HELD = "1"; // the measurement's engine is the scripted one: no rig to wait for
@@ -293,6 +295,42 @@ try {
     assert.ok(ownJob.report.text.includes("| A long read, 16,384 tokens, tok/s | **11,702.9** | – |"), ownJob.report.text);
     assert.deepEqual([ownJob.verdict.limit, ownJob.verdict.change], ["head", "Under \"Use own model\", set Drafting head to Custom file and choose a head's file (mtp-*.gguf)."]);
     for (const part of [mine, "my models"]) assert.ok(!ownJob.report.text.includes(part) && !ownJob.report.url.includes(encodeURIComponent(part)), part);
+
+    // NemoChonk-Nano's files: the same texts in its own tokens, whatever the file; a report that counts them and its 14,336 experts beside the reference PC's, with no
+    // line of matrix units it does not take; its drafts counted where its head is here, and its head asked for where it is not.
+    const nemo = path.join(top, "nemo"), NEMO = "nemochonk-gsq-iq3xxs", file = STARTS.find(s => s.word === NEMO).file, count = testOf(NEMO).count, ref = REFERENCE.words[NEMO];
+    sparse(path.join(nemo, file.folder), { [file.shards[0].name]: file.shards[0].size });
+    assert.deepEqual(measurable(nemo), [{ word: NEMO, file: file.id, reference: true, long: 15822, written: 1500 }]);
+    for (const [name, n] of [["code", 1317], ["tool", 1197], ["long", 15822]]) {
+        const bytes = fs.readFileSync(path.join(KEYHOLE, testOf(NEMO)[name])), ids = Array.from({ length: bytes.length / 4 }, (_, i) => bytes.readUInt32LE(4 * i));
+        assert.deepEqual([ids.length, count[name], ids[0], ids.every(id => id < 262144)], [n, n, 1, true], name);
+    }
+    const nb = bencher({ root: KEYHOLE, engine: [process.execPath, path.join(import.meta.dirname, "fake.mjs")], folder: () => nemo, pc: () => pc, others: () => 0.9e9, vars: () => ({ env: { KEYHOLE_MODELS: nemo, KEYHOLE_CTX: "32768" }, flags: [], extra: [] }) });
+    await nb.start(NEMO);
+    let nj = nb.view().job;
+    assert.deepEqual([nj.state, nj.error, nj.ref, nj.long, nj.got.pass, nj.verdict.limit, nj.verdict.change], ["done", "", ref, 15822, 1.8, "head", get]);
+    assert.equal(nj.verdict.line, `Writing 125.0 tok/s, ${Math.round(12500 / ref.writing)}% of the reference PC. The main limit: no drafting head, so only what can be copied from the context is drafted. ${get}`);
+    assert.ok(nj.report.text.includes(`| Tokens a pass (no drafting head: drafts copied from the context alone) | **1.80** | ${as(ref.pass, 2)} |`), nj.report.text);
+    sparse(path.join(nemo, "NemoChonk-Nano-95B-A7B-Preview-GGUF"), { "mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf": 1000 });
+    await nb.start(NEMO);
+    nj = nb.view().job;
+    assert.deepEqual([nj.verdict.limit, nj.report.title.replace(/Keyhole [\d.]+$/, "Keyhole V")], ["gpu", "Benchmark: AMD Radeon RX 7900 GRE, NemoChonk-Nano GSQ-RCO-IQ3_XXS, Keyhole V"]);
+    for (const line of [`| Tokens a pass (the drafting head, and drafts copied from the context) | **1.80** | ${as(ref.pass, 2)} |`, `| Writing: the code reply of 1,500 tokens, tok/s | **125.0** | ${as(ref.writing)} |`, `| Reading the code prompt, 1,317 tokens, tok/s | **940.7** | ${as(ref.prompt)} |`, `| A tool's result, 1,197 tokens in pieces of 300, tok/s | **855.0** | ${as(ref.tool)} |`, `| A long read, 15,822 tokens, tok/s | **11,301.4** | ${as(ref.long)} |`, `| Experts in VRAM, of 14,336 | **6,305** | ${as(ref.vram, 0)} |`]) assert.ok(nj.report.text.includes(line), `${line}\n${nj.report.text}`);
+    assert.ok(!/matrix units|kernels' shapes/.test(nj.report.text) && nj.where.length >= 4, nj.report.text);
+    // Where its drive is the limit and another of its files is held by this PC's memory, that file is the change.
+    drive.written.ms = { gpu: 4, ssd: 5, cpu: 2 };
+    assert.equal(verdict({ got: { writing: 60 }, write: drive, experts: 14336, instead: "GSQ-RCO-IQ3_XXS" }).change, "GSQ-RCO-IQ3_XXS, the file that the Models page picks for this PC, seldom reads the drive.");
+
+    // The change names another file only where this PC's memory holds that one: on a card of 16 GB beside 32 GB of RAM IQ3_XXS for UD-Q4_K_XL,
+    // beside 16 GB none, since every file of the model reads the drive there.
+    const big = STARTS.find(s => s.word === "nemochonk-q4kxl").file;
+    sparse(path.join(nemo, big.folder), Object.fromEntries(big.shards.map(s => [s.name, s.size])));
+    for (const [ram, says] of [[32, "GSQ-RCO-IQ3_XXS, the file that the Models page picks for this PC, seldom reads the drive."], [16, null]]) {
+        const at = { ...pc, ram: ram * 2 ** 30, gpu: { ...pc.gpu, bytes: 16 * 2 ** 30 } };
+        const b = bencher({ root: KEYHOLE, engine: [process.execPath, path.join(import.meta.dirname, "fake.mjs")], folder: () => nemo, pc: () => at, others: () => 0.9e9, vars: () => ({ env: { KEYHOLE_MODELS: nemo, KEYHOLE_CTX: "32768", FAKE_BENCH_DRIVE: "1" }, flags: [], extra: [] }) });
+        await b.start("nemochonk-q4kxl");
+        assert.deepEqual([b.view().job.error, b.view().job.verdict.limit, b.view().job.verdict.change], ["", "drive", says], `${ram} GB of RAM`);
+    }
 
     // The app's host gone in the middle of a measurement (ended hard, as by the Task Manager): the engine does not run on,
     // and the rig the measurement held is freed at once by the engine's watcher (engine/watch.mjs). On Windows the engine

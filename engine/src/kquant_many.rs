@@ -995,7 +995,8 @@ fn halvings(all: &[(usize, usize)], level: usize, levels: usize) -> String {
     format!("{pad}if ((i & {}u) == 0u) {{\n{wait}{pad}}} else {{\n{join}{}{pad}}}\n", 1 << level, halvings(all, level + 1, levels))
 }
 
-/// Workgroups of `kernel` in y and z for a matrix of `rows` rows (x: the columns).
+/// Workgroups of `kernel` in y and z for a matrix of `rows` rows (x: the columns), whole workgroups of them.
 pub fn tiles(s: Many, rows: usize) -> [u32; 2] {
+    assert!(rows % s.rows_a_group() == 0, "{s} for {rows} rows by expert: {} a workgroup", s.rows_a_group());
     [(rows / s.rows_a_group()) as u32, 1]
 }

@@ -321,6 +321,14 @@ model's 4-bit head and vision part. It wrote 138.48 and 139.93 tok/s on the code
 the stock file 129.37 in the same sitting on another text ([results/files.md](../results/files.md#an-uncensored-copy-in-the-4-bit-experts-layout-1385-and-1399-toks-2026-12-04),
 "An uncensored copy"). It has no gate hash of its own in the record.
 
+**AtomicChat's edit** of the same model (`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`, revision `15a106ab`) comes in builds of its own, whose files' names
+begin with `AD-`. The app and `chat.sh` have six of them: IQ2_XXS, IQ2_XS, IQ3_S, IQ4_XS, Q4_K_M and Q5_K_M, 23 to 44 GB, each in two parts, the
+second the n-gram table. Each runs as the stock word of its packing does, with the stock model's head and vision part. They
+are known here by their headers alone: `keyhole-engine inspect FILE` takes each of the six, and none was run. Three packings were added for them: the n-gram
+table's rows in Q4_1 (IQ4_XS) and Q5_0 (Q4_K_M), and the embedding's in Q4_0 (the two IQ2 files). Two of the maker's files are not in the list. AD-Q6_K
+has a quarter of its layers' experts in Q8_0 and the others in Q6_K, which the engine does not take together and `inspect` says so. The 8-bit file has the name of
+OpenUncensored's.
+
 ## 11. Swift-Qwen4-35B-A3B
 
 ukisai's fine-tune of Qwen4-35B-A3B, `ukisai/Swift-Qwen4-35B-A3B-GGUF` at revision

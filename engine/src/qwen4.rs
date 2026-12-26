@@ -463,6 +463,7 @@
 use crate::gguf::{self, Gguf};
 use crate::gpu::{bytes, Gpu};
 use crate::mxfp4::{half, Format};
+use crate::report::Stats;
 use crate::store::Store;
 use crate::tiers::{self, plan, Trace};
 use crate::{cpu, kernels, qwen4_kernels as k};
@@ -478,21 +479,6 @@ use wgpu::{BindGroup, Buffer, BufferUsages, ComputePipeline};
 /// No expert, no slot.
 pub(crate) const NONE: u32 = u32::MAX;
 
-/// Seconds per part of the work and where expert reads were served from, summed over `tokens`.
-#[derive(Default, Clone)]
-pub struct Stats {
-    pub tokens: usize,
-    pub gpu: f64,         // all but the CPU's experts and the drive: the CPU waits for the GPU's input and picks, or the logits, and encodes meanwhile
-    pub ssd: f64,         // reading experts that were not in RAM
-    pub cpu_experts: f64, // the CPU's experts, and guessing the next layer's to read ahead; a batch's packing of its moves
-    pub from_vram: usize,
-    pub from_ram: usize,
-    pub from_ssd: usize,
-    pub substitutes: usize, // experts the router wanted and did not get, as none of VRAM and RAM held them
-    pub late: usize,        // experts held, but still on their way from the SSD when the CPU needed them
-    pub moves: usize,       // experts moved into VRAM
-}
-
 mod open; // the load: weights, buffers, pipelines
 mod layout; // VRAM's layout: dimensions, rows, slots
 mod step; // a token's step
@@ -506,7 +492,7 @@ mod draft; // the head's drafts and their checking run
 pub mod mtp; // which head a start writes with: --head, --mtp default|off|FILE, --no-mtp
 pub mod fit; // packings repacked in Q8_0 where the load has no product for a file's
 pub mod shape; // what a model file must hold for the load, checked before it
-mod lookup; // drafts copied from the context
+use crate::lookup; // drafts copied from the context
 mod room; // room for the keys, rows lent
 mod moves; // experts that trade places
 mod batch; // a prompt in batches
@@ -522,6 +508,7 @@ mod picture; // pictures and their places
 mod times; // where the time goes
 mod jobs; // every kernel of a written pass on the GPU's clock (KEYHOLE_JOBS)
 mod commands; // the engine's commands
+mod served; // what the server asks of the model (model.rs)
 mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM (KEYHOLE_KVRAM)
 mod foresight; // run --foresight: h′, picks and VRAM's experts of every written position, for lab/foresight.py
@@ -537,6 +524,7 @@ use room::{Lend, leaves, lenders, deal_lent};
 use batch::Grouped;
 use rows::{early, Next, PAGE, RowReads, Ngram, Rows};
 pub use keep::Stay;
+pub(crate) use keep::{goes_on_from, serial};
 pub use park::Parked;
 pub use saved::{Piece, Plan, Saved, CHUNK};
 use keep::{Checkpoint, Back};

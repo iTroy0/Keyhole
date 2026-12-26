@@ -72,7 +72,7 @@ impl Recent {
     /// `tokens` tokens at once, each with `per` experts of each of `layers` layers of `experts`, token t's k-th of layer
     /// l being `routed[(t * layers + l) * per + k]`: what `token` for each in turn leaves. An expert's score follows
     /// from its own uses alone, so each layer's experts are counted by a task of the pool's, their uses in the
-    /// tokens' order: the same numbers.
+    /// tokens' order: the same numbers. Layers behind the first `layers` have experts that other passes use: they only fade.
     pub fn tokens(&mut self, tokens: usize, layers: usize, per: usize, experts: usize, routed: &[u32]) {
         assert!(routed.len() >= tokens * layers * per && self.score.len() >= layers * experts, "a run's routing and the experts it names");
         let (score, first, now, span, weights) = (self.score.as_mut_ptr() as usize, self.since, self.now, self.span(), &self.weights);
@@ -95,6 +95,8 @@ impl Recent {
         });
         self.now += tokens as u32;
         while self.now - self.since > span {
+            // Of the layers behind the run's, which its tokens do not use, too.
+            self.score[layers * experts..].iter_mut().for_each(|s| *s /= self.weights[span as usize]);
             self.since += span;
         }
     }
@@ -514,6 +516,25 @@ mod tests {
         run.tokens(tokens - 100, layers, per, experts, &routed[100 * layers * per..]);
         assert!(one.same(&run), "the scores after a run of tokens");
         assert!((0..(layers * experts) as u32).all(|id| one.of(id).to_bits() == run.of(id).to_bits()));
+    }
+
+    /// So it does where the run's tokens use the first layers alone: the scores of those behind them fade as they do.
+    #[test]
+    fn a_run_of_the_first_layers_fades_the_others() {
+        let (tokens, layers, per, experts) = (1300, 4, 3, 16);
+        let routed = routing(tokens, layers, per, experts, 7);
+        let ids = |t: usize| (0..layers * per).map(|i| (i / per * experts) as u32 + routed[t * layers * per + i]).collect::<Vec<u32>>();
+        let (mut one, mut run) = (Recent::new((layers + 1) * experts, 8), Recent::new((layers + 1) * experts, 8));
+        let mut at = 0;
+        for count in [1, 1, 510, 1, 1, 200, 586] {
+            for of in [&mut one, &mut run] {
+                of.also([64, 70, 70].into_iter()); // of the layer behind them
+            }
+            (at..at + count).for_each(|t| one.token(ids(t).into_iter()));
+            run.tokens(count, layers, per, experts, &routed[at * layers * per..]);
+            at += count;
+            assert!(one.same(&run), "after {at} tokens");
+        }
     }
 
     /// `WorthRun`'s counting of a run, a layer at a time, leaves every number `used`, `counted` and `token` leave a token

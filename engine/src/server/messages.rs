@@ -51,7 +51,7 @@
 pub(super) use convert::prompt;
 use convert::{content, Blocks};
 use super::generate::Reply;
-use super::http::{Outbox, PING};
+use super::http::{gone, Outbox, PING};
 use super::repeats::own;
 use super::request::{judged, left_out, unread, Own, Refused};
 use super::shed::rendered;
@@ -87,7 +87,7 @@ pub(super) fn fits(prompt: usize, limit: usize, ctx: usize) -> Result<(), String
 
 impl Server {
     pub(super) fn messages(&mut self, client: &Client, body: &[u8]) -> io::Result<()> {
-        let (s, ctx) = (client.s, self.m.ctx);
+        let (s, ctx) = (client.s, self.m.ctx());
         // The log says why a session of Claude Code ended: the refusal's kind and its counts (`Refused`), never text
         // from the request; the client's reply has the message.
         let refuse = |kind: Refused, why: Refusal| {
@@ -121,9 +121,10 @@ impl Server {
         }
         let looks = self.accept(&r, looks);
         let pictures = looks.len();
-        match self.see(&id, looks, &r.prompt) {
+        match self.see(&id, &|| gone(s), looks, &r.prompt) {
             Ok(seen) => (r.pictures, r.marks) = seen,
-            Err(message) => return refuse(Refused::Pictures { pictures }, message.into()),
+            Err(Some(message)) => return refuse(Refused::Pictures { pictures }, message.into()),
+            Err(None) => return Ok(()), // the client has gone
         }
         let model = body.get("model").cloned().unwrap_or_else(|| self.name.as_str().into());
         // With `keyhole_shed` if this request made room (server.rs): in the stream's first event, before the
@@ -227,7 +228,7 @@ impl Server {
                 client.whole(&Json::Object(count))
             }
             Err(why) => {
-                let (kind, why) = unread(Api::Messages, why.into(), &b, &self.tok, self.m.ctx);
+                let (kind, why) = unread(Api::Messages, why.into(), &b, &self.tok, self.m.ctx());
                 eprintln!("a count refused: {}", kind.line());
                 client.refuse(&why)
             }

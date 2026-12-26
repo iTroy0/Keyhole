@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fail } from "../common.mjs";
-import { change } from "./tell.mjs";
+import { change as set } from "./tell.mjs"; // `change` here is of a whole kept conversation (below)
 
 const ID = /^[0-9a-z]{6,12}-[0-9a-f]{8}$/;
 const brief = c => ({ id: c.id, title: c.title, updated: c.updated, folder: c.folder });
@@ -140,7 +140,9 @@ export function chats(h, tell) {
         if (wrong) throw fail(409, `that conversation's file is damaged (${wrong}) and was not opened; it is kept as it is: ${place(id)}`);
         pictures(loaded, picturesOf(id));
         for (const item of loaded.items) {
-            if (item.t === "tool" && !["done", "error", "denied"].includes(item.state)) change(item, { state: "denied", result: "not finished: the window was closed", ask: null, json: null });
+            if (item.t === "tool" && !["done", "error", "denied"].includes(item.state)) set(item, { state: "denied", result: "not finished: the window was closed", ask: null, json: null });
+            // A note of room being made whose turn ended without it: a summary not written, or read again no further.
+            if (item.t === "note" && item.state && item.state !== "done") set(item, { state: "done", ...(item.state === "summarising" && { failed: true }) });
         }
         return loaded;
     }

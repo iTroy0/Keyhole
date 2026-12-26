@@ -64,6 +64,32 @@ pub fn iq4nl_row(row: &[u8]) -> Vec<f32> {
     out
 }
 
+/// One Q4_1 row as stored (20-byte blocks: an fp16 d and m, then Q4_0's 16 bytes of nibbles) -> its weights, code * d + m (ggml-quants.c,
+/// dequantize_row_q4_1): the product exact, so one rounding as ggml's. The n-gram table of some files of Qwen4-35B-A3B (docs/quants.md).
+pub fn q4_1_row(row: &[u8]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(row.len() / 20 * 32);
+    for block in row.chunks_exact(20) {
+        let (d, m) = (half(u16::from_le_bytes([block[0], block[1]])), half(u16::from_le_bytes([block[2], block[3]])));
+        out.extend((0..32).map(|i| (if i < 16 { block[4 + i] & 15 } else { block[i - 12] >> 4 }) as f32 * d + m));
+    }
+    out
+}
+
+/// One Q5_0 row as stored (22-byte blocks: an fp16 d, 4 bytes of the codes' fifth bits, then Q4_0's 16 bytes of nibbles; weight j's fifth
+/// bit is bit j) -> its weights, (code - 16) * d (ggml-quants.c, dequantize_row_q5_0): exact. The n-gram table of some files of
+/// Qwen4-35B-A3B (docs/quants.md).
+pub fn q5_0_row(row: &[u8]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(row.len() / 22 * 32);
+    for block in row.chunks_exact(22) {
+        let (d, qh) = (half(u16::from_le_bytes([block[0], block[1]])), u32::from_le_bytes([block[2], block[3], block[4], block[5]]));
+        out.extend((0..32).map(|i| {
+            let four = if i < 16 { block[6 + i] & 15 } else { block[i - 10] >> 4 };
+            ((four as i32 | (((qh >> i) & 1) << 4) as i32) - 16) as f32 * d
+        }));
+    }
+    out
+}
+
 /// One Q5_1 row as stored (24-byte blocks: an fp16 d and m, 4 bytes of the codes' fifth bits,
 /// then Q4_0's 16 bytes of nibbles; weight j's fifth bit is bit j) -> its weights, code * d + m
 /// (ggml-quants.c, dequantize_row_q5_1): the product exact, so one rounding as ggml's. The n-gram
@@ -321,7 +347,7 @@ pub(crate) fn threads() -> usize {
 /// takes its gate and up in one round of the threads and its down in one. In tasks of 32 rows of
 /// gate and up, and of down as many bytes, the call of one took two rounds of each, the second on
 /// 4 and 8 of the 12 threads.
-pub(crate) fn task_rows(rows: usize) -> usize {
+pub fn task_rows(rows: usize) -> usize {
     rows.div_ceil(threads()).div_ceil(4) * 4
 }
 
@@ -340,7 +366,7 @@ fn take() {
 }
 
 /// f(0), ..., f(tasks - 1) over the workers and the calling thread, taken in that order.
-pub(crate) fn run(tasks: usize, f: &(dyn Fn(usize) + Sync)) {
+pub fn run(tasks: usize, f: &(dyn Fn(usize) + Sync)) {
     run_then(tasks, f, &|| {})
 }
 
@@ -428,7 +454,7 @@ fn down_rows(store: &Store) -> usize {
 /// One call is one list of tasks: first gate and up of ROWS rows of an expert with their
 /// activations, then down of `down_rows` rows, which waits until its expert's activations are all there.
 pub fn experts(store: &Store, ids: &[u32], x: &[f32], work: &mut Work) {
-    let (n, ff, format, kind) = (store.cols, store.ff, store.format, store.act);
+    let (n, ff, format, kind) = (store.cols, store.ff, store.format, store.act.expect("experts that cpu.rs computes"));
     assert_eq!(x.len(), n, "the experts' input is not as wide as the model");
     room(&mut work.act, ids.len(), ff);
     room(&mut work.out, ids.len(), n);
@@ -512,14 +538,14 @@ pub fn experts_many(store: &Store, jobs: &[(u32, Vec<usize>)], x: &[f32], work: 
 /// K-quants: once the call is done).
 pub(crate) fn experts_many_then(store: &Store, jobs: &[(u32, Vec<usize>)], x: &[f32], work: &mut Many, taken: &dyn Fn()) {
     if !store.kinds.is_empty() {
-        assert!(store.act == Act::Silu, "K-quant experts combine gate and up by silu");
+        assert!(store.act == Some(Act::Silu), "K-quant experts combine gate and up by silu");
         let kinds = |id: u32| store.kinds[id as usize / store.experts];
         crate::kquants::experts_by(store.cols, store.ff, jobs.len(), |e| ([0, 1, 2].map(|part| (store.matrix(jobs[e].0, part), kinds(jobs[e].0)[part])), &jobs[e].1[..]), x, &mut work.kq);
         std::mem::swap(&mut work.out, &mut work.kq.out);
         taken();
         return;
     }
-    let (n, ff, format, kind) = (store.cols, store.ff, store.format, store.act);
+    let (n, ff, format, kind) = (store.cols, store.ff, store.format, store.act.expect("experts that cpu.rs computes"));
     let (row, rows_in, rows_out) = ([0, 1, 2].map(|part| store.row_bytes(part)), task_rows(ff), task_rows(n));
     let (chunks_in, chunks_out) = (ff.div_ceil(rows_in), n.div_ceil(rows_out));
     work.plan.clear();
@@ -617,6 +643,20 @@ mod tests {
         // IQ4_NL: the same block, each code's level.
         let want: Vec<f32> = (0..32).map(|i| crate::mxfp4::IQ4NL[if i < 16 { i } else { 31 - i }] as f32 * -0.5).collect();
         assert_eq!(iq4nl_row(&block), want);
+    }
+
+    #[test]
+    fn decodes_a_q4_1_block_and_a_q5_0_one_by_hand() {
+        // d = 0.5 (0x3800), m = -1 (0xBC00); code i in the low nibble of byte i, 15 - i in the high one.
+        let nibbles = || (0..16u8).map(|j| j | (15 - j) << 4);
+        let four = |i: u32| if i < 16 { i } else { 31 - i };
+        let block: Vec<u8> = [0x00, 0x38, 0x00, 0xBC].into_iter().chain(nibbles()).collect();
+        assert_eq!(q4_1_row(&block), (0..32).map(|i| four(i) as f32 * 0.5 - 1.0).collect::<Vec<_>>());
+        // Weight i's fifth bit is bit i of qh; the codes stand for -16 to 15.
+        let qh: u32 = 0xA5C3_0F96;
+        let block: Vec<u8> = [0x00, 0x38].into_iter().chain(qh.to_le_bytes()).chain(nibbles()).collect();
+        assert_eq!(q5_0_row(&block), (0..32).map(|i| ((four(i) | ((qh >> i) & 1) << 4) as f32 - 16.0) * 0.5).collect::<Vec<_>>());
+        assert_eq!((q4_1_row(&[0; 60]).len(), q5_0_row(&[0; 66]).len()), (96, 96));
     }
 
     #[test]

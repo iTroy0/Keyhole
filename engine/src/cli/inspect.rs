@@ -5,15 +5,21 @@
 //! would take (crate::tune: its adapter is listed, not opened), the vision file, a warm-up trace
 //! given with --warm, and the values of serve's flags given after the model. The app's "Use own model" asks it of a
 //! file before a start (app/app.mjs, `inspect`), so that a file the engine would stop at is said there.
+//!
+//! Of a NemoChonk file it says what the file is (nemo/shape.rs), its tokenizer, format, vision file and warm-up, the flags and
+//! switches that a start of it refuses (open.rs), and the kernel shapes it would take here.
 
-use super::chat::Loading;
+use super::chat::{warmed, Loading};
 use super::flags::{count, flag, word};
+use super::open::others;
 use super::serve::{vision_fits, Serving};
 use keyhole_engine::gguf;
 use keyhole_engine::json::{object, Json};
-use keyhole_engine::qwen4::shape::{self, Shape};
+use keyhole_engine::nemo;
+use keyhole_engine::qwen4::shape;
 use keyhole_engine::qwen4::{fit, mtp};
 use keyhole_engine::sources;
+use keyhole_engine::store::Experts;
 use keyhole_engine::tiers::Trace;
 use std::collections::BTreeMap;
 use std::io;
@@ -32,6 +38,32 @@ pub fn inspect(model: &Path, args: &[String]) -> io::Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The kernel shapes a load of it on this PC's card would take (keyhole_engine::tune, the load's own rules), from the
+/// tune file and the switches, the card not opened: its state, and as a warning the line the load would say; the tune
+/// file's entry of this card and model that the rule found (as the file holds it: its date, driver, verdict and
+/// shapes), for the app's account of it; and whether a tune covers the file at all (Flash-Next's files and those whose
+/// experts are in another packing take the engine's own shapes).
+fn tune(g: &gguf::Gguf, parts: &mut Vec<(&str, Json)>, errors: &mut Vec<String>, warnings: &mut Vec<String>) {
+    let covers = keyhole_engine::tune::untunable(g, &keyhole_engine::tune::kinds_of(g)).is_none();
+    match keyhole_engine::tune::inspected(g) {
+        Some(Ok(chosen)) => {
+            parts.push(("tune", chosen.state.word().into()));
+            parts.push(("tune_entry", chosen.entry.as_ref().map_or(Json::Null, |e| e.to_json())));
+            warnings.extend(chosen.note);
+        }
+        Some(Err(e)) => {
+            parts.push(("tune", Json::Null));
+            parts.push(("tune_entry", Json::Null));
+            errors.push(e);
+        }
+        None => {
+            parts.push(("tune", Json::Null));
+            parts.push(("tune_entry", Json::Null));
+        }
+    }
+    parts.push(("tune_covers", Json::Bool(covers)));
 }
 
 /// The report, as JSON: `ok`, `errors` (what stops a start) and `warnings` (what a start goes on without), and a part
@@ -56,6 +88,33 @@ pub fn report(model: &Path, args: &[String]) -> Json {
     parts.push(("types", Json::Object(types.into_iter().map(|(k, n)| (k, n.into())).collect())));
     let bytes: usize = g.tensors.values().map(|t| t.bytes()).sum();
     parts.push(("gb", Json::Number(format!("{:.2}", bytes as f64 / 1e9))));
+    if arch == nemo::shape::ARCH {
+        match nemo::shape::Shape::of(&g) {
+            Ok(s) => {
+                let (blocks, experts) = (s.blocks.len(), s.moe.experts);
+                let sizes = [("width", s.width), ("layers", blocks), ("stages", s.stages.len()), ("experts", experts), ("expert_width", s.moe.ff), ("used", s.moe.used), ("tensors", g.tensors.len())];
+                parts.push(("shape", object(sizes.map(|(name, n)| (name, n.into())))));
+                parts.push(("family", if (s.width, blocks, experts) == (3072, 40, 512) { "NemoChonk-Nano-95B-A7B".into() } else { Json::Null }));
+            }
+            Err(e) => errors.push(format!("{}: {e}", model.display())),
+        }
+        reads(model, &g, vision_file(args).is_some(), &mut errors);
+        eyes(args, model, &g, &mut parts, &mut errors);
+        warm(args, &g, &mut parts, &mut errors);
+        // What serve would refuse: another model's flags and switches (inspect's own two left out), and wrong values.
+        let own = args.iter().position(|a| a == "--warm").map_or(0..0, |i| i..(i + 2).min(args.len()));
+        let given: Vec<String> = args.iter().enumerate().filter(|(i, a)| !own.contains(i) && *a != "--json").map(|(_, a)| a.clone()).collect();
+        match others(&given, &|name| std::env::var(name).ok()) {
+            Some(why) => errors.push(why),
+            None => {
+                errors.extend(flags(args).iter().map(io::Error::to_string));
+                let longer = count(args, "--ctx", 1, 1, u32::MAX as usize).ok().filter(|&ctx| ctx > nemo::CTX);
+                errors.extend(longer.map(|ctx| format!("a context of {ctx} positions: the engine takes this model's contexts up to {}", nemo::CTX)));
+            }
+        }
+        tune(&g, &mut parts, &mut errors, &mut warnings);
+        return finish(parts, errors, warnings);
+    }
     if arch != "qwen4exp" {
         errors.push(keyhole_engine::server::not_served(g.strings.get("general.architecture").map(String::as_str)));
         return finish(parts, errors, warnings);
@@ -76,14 +135,7 @@ pub fn report(model: &Path, args: &[String]) -> Json {
         errors.push(e.to_string());
     }
     // The tokenizer, and the special tokens the chat format writes and reads (a picture's too, with --vision).
-    let named = |e: String| format!("{}: {e}", model.display());
-    let vision_file = args.iter().position(|a| a == "--vision" || a == "--mmproj").map(|i| args.get(i + 1).map(String::as_str).unwrap_or(""));
-    if let Err(e) = keyhole_engine::tokenizer::check(&g) {
-        errors.push(named(e));
-    }
-    if let Err(e) = keyhole_engine::server::Format::of(&g).and_then(|format| format.check(&g, vision_file.is_some())) {
-        errors.push(named(e));
-    }
+    reads(model, &g, vision_file(args).is_some(), &mut errors);
     // The n-gram table: in the model's file, from --ple, or missing.
     let table = g.tensors.get(sources::PLE).map(|t| (t.file.display().to_string(), gguf::type_name(t.typ)));
     let ple = match (sources::needs_table(&g), table, sources::ple()) {
@@ -114,6 +166,10 @@ pub fn report(model: &Path, args: &[String]) -> Json {
         }
         Err(e) => errors.push(e.to_string()),
     }
+    // The experts as the store takes them, layer by layer: some in Q8_0 beside others in a K-quant are refused there alone.
+    if errors.is_empty() {
+        errors.extend(Experts::of_qwen4(model).err().map(|e| e.to_string()));
+    }
     // The drafting head.
     let head = match mtp::resolve(args, model, &g) {
         Ok(r) => {
@@ -137,61 +193,50 @@ pub fn report(model: &Path, args: &[String]) -> Json {
         }
     };
     parts.push(("mtp", head));
-    // The kernel shapes a load of it on this PC's card would take (keyhole_engine::tune, the load's own rules), from the
-    // tune file and the switches, the card not opened: its state, and as a warning the line the load would say; the tune
-    // file's entry of this card and model that the rule found (as the file holds it: its date, driver, verdict and
-    // shapes), for the app's account of it; and whether a tune covers the file at all (Flash-Next's files and those whose
-    // experts are in another packing take the engine's own shapes).
-    let covers = keyhole_engine::tune::untunable(&g, &keyhole_engine::tune::kinds_of(&g)).is_none();
-    match keyhole_engine::tune::inspected(&g) {
-        Some(Ok(chosen)) => {
-            parts.push(("tune", chosen.state.word().into()));
-            parts.push(("tune_entry", chosen.entry.as_ref().map_or(Json::Null, |e| e.to_json())));
-            warnings.extend(chosen.note);
-        }
-        Some(Err(e)) => {
-            parts.push(("tune", Json::Null));
-            parts.push(("tune_entry", Json::Null));
-            errors.push(e);
-        }
-        None => {
-            parts.push(("tune", Json::Null));
-            parts.push(("tune_entry", Json::Null));
-        }
-    }
-    parts.push(("tune_covers", Json::Bool(covers)));
-    // The vision file: its header against the model's (serve.rs `vision_fits`).
-    if let Some(file) = vision_file {
-        let file = if file.starts_with("--") { "" } else { file };
-        let fits = match file.is_empty() {
-            true => Err(io::Error::new(io::ErrorKind::InvalidInput, "--vision needs a file (the model's vision part, mmproj-*.gguf) after it")),
-            false => vision_fits(Path::new(file), model, &g),
-        };
-        if let Err(e) = &fits {
-            errors.push(e.to_string());
-        }
-        parts.push(("vision", object([("file", file.into()), ("fits", Json::Bool(fits.is_ok()))])));
-    }
-    // A warm-up trace, with --warm: whether it is this model's.
-    match word(args, "--warm", "a file (a warm-up trace, engine/fixtures/*-warm-*.bin)") {
-        Ok(None) => {}
-        Ok(Some(file)) => {
-            let fits = Trace::read(Path::new(file)).and_then(|trace| match Shape::of(&g) {
-                Some(shape) => shape.takes(&trace).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{file}: {e}"))),
-                None => Ok(()), // a file without the shape's settings is refused above
-            });
-            if let Err(e) = &fits {
-                errors.push(e.to_string());
-            }
-            parts.push(("warm", object([("file", file.into()), ("fits", Json::Bool(fits.is_ok()))])));
-        }
-        Err(e) => errors.push(e.to_string()),
-    }
+    tune(&g, &mut parts, &mut errors, &mut warnings);
+    eyes(args, model, &g, &mut parts, &mut errors);
+    warm(args, &g, &mut parts, &mut errors);
     // serve's flags given after the model: each value as a start reads it (main.rs, serve.rs `Serving`, chat.rs `Loading`).
     for e in flags(args) {
         errors.push(e.to_string());
     }
     finish(parts, errors, warnings)
+}
+
+/// The tokenizer, and the special tokens the chat format writes and reads, with `pictures` a picture's too.
+fn reads(model: &Path, g: &gguf::Gguf, pictures: bool, errors: &mut Vec<String>) {
+    let checks = [keyhole_engine::tokenizer::check(g), keyhole_engine::server::Format::of(g).and_then(|format| format.check(g, pictures))];
+    errors.extend(checks.into_iter().filter_map(Result::err).map(|e| format!("{}: {e}", model.display())));
+}
+
+/// The file behind --vision, empty where none follows it.
+fn vision_file(args: &[String]) -> Option<&str> {
+    let at = args.iter().position(|a| a == "--vision" || a == "--mmproj")?;
+    Some(args.get(at + 1).map(String::as_str).filter(|file| !file.starts_with("--")).unwrap_or(""))
+}
+
+/// The vision file, with --vision: its header against the model's (serve.rs `vision_fits`).
+fn eyes(args: &[String], model: &Path, g: &gguf::Gguf, parts: &mut Vec<(&str, Json)>, errors: &mut Vec<String>) {
+    let Some(file) = vision_file(args) else { return };
+    let fits = match file.is_empty() {
+        true => Err(io::Error::new(io::ErrorKind::InvalidInput, "--vision needs a file (the model's vision part, mmproj-*.gguf) after it")),
+        false => vision_fits(Path::new(file), model, g),
+    };
+    errors.extend(fits.as_ref().err().map(io::Error::to_string));
+    parts.push(("vision", object([("file", file.into()), ("fits", Json::Bool(fits.is_ok()))])));
+}
+
+/// A warm-up trace, with --warm: whether it is this model's.
+fn warm(args: &[String], g: &gguf::Gguf, parts: &mut Vec<(&str, Json)>, errors: &mut Vec<String>) {
+    match word(args, "--warm", "a file (a warm-up trace, engine/fixtures/*-warm-*.bin)") {
+        Ok(None) => {}
+        Ok(Some(file)) => {
+            let fits = Trace::read(Path::new(file)).map_err(|e| e.to_string()).and_then(|trace| warmed(g, &trace).map_err(|e| format!("{file}: {e}")));
+            parts.push(("warm", object([("file", file.into()), ("fits", Json::Bool(fits.is_ok()))])));
+            errors.extend(fits.err());
+        }
+        Err(e) => errors.push(e.to_string()),
+    }
 }
 
 /// What a start of `serve` with these flags would refuse of their values, each flag's error: the numbers main.rs reads,
@@ -229,6 +274,11 @@ fn plainly(r: &Json) -> String {
     if r.get("types").is_some() {
         out += &format!("  packings: {}\n", field("types"));
     }
+    if let Some(s) = r.get("shape").filter(|s| s.get("stages").is_some()) {
+        let n = |k: &str| s.get(k).map(Json::text).unwrap_or_default();
+        let family = r.get("family").filter(|f| **f != Json::Null).map_or(String::new(), |f| format!("{}, ", f.text()));
+        out += &format!("  {family}{} blocks, {} with experts: {} of {} hidden values, {} used a token; {} tensors\n", n("layers"), n("stages"), n("experts"), n("expert_width"), n("used"), n("tensors"));
+    }
     if let Some(p) = r.get("ple") {
         out += &format!("  n-gram table: {}{}\n", p.get("status").map(Json::text).unwrap_or_default(), p.get("file").map_or(String::new(), |f| format!(", {} ({})", f.text(), p.get("type").map(Json::text).unwrap_or_default())));
     }
@@ -253,5 +303,13 @@ mod tests {
         // Its lines for a terminal say no architecture or size it does not have: they said "(,  GB)".
         let lines = super::plainly(&r);
         assert!(lines.starts_with("no-such-model: the engine would stop\n  error: ") && !lines.contains("GB") && !lines.contains("packings"), "{lines}");
+    }
+
+    #[test]
+    fn a_model_of_blocks_and_stages_is_said_in_a_line() {
+        use keyhole_engine::json::object;
+        let shape = object([("layers", 7), ("stages", 2), ("experts", 12), ("expert_width", 256), ("used", 3), ("tensors", 171)].map(|(name, n)| (name, n.into())));
+        let r = object([("ok", keyhole_engine::json::Json::Bool(false)), ("name", "small".into()), ("shape", shape)]);
+        assert!(super::plainly(&r).contains("\n  7 blocks, 2 with experts: 12 of 256 hidden values, 3 used a token; 171 tensors\n"));
     }
 }

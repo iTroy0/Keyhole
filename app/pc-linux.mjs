@@ -44,13 +44,15 @@ export const said = (program = [engineExe()]) => new Promise(resolve => execFile
 
 /** The GPU the engine takes, as the engine says it: { name, bytes, integrated }. The kernel knows no NVIDIA card's memory,
  *  and of an integrated GPU's only the part the BIOS set aside (1 GB of the 50 that a Radeon 890M may use in a PC of
- *  96): an integrated GPU's bytes are the engine's budget of the RAM it may use, what a start can hold there. Where the
+ *  96): an integrated GPU's bytes are the engine's budget of the RAM it may use, what a start can hold there, and
+ *  the BIOS's part of them, which the kernel does not count as the PC's RAM, is `aside`, on a PC of one GPU. Where the
  *  engine cannot be asked, the card with the most memory by the kernel's files, or null. */
 export async function gpu(program = [engineExe()]) {
     const told = await said(program);
     if (told?.bytes > 0) {
         shares = told.integrated === true;
-        return { name: String(told.name).replace(/ \(RADV [^)]*\)$/, ""), bytes: shares ? told.budget || told.bytes : told.bytes, ...(shares && { integrated: true }) };
+        const own = shares ? cards().filter(c => c.bytes > 0) : [], aside = own.length === 1 ? own[0].bytes : 0;
+        return { name: String(told.name).replace(/ \(RADV [^)]*\)$/, ""), bytes: shares ? told.budget || told.bytes : told.bytes, ...(shares && { integrated: true }), ...(aside && { aside }) };
     }
     const best = cards().filter(c => c.bytes > 0).sort((a, b) => b.bytes - a.bytes)[0];
     return best ? { name: nameOf(best.device), bytes: best.bytes } : null;

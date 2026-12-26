@@ -65,7 +65,7 @@ memory on the Start page, 188 MB while a long reply streams, and no GPU memory; 
 - **The right bar**: the engine's panel and the conversation's files, beside the chat ("The side panel" below); the
   app's screens take its room.
 - **The middle**: the conversation, or one of the app's screens over it (Esc goes back to the chat). Over the message
-  box a status line says what the turn does now, how long it has run and the tokens it wrote; afterwards it is empty,
+  box a status line says what the turn does now (of a long prompt being read about how long the rest takes), how long it has run and the tokens it wrote; afterwards it is empty,
   unless the turn was stopped or ended by an error, which it says.
 
 **The message box.** Enter sends, Shift+Enter starts a new line, Esc stops a reply. A picture can be pasted, dropped on
@@ -74,7 +74,8 @@ pixels on its longer side and sent as a PNG. `/` at the start opens the list of 
 beside it, **Ask first** or **Ask first: off**, is the same as **Allow everything** ("What it may do" below); it starts as
 the setting **Asks before commands** says.
 
-**Replies** are drawn from their Markdown as text, never as HTML (`app/web/text.js`): headings, lists, tables, quotes,
+**Replies** are drawn from their Markdown as text, never as HTML (`app/web/text.js`): headings, lists, tables, quotes, formulas
+in LaTeX (`$..$`, `\(..\)`, `$$..$$`, `\[..\]`; drawn by the window's own browser as MathML, `app/web/formula.js`; one with a command it does not know stays as written),
 and code blocks under a bar with the language's name and **Copy**. Code is coloured by its language. In code, here and
 in the preview pane, a character that cannot be seen or that turns the direction of writing is shown as its number, as
 in a question (`U+2067`), and turns nothing around it; **Copy** takes the code as it is, those characters included. Under each message
@@ -212,18 +213,41 @@ leaves, so a few GB of their experts are read from the drive.
   of 16 GB with an 8 GB card leaves 10 GB, and UD-IQ2_XXS's 10,240 experts take 9.5 GB of it: it fits.
 - **VRAM**: all the driver gives but 0.6 GB, as the engine takes it by itself.
 - **Context**: the longest whose keys and values, full and in 32 bits, fit in 45% of the card (Flash-Next's 52 KB a
-  position, Qwen4-35B-A3B's 41 KB), never past 131,072: 131,072 on a 12 or 16 GB card. Qwen4-35B-A3B's also fit what
+  position, Qwen4-35B-A3B's 41 KB, NemoChonk-Nano's 23 KB), never past 131,072: 131,072 on a 12 or 16 GB card. Qwen4-35B-A3B's also fit what
   the driver's budget leaves beside the model's other parts: those took 4.61 GB with the drafting head (UD-IQ4_XS at
   65,536 on this PC, `KEYHOLE_VRAM_WATCH=1`), the engine keeps 0.5 GB spare, and the budget is reckoned at 88.5% of the
   card (an RTX 3070 Laptop GPU's driver gave 7.60 GB of 8.59, `kbench mem`). So 49,152 on an 8 GB card: there that
   laptop's load at 131,072 ended for want of room, and 49,152 loaded with 1,915 experts in VRAM. The 8-bit files and the
-  IQ4_NL-experts file take more beside their experts: on an 8 GB card the load says how long a context fits. 262,144,
+  IQ4_NL-experts file take more beside their experts: on an 8 GB card the load says how long a context fits. NemoChonk-Nano's is in the paragraph below. 262,144,
   and 524,288 for the exact modes of Qwen4-35B-A3B's files in 4 to 6 bits, are only chosen by hand
   ([modes.md](modes.md), "Context").
 - **fastest**: of Qwen4-35B-A3B's files that fit this PC, where two or more do, the one that wrote the same reply fastest
   ([results/archive/writing-history.md](../results/archive/writing-history.md#the-cpus-experts-of-several-inputs-and-an-avx2-path-2026-12-05-evening), "The CPU's experts of several inputs, and an AVX2 path"). **nearest the
   8-bit file**: of those, the lowest KL from the 8-bit file's output on the code reply. On the PC above at 131,072:
   UD-IQ4_XS, and UD-Q5_K_M (UD-Q5_K_XL and UD-Q6_K_XL, nearer still, read 1 GB from the drive there).
+
+**NemoChonk-Nano's files** are reckoned apart (`app/fit/nemochonk.mjs`), as its load lays memory out. It makes the whole room of a context's keys at once, 23 KB a position,
+beside the file's fixed weights (2.3 to 4.5 GB) and 1.45 GB more; experts lie in that room until the text comes. So a load holds as many experts at any context, and
+fewer once a long one is full, and **a card that has not the room does not load the file at all**: the page then names the longest context at which it does, or the VRAM that is
+missing, before anything is downloaded. **Auto** is the longest context up to 131,072 that also leaves room for long prompts to be read in long runs: 131,072 from 12 GB on, 65,536 or 98,304 on an
+8 GB card. The drafting head's own 512 experts are counted with the model's. The figures are held to the engine's own code for every file on cards of 6 to 24 GB
+(`node app/tests/nemo-fit.mjs`): the experts in VRAM are never reckoned higher than a load's, and at most 140 of 14,336 lower.
+
+A file of it **nearly fits** where VRAM and RAM hold 90% of its experts or more at the load. Those left on the drive are the ones used least: IQ3_XXS on a 16 GB card beside 32 GB of RAM
+has 94% held, and a written token waited 0.1 to 0.2 ms of its 7.7 for the drive. UD-Q4_K_XL has 61% held there, and waited 5.5 of 16 ms.
+What the file to begin with is (`app/fit/picks.mjs`), and the RAM it locks at Auto:
+
+| VRAM | 16 GB of RAM | 32 GB | 48 GB | 64 GB and more |
+|---:|---|---|---|---|
+| 8 GB | IQ2_XXS, 53% held | IQ2_XXS, 95% held, 21 GB | IQ3_XXS, 34 GB | IQ3_XXS, 34 GB |
+| 12 GB | IQ2_XXS, 68% held | IQ2_XXS, all but a few, 21 GB | IQ3_XXS, 32 GB | IQ3_XXS, 32 GB |
+| 16 GB | IQ2_XXS, 84% held | IQ3_XXS, 94% held, 21 GB | IQ3_XXS, 27 GB | IQ3_XXS, 27 GB |
+| 24 GB | IQ2_XXS, 10 GB | IQ3_XXS, 19 GB | IQ3_XXS, 19 GB | IQ3_XXS, 19 GB |
+| integrated | | IQ2_XXS, 69% held, 4 GB beside the GPU's part | | IQ3_XXS, 7 GB or less beside the GPU's part |
+
+It is the fastest of the files held, or nearly, that keep 99% of the full model's score by their makers' tests; where none of those is held, the best-scored that is; and where none is held at all,
+the one that reads the least from the drive. The integrated graphics' figures are for a GPU that may use 52% of the RAM, and no such PC has run it yet.
+RAM that the BIOS set aside for such a GPU is not counted as the PC's by the system, so it is not taken from it again.
 
 ### The Engine screen
 
@@ -251,13 +275,15 @@ The screens and the side bar are not drawn again while you scroll them or anythi
 or have text selected there; what is newest is drawn once you let go (`app/web/ui/hold.js`), and a block of code with a
 scroll of its own keeps it across the drawings (`app/web/screens/parts.js`).
 
-**Measure this PC** (on the Engine page, folded, where a file of Qwen4-35B-A3B's is here; `app/bench.mjs`): the
+**Measure this PC** (on the Engine page, folded, where a file of Qwen4-35B-A3B's or NemoChonk-Nano's is here; `app/bench.mjs`): the
 README's own measurement of that file on this PC in one click, UD-IQ4_XS first where it is here. Three runs of the
 engine's `run`, the file as the app starts it at a context of 32,768 with this PC's settings (its RAM, its folder, its
 switches; no LoRA adapter): the code prompt's reply of 3,000 tokens after its 1,354 tokens are read, then 1,200 tokens of
 an article read 300 at a time, then a long read: the first 16,384 tokens of the README's long prompt
 (`engine/fixtures/qwen-long-16k.bin`), in the engine's own pieces as the app reads a long prompt, which the card's matrix
-units take where they are on. A file of one's own (**Use own model**) that is Qwen4-35B-A3B's by its last check is offered
+units take where they are on. NemoChonk-Nano's files read the same three texts in that model's own tokens (1,317, 1,197 and 15,822 of them:
+`app/bench/tests.mjs`). The first is a question about the code there, in the model's chat format, and 1,500 tokens of the answer are written, drawn as the app has them
+drawn, with one seed. So its numbers compare between PCs, not with Qwen4-35B-A3B's. A file of one's own (**Use own model**) that is Qwen4-35B-A3B's by its last check is offered
 too, by its name and marked so: it runs as a start of it does, and its report says that its numbers do not compare with
 the reference PC's or with the table of other PCs ([benchmarks.md](benchmarks.md)), which holds the catalog's files only.
 An engine that serves is stopped first (the button says so), and the rig is held, as for a
@@ -299,7 +325,8 @@ order:
 1. Where the reply was written without a drafting head, that is the limit: each pass of the GPU writes one token (an
    RX 9070 XT wrote 141.6 tok/s without one and 327.4 with it, [issue #33](https://github.com/iTroy0/Keyhole/issues/33)).
    The change is where to get one: the Models page, or the **Drafting head** of a file of one's own under **Use own
-   model**; none is named where a setting or a switch leaves the head out.
+   model**; none is named where a setting or a switch leaves the head out. NemoChonk-Nano still drafts by copying from
+   the context without its head, which the line and the report's row of tokens a pass then say.
 2. Where the engine's VRAM at the load and the other programs' together pass the card less the 0.5 GB Windows keeps,
    the GPU's memory is overfull (Windows keeps part of it in RAM): close them, or a lower **VRAM for experts, at most**.
    Not on an integrated GPU: its memory is the PC's RAM, and its size here is the driver's budget of it, which leaves
@@ -309,7 +336,8 @@ order:
    drive, with its picks a token). The one change named is the first that holds: other programs hold 1 GB or more and
    VRAM does not hold every expert (closing them lets about N more experts in, N from the experts a GB of RAM holds at
    that load); **VRAM for experts, at most** leaves 1 GB or more of the budget unused (without it, about N more); the
-   drive is the limit and **RAM for experts** was set below this PC's default (at the default, about N more stay in RAM).
+   drive is the limit and **RAM for experts** was set below this PC's default (at the default, about N more stay in RAM);
+   the drive is the limit and another file of NemoChonk-Nano is the one for this PC, whose memory holds it, or nearly.
    None holds: no change is named.
 5. Between 30% and 40%, no part stands out, and the line says the split alone.
 
@@ -344,12 +372,14 @@ came of it, its speed, the time left and the folder it comes into, **Pause** and
 this PC as the fit is reckoned for it (its card, what other programs hold of its VRAM, its RAM and what of it the
 experts may take, and the context: the last start's, or a file's longest where it takes less), and up to three files picked for it of those that fit: the fastest, the nearest the
 8-bit file, and the smallest. Where none of Qwen4-35B-A3B's 4- and 5-bit files fits, the picks are the files that read
-the least from the drive: the least, then each nearer the 8-bit file than the one before. A pick shows its file.
+the least from the drive: the least, then each nearer the 8-bit file than the one before. A pick shows its file. On NemoChonk-Nano's tab the picks are that model's:
+the best for this PC, and the fastest, the nearest the full model and the smallest where they are others; or the best and, slower, one nearer the full model; or those that read the least from the drive.
 
 The chosen model's files are a table, a row a file: a dot for whether this PC has it (a ring where part of it came),
 its name within the model and its tag, its size, its distance from the model's reference (**From 8-bit**: the KL of
 its output from the 8-bit file's on a code reply, [results/files.md](../results/files.md#unsloths-gguf-files-of-qwen4-35b-a3b-on-the-engine-the-gate-the-distance-from-the-8-bit-file-the-speeds); for Swift-Qwen4-35B-A3B
-**From BF16**, its publisher's own figure, which is another yardstick), the RAM it takes on this PC as a bar and in
+**From BF16**, its publisher's own figure, which is another yardstick; for NemoChonk-Nano **Score kept**, the share of the full model's score over five
+benchmarks that the file's makers measured, which Keyhole has not), a line under NemoChonk-Nano's names that says which PC a file is for, the RAM it takes on this PC as a bar and in
 words (`14 GB RAM`, or `21 GB RAM + 10 GB drive` where the drive would be read), the bars on one scale for the
 model's files, and its state in a word, with
 **Download** or **Make** where that is what it waits for. The columns with numbers sort; **Fits this PC** and **On this
@@ -448,7 +478,7 @@ unverified) and **Forget** (asked on the line first: the defaults run from the e
 tune is under way, the row says so and its buttons wait.
 
 What the state is comes from the engine alone: the running engine's own word (`tune` in `/v1/models`) where it runs the
-file, else `engine inspect` of each of Qwen4-35B-A3B's files here, which reads the tune file as a load does and opens no
+file, else `engine inspect` of each of Qwen4-35B-A3B's files here and NemoChonk-Nano's, which reads the tune file as a load does and opens no
 GPU; it is looked at again after a tune, a Forget, a download or a make, a change of the switches, and **look again**.
 Where neither says, nothing is shown.
 
@@ -679,7 +709,8 @@ summary in place of the older part (`app/host/turn.mjs`, `compact`). The summary
 tokens at most (twice that with its thinking where the context has room), and that room is kept free from the start.
 The request is the whole conversation with the ask after it, at the conversation's own effort, so the engine reads only
 the ask. Where the model writes no summary all the same, your own messages of the part replaced stand in for it, word
-for word, the first and the latest. The page keeps showing the whole conversation; the model knows the older part by
+for word, the first and the latest. A chat longer than the whole context, held at a longer one before the engine was started
+again, is summarised from as far back as fits, your own messages of what is before that standing in for it. The page keeps showing the whole conversation; the model knows the older part by
 its summary only, so details of it can be lost. At nine tenths of the size at which that comes (about 228,000 tokens
 at 262,144), a note says so once, for you alone: a new conversation begun then with a short account of where the work
 stands keeps what a summary would not.
@@ -687,7 +718,7 @@ stands keeps what a summary would not.
 It takes time: the summary is written at the model's speed and the shortened conversation is read again. Meanwhile a
 note in the conversation says "Making room", with about how long each part takes, and the summary shows as it is
 written; afterwards the note is one line, how many tokens became how many in how long. Stopping it leaves the context
-as full as it was. In one run planned for 4,096 tokens, 3,523 tokens became 2,698 in 26 s, 13 to summarise and 13 to
+as full as it was, and the note says that no summary was finished. In one run planned for 4,096 tokens, 3,523 tokens became 2,698 in 26 s, 13 to summarise and 13 to
 read again (`results/archive/clients-history.md`, "The chat window on the engine"); at 262,144, 254,368 tokens held, the summary of 2,647
 tokens with its thinking was written in 18.7 s. What compaction costs in Claude Code is in [limits.md](limits.md).
 
@@ -704,8 +735,8 @@ Chat; off by default) keeps it on the drive. A long chat you open again goes on 
 0.9 s where reading it took 62, and its next message was answered 2 s after it was sent
 ([results/long-context.md](../results/long-context.md#chats-kept-on-the-drive-keyhole_saveddir-off-unless-set)).
 
-- **What it takes.** 100,000 tokens take some 2.7 GB on the drive at a context past 131,072, 5 GB up to there, and 6 GB with
-  Qwen3.8-Flash-Next; the setting says it for the chosen start, and what the chats kept now take. **Room for them, at most**
+- **What it takes.** 100,000 tokens take some 2.7 GB on the drive at a context past 131,072, 5 GB up to there, 6 GB with
+  Qwen3.8-Flash-Next and 2.5 GB with NemoChonk-Nano; the setting says it for the chosen start, and what the chats kept now take. **Room for them, at most**
   is 20 GB unless you set another: the ones used longest ago leave first, and 10 GB of the drive always stay free.
 - **When a chat is written.** When another chat takes its place, after two minutes without a message, and as Keyhole closes;
   each time only what is new. A message you send meanwhile does not wait for it. The engine may run on for some seconds after
@@ -1063,7 +1094,7 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 |---|---|
 | `app/main.mjs` | starts the host: `--app` (the Keyhole app), `--shell` (inside `Keyhole.exe`), `--detach` (`Keyhole.cmd`), or the chat window alone on an engine that runs (`code.sh`) |
 | `app/app.mjs` | the app's hold on the engine: starts, stops and restarts, the rig, Claude Code's terminal, what the page is told of it |
-| `app/settings.mjs`, `fit.mjs`, `pc.mjs`, `checks.mjs`, `resets.mjs` | the settings and their rules, this PC's defaults, its parts and loads, the look at this PC, the GPU's resets |
+| `app/settings.mjs`, `fit.mjs`, `pc.mjs`, `checks.mjs`, `resets.mjs` | the settings and their rules, this PC's defaults (NemoChonk-Nano's and its picks in `fit/`), its parts and loads, the look at this PC, the GPU's resets |
 | `app/engine/` | the launch table (`modes.mjs`: a word to the engine's files and flags, as `chat.sh` has them), the engine's check of a file of one's own (`inspect.mjs`), the rig's lock (`rig.mjs`), a record beside it of the engine that runs (`running.mjs`), the engine's process and log (`serve.mjs`, `load.mjs`), its watcher (`watch.mjs`), the chats kept ready on the drive (`saved.mjs`), the key for the network's other devices, this PC's addresses they are let in on and those left closed, and the one shown (`lan.mjs`) |
 | `app/models/` | the catalog, downloads, SHA-256, files made on this PC (`make.mjs`) |
 | `app/proxy.mjs` | the proxy that `HTTPS_PROXY` names, for downloads and updates |
@@ -1072,13 +1103,13 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/mcp/` | the MCP servers: where they come from and what of them the page sees (`config.mjs`), how each is reached (`wire.mjs`: a program, streamable HTTP, the older SSE), the protocol's client (`client.mjs`), the servers that run and how each stands (`pool.mjs`), what the model is offered and what a call gives back (`offer.mjs`) |
 | `app/mcp.mjs` | `serve` for Claude Code (a server a process) and `count` for measuring a server |
 | `app/opencode.mjs` | OpenCode set up for the engine and taken out again, from the Engine screen or a terminal ([other-tools.md](other-tools.md)) |
-| `app/bench.mjs` | Measure this PC: the README's measurement of a Qwen4-35B-A3B file here, and its report to share |
+| `app/bench.mjs` | Measure this PC: the README's measurement of a file of Qwen4-35B-A3B or NemoChonk-Nano here, and its report to share |
 | `app/numbers.json` | the reference PC's numbers, for Measure's report, the README and `docs/` alike; `app/release/measure.mjs` measures them at a release, `docs/numbers.mjs` puts them into the pages |
-| `app/bench/` | its parts: the runs' lines read (`lines.mjs`), the verdict (`verdict.mjs`), where the time goes (`where.mjs`), the results kept (`history.mjs`) |
+| `app/bench/` | its parts: the texts of each model and the files measured (`tests.mjs`), the runs' lines read (`lines.mjs`), the verdict (`verdict.mjs`), where the time goes (`where.mjs`), the results kept (`history.mjs`) |
 | `app/tune.mjs` | Tune for this card: the engine's tune of a file with the engine stopped, Re-check, Forget, and each file's tune as `engine inspect` gives it |
 | `app/tune/` | its parts: the engine's `tune` run and its JSON lines read (`run.mjs`), the report to share (`report.mjs`), the shapes a run's load took (`shapes.mjs`), the power state (`power.mjs`), and `keyhole-cli tune` (`command.mjs`) |
 | `app/cli.mjs`, `app/cli/`, `terminal.mjs` | `keyhole-cli` ([other-tools.md](other-tools.md#a-program-that-starts-the-engine-itself)): the table of its commands (`commands.mjs`), its command line and help (`args.mjs`, `help.mjs`, `near.mjs`, `completion.mjs`), a file for each command (`list.mjs`, `pull.mjs`, `serve.mjs`, `status.mjs`, `stop.mjs`, `remove.mjs`, `tune.mjs`), what they are planned from (`plan.mjs`), and the system's errors in words (`words.mjs`); its update is `app/host/update-command.mjs` |
-| `app/web/` | the page, this repository's code alone: `ui/` the frame and the chat, `screens/` the Start page, Engine, Models and Settings, `pane/` the preview pane, `styles/`, `text.js` Markdown as text |
+| `app/web/` | the page, this repository's code alone: `ui/` the frame and the chat, `screens/` the Start page, Engine, Models and Settings, `pane/` the preview pane, `styles/`, `text.js` Markdown as text, `formula.js` LaTeX as MathML |
 | `app/claude/tools-server.mjs` | web search, web fetch and a file writer for Claude Code, through `code-mcp.json` |
 | `app/native/` | `Keyhole.exe` (Tauri 2) |
 | `app/release/pack.mjs` | the release's zip, named by `app/version.mjs`, refused while `engine/Cargo.toml` or `app/native/Cargo.toml` says another version, or while the app has no public key to check updates with |
@@ -1157,6 +1188,9 @@ node app/tests/tools.mjs         # the model's tools against what real folders h
 node app/tests/mcp.mjs           # MCP servers: where they come from, ${VAR}, a pasted snippet; the client by stdio, streamable HTTP and SSE, of each revision; the offer and its search; several in a host; the server for Claude Code
 node app/tests/app.mjs           # the app's hold on the engine: starts, stops, restarts, the rig, the settings' rules, Claude Code's terminal, the GPU's resets, the addresses other devices are let in on as they change
 node app/tests/own.mjs           # a model of one's own: its settings, its flags beside the catalog's unchanged, the engine's check of its files, the host's calls, a start and a refused one, chat.sh's word own
+node app/tests/nemochonk.mjs [DIR]   # NemoChonk-Nano, a family in exact mode alone: its command line in the app and in chat.sh, no other family's setting or switch, its screens (pictures of them to DIR)
+node app/tests/nemo-start.mjs    # the Start page with files of NemoChonk-Nano alone: the one that suits the PC offered once that is read, the one chosen kept
+node app/tests/nemo-fit.mjs      # what its files take on cards of 6 to 24 GB beside the engine's own reckoning, on PCs of 16 to 128 GB and integrated graphics, and which is picked for each
 node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, a file made by a stand-in of the engine, and its make ended with a host ended hard
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command

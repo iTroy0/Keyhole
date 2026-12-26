@@ -1,5 +1,5 @@
 {
-    "about": "The reference PC's numbers: app/release/measure.mjs writes them at a release, docs/numbers.mjs puts them into the README and the documents, and the app compares with them (app/bench.mjs). Tokens a second; writing: the code reply; prompt: its 1,354 tokens; p150 and tool: 1,200 tokens in pieces of 150 and 300; long: 16,384 tokens; deep: 100,000; vram and longVram: the experts in VRAM at the writing and at the long read.",
+    "about": "The reference PC's numbers: app/release/measure.mjs writes them at a release, docs/numbers.mjs puts them into the README and the documents, and the app compares with them (app/bench.mjs). NemoChonk-Nano's are of node app/bench.mjs WORD and written by hand, each of its files with the release that was measured. Tokens a second; writing: the code reply; prompt: its 1,354 tokens; p150 and tool: 1,200 tokens in pieces of 150 and 300; long: 16,384 tokens (NemoChonk-Nano's own texts and counts: app/bench/tests.mjs); deep: 100,000; vram and longVram: the experts in VRAM at the writing and at the long read.",
     "pc": "Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5, Windows 11",
     "keyhole": {
         "version": "0.1.26",
@@ -9,6 +9,15 @@
             "qwen4-35b-q4kxl": { "name": "UD-Q4_K_XL", "writing": 317.99, "pass": 5.62, "prompt": 929.21, "vram": 5200, "p150": 1084.89, "tool": 1282.61, "long": 2123.79, "longVram": 5051, "deep": 2084.03 },
             "qwen4-35b-q5km": { "name": "UD-Q5_K_M", "writing": 272.19, "pass": 6.73, "prompt": 808.13, "vram": 4736, "p150": 1095.77, "tool": 1345.8, "long": 1993.62, "longVram": 4591, "deep": 1987.08 },
             "qwen4-35b-q6kxl": { "name": "UD-Q6_K_XL", "writing": 224.88, "pass": 5.96, "prompt": 780.66, "vram": 4152, "p150": 953.35, "tool": 1170.04, "long": 2002.93, "longVram": 4021, "deep": 1910.09 }
+        }
+    },
+    "nemochonk": {
+        "version": "0.1.28",
+        "date": "2026-12-26",
+        "files": {
+            "nemochonk-gsq-iq3xxs": { "name": "GSQ-RCO-IQ3_XXS", "writing": 149.21, "pass": 1.95, "prompt": 1038.59, "vram": 4858, "tool": 552.75, "long": 1369.04 },
+            "nemochonk-gsq-iq2xxs": { "name": "GSQ-RCO-IQ2_XXS", "writing": 198.27, "pass": 2.29, "prompt": 1247.1, "vram": 6731, "tool": 881.49, "long": 1383.13 },
+            "nemochonk-q4kxl": { "name": "UD-Q4_K_XL", "writing": 70.73, "pass": 2.06, "prompt": 376.4, "vram": 2802, "tool": 137.67, "long": 1369.47 }
         }
     },
     "llamacpp": {

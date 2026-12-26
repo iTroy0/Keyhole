@@ -35,7 +35,7 @@ impl Model {
         let (cols, ff, experts) = (gate.dims[0] as usize, gate.dims[1] as usize, gate.dims[2] as usize);
         let mut groups: Vec<([Kq; 3], Vec<usize>)> = vec![];
         for l in 0..layers {
-            let kind = |p: &str| g.tensors.get(&format!("blk.{l}.ffn_{p}_exps.weight")).and_then(|t| Kq::of(t.typ));
+            let kind = |p: &str| g.tensors.get(&format!("blk.{l}.ffn_{p}_exps.weight")).and_then(|t| Kq::read(t.typ));
             let (Some(gate), Some(up), Some(down)) = (kind("gate"), kind("up"), kind("down")) else {
                 return Err(format!("layer {l}'s experts are not in K-quants or IQ4_XS: no shapes to search"));
             };
@@ -101,7 +101,7 @@ impl Model {
     /// A whole matrix as VRAM holds it: a K-quant or IQ4_XS as kquant_kernels::pack lays it out, Q8_0 as kernels::split does.
     pub fn packed(&mut self, name: &str) -> Vec<u8> {
         let t = &self.g.tensors[name];
-        let (kq, typ, cols, rows) = (Kq::of(t.typ), t.typ, t.dims[0] as usize, t.dims[1] as usize);
+        let (kq, typ, cols, rows) = (Kq::read(t.typ), t.typ, t.dims[0] as usize, t.dims[1] as usize);
         assert!(kq.is_some() || typ == gguf::Q8_0, "{name}: a K-quant, IQ4_XS or Q8_0");
         // Through the header's own read, which repacks a tensor the load repacks (`Gguf::as_q8_0`).
         let handle = self.files.entry(t.file.clone()).or_insert_with(|| File::open(&t.file).expect("the model's file"));

@@ -1,7 +1,8 @@
 //! Drafts copied from the context (prompt lookup decoding, docs/prior-art.md; results/drafting.md
-//! section 13): the context's tokens, where each run of its last few tokens last ended, and how
-//! often a copied draft was the text, which decides how far a pass copies (`Qwen4::drafts`). The
-//! model checks every draft as it checks the head's, so the text is the text without them.
+//! section 13), for any model that checks several tokens in one run: the context's tokens, where each
+//! run of its last few tokens last ended, and how often a copied draft was the text, which decides how
+//! far a pass copies (`Qwen4::drafts`, `Nemo::write`). The model checks every draft, so the text is the
+//! text without them. How many drafts a pass makes and from what chance on is the model's to say (`Lookup::new`).
 //!
 //! A pass on `token` at position p looks up the longest of RUNS of the context's last tokens
 //! (`token` the last of them) at the latest earlier place where it also ends, measures the match
@@ -18,8 +19,6 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-/// The most drafts a pass copies: a written run's room less its token (SHORT), where the load has made that room (open.rs).
-pub(super) const MOST: usize = super::SHORT - 1;
 /// The runs of the context's last tokens looked up, longest first: a match is the latest earlier
 /// place where the longest of them that has one also ends.
 const RUNS: [usize; 5] = [32, 16, 8, 4, 2];
@@ -34,20 +33,16 @@ const PRIOR: [f64; 8] = [0.33, 0.52, 0.61, 0.72, 0.77, 0.86, 0.90, 0.98];
 /// halved, so that the guard follows what the last few dozen copied drafts did.
 const WEIGHT: f64 = 4.0;
 const MEMORY: f64 = 64.0;
-/// The least chance that a pass's copied drafts are all the text for it to make more than seven: then as many as a run holds, for
-/// a run's ninth position costs as much as the next five (its matrices are read for two tiles of positions). On an RX 7900 GRE
-/// a pass of 8 took 16.4 ms, of 9 21.2 and of 16 26.5: two thirds more than of 8 for twice the tokens, which pays from a
-/// chance of 0.4 on that all of them are the text; a card whose longer run costs more needs more.
+/// The least chance that a pass's copied drafts are all the text for it to make more than the usual ones: then as many as a run
+/// holds, for on Qwen4 a run's ninth position costs as much as the next five (its matrices are read for two tiles of positions).
+/// On an RX 7900 GRE a pass of 8 took 16.4 ms, of 9 21.2 and of 16 26.5: two thirds more than of 8 for twice the tokens, which
+/// pays from a chance of 0.4 on that all of them are the text; a card whose longer run costs more needs more.
 const PAST: f64 = 0.5;
-/// A copied draft whose chance is at least this is drafted without the head's step for it: a
-/// step costs 0.8 to 1.0 ms, and a copy that the head would not have confirmed loses the head's
-/// own drafts of the pass, worth some 7 ms (0.8 tokens of 9 ms) on Qwen4-35B-A3B's 4-bit file.
-pub(super) const TRUST: f64 = 0.9;
 
 /// What KEYHOLE_LOOKUP asks for: None, no copying (0); Some((everywhere, floor)): copying, never
 /// waiting too where `everywhere` (set to 1 or to a floor), at `floor` (a number between 0 and 1)
-/// or by what a position costs (None; `Lookup::floor`). Unset: copying where a pass writes exactly.
-fn setting() -> Option<(bool, Option<f64>)> {
+/// or at the model's own (None; `Lookup::floor`). Unset: copying where a pass writes exactly.
+pub(crate) fn setting() -> Option<(bool, Option<f64>)> {
     match std::env::var("KEYHOLE_LOOKUP") {
         Err(_) => Some((false, None)),
         Ok(v) => match v.parse::<f64>() {
@@ -59,40 +54,34 @@ fn setting() -> Option<(bool, Option<f64>)> {
     }
 }
 
-/// The most drafts a pass copies, for the load's copies of the recurrent state (open.rs): MOST
-/// where KEYHOLE_LOOKUP leaves copying on for the mode (`never`: never waiting, where copying is
-/// on only if KEYHOLE_LOOKUP sets it), else 0.
-pub fn room(never: bool) -> usize {
-    match setting() {
-        Some((everywhere, _)) if everywhere || !never => MOST,
-        _ => 0,
-    }
-}
-
 /// The context's tokens and where its runs of tokens last ended, and the guard's counts.
-pub(super) struct Lookup {
+pub(crate) struct Lookup {
     text: Vec<u32>,
     /// [RUNS' index]: a run's key (`key`) -> the position of its last token, at its latest place.
     places: Vec<HashMap<u64, u32, BuildHasherDefault<Same>>>,
     /// [class]: copied drafts checked, and those that were the text.
     tried: [f64; CLASSES.len()],
     kept: [f64; CLASSES.len()],
+    /// The most drafts of a pass, but where it is likely that every one of more is the text (`reach`).
+    usual: usize,
+    /// KEYHOLE_LOOKUP's floor, and the model's own by the share of the passes' picks that VRAM did not serve.
     floor: Option<f64>,
+    own_floor: fn(f64) -> f64,
     /// Copying never waiting too (KEYHOLE_LOOKUP set).
-    pub(super) everywhere: bool,
+    pub(crate) everywhere: bool,
     /// The picks of the positions passes ran, and those VRAM served (`floor`).
     picks: [usize; 2],
     /// The last pass's drafts: each copied one's match length when it was drafted, 0 for the head's.
-    pub(super) pending: Vec<usize>,
+    pub(crate) pending: Vec<usize>,
     /// Passes that copied, of them those with no step of the head's, drafts copied, those kept;
     /// and those counts when a prompt last said them (KEYHOLE_TURNS, `Qwen4::batch`).
-    pub(super) counts: [usize; 4],
-    pub(super) told: [usize; 4],
+    pub(crate) counts: [usize; 4],
+    pub(crate) told: [usize; 4],
 }
 
 /// The hasher of keys that are hashes already.
 #[derive(Default)]
-pub(super) struct Same(u64);
+pub(crate) struct Same(u64);
 
 impl Hasher for Same {
     fn finish(&self) -> u64 {
@@ -117,17 +106,21 @@ fn class(len: usize) -> usize {
 }
 
 impl Lookup {
-    /// As KEYHOLE_LOOKUP says (`setting`); None where it is off.
-    pub(super) fn new() -> Option<Lookup> {
-        let (everywhere, floor) = setting()?;
+    /// For a model whose passes copy `usual` drafts at most, more only where that is likely to pay (`reach`), at a floor that
+    /// follows from the share of the passes' picks that VRAM did not serve; and as KEYHOLE_LOOKUP says (`setting`): None where it is off.
+    pub(crate) fn new(usual: usize, own_floor: fn(f64) -> f64) -> Option<Lookup> {
+        setting().map(|set| Lookup::set(usual, own_floor, set))
+    }
+
+    fn set(usual: usize, own_floor: fn(f64) -> f64, (everywhere, floor): (bool, Option<f64>)) -> Lookup {
         let places = RUNS.iter().map(|_| HashMap::default()).collect();
-        Some(Lookup { text: vec![], places, tried: [0.0; CLASSES.len()], kept: [0.0; CLASSES.len()], floor, everywhere, picks: [0; 2], pending: vec![], counts: [0; 4], told: [0; 4] })
+        Lookup { text: vec![], places, tried: [0.0; CLASSES.len()], kept: [0.0; CLASSES.len()], usual, floor, own_floor, everywhere, picks: [0; 2], pending: vec![], counts: [0; 4], told: [0; 4] }
     }
 
     /// Positions `at` on now hold `tokens`: those from `at` on that the context held before are
     /// gone. A gap (`at` past the tokens held) leaves the history short, and `find` finds
     /// nothing until the context goes back to where it is whole.
-    pub(super) fn put(&mut self, at: usize, tokens: &[u32]) {
+    pub(crate) fn put(&mut self, at: usize, tokens: &[u32]) {
         self.cut(at);
         if at == self.text.len() {
             for &t in tokens {
@@ -138,12 +131,12 @@ impl Lookup {
     }
 
     /// The context's tokens before position `len`, as far as the history holds them.
-    pub(super) fn before(&self, len: usize) -> &[u32] {
+    pub(crate) fn before(&self, len: usize) -> &[u32] {
         &self.text[..len.min(self.text.len())]
     }
 
     /// The context goes back to `len` positions: the places of its runs are found again.
-    pub(super) fn cut(&mut self, len: usize) {
+    pub(crate) fn cut(&mut self, len: usize) {
         if len < self.text.len() {
             self.text.truncate(len);
             self.places.iter_mut().for_each(|places| places.clear());
@@ -164,7 +157,7 @@ impl Lookup {
     /// of the context's last tokens also ends, and the length of the match measured back from
     /// there (at most LONGEST). None where no run of two tokens matches, or the history is not
     /// the context's.
-    pub(super) fn find(&self, pos: usize, token: u32) -> Option<(usize, usize)> {
+    pub(crate) fn find(&self, pos: usize, token: u32) -> Option<(usize, usize)> {
         if self.text.len() != pos {
             return None;
         }
@@ -190,7 +183,7 @@ impl Lookup {
     /// The copy's next draft, after `drafts` (those of the pass so far, the copy's): the token
     /// that followed the match's place `end` as many positions on, out of the context, the pass's
     /// `token` at `pos`, and the drafts (a copy may run into what it copies: a repeated pattern).
-    pub(super) fn next(&self, pos: usize, token: u32, end: usize, drafts: &[u32]) -> u32 {
+    pub(crate) fn next(&self, pos: usize, token: u32, end: usize, drafts: &[u32]) -> u32 {
         let i = end + 1 + drafts.len();
         match i.cmp(&pos) {
             std::cmp::Ordering::Less => self.text[i],
@@ -201,31 +194,46 @@ impl Lookup {
 
     /// How often a copied draft drafted at a match of `len` tokens was the text: what the guard
     /// counted of the match's class, with PRIOR.
-    pub(super) fn chance(&self, len: usize) -> f64 {
+    pub(crate) fn chance(&self, len: usize) -> f64 {
         let c = class(len);
         (self.kept[c] + WEIGHT * PRIOR[c]) / (self.tried[c] + WEIGHT)
     }
 
-    /// The floor of the chance that a pass's copied drafts so far are all the text: KEYHOLE_LOOKUP's,
-    /// or what a further position costs against a written token. On Qwen4-35B-A3B a further
-    /// position of a pass cost 2 to 3.5 ms where a token cost 8.2 to 9.7 with the experts in 4
-    /// bits (VRAM served 86 to 93% of the picks), and 6 to 9 ms for 13 to 15 with them in 8 bits
-    /// (62 to 77%): a draft pays if it is the text 0.3 and 0.55 of the time. The line through
-    /// those two, by the share of the passes' picks that VRAM did not serve, held to 0.3 to 0.9
-    /// (results/drafting.md, "Drafts copied from the context").
-    pub(super) fn floor(&self) -> f64 {
+    /// The floor of the chance that a pass's copied drafts so far are all the text: KEYHOLE_LOOKUP's, or the model's own.
+    pub(crate) fn floor(&self) -> f64 {
         self.floor.unwrap_or_else(|| {
             let [all, vram] = self.picks;
-            let missed = if all == 0 { 0.25 } else { 1.0 - vram as f64 / all as f64 };
-            (0.15 + 1.5 * missed).clamp(0.3, 0.9)
+            (self.own_floor)(if all == 0 { 0.25 } else { 1.0 - vram as f64 / all as f64 })
         })
     }
 
+    /// The drafts of a pass that only copies, on `token` at position `pos`, `room` at most; `learn` then hears of them. None is one of
+    /// `marks`, a picture's tokens, which nobody writes; and a match counts from behind the last of them alone: pictures of one size are
+    /// the same marks, whatever they show and whatever is said of them.
+    pub(crate) fn copy(&mut self, pos: usize, token: u32, room: usize, marks: &[u32]) -> Vec<u32> {
+        self.pending.clear();
+        let Some((end, len)) = self.find(pos, token) else { return vec![] };
+        let len = (0..len).take_while(|&back| !marks.contains(&self.text[end - back])).count();
+        if len < RUNS[RUNS.len() - 1] {
+            return vec![];
+        }
+        let mut drafts = vec![];
+        for made in 0..self.reach(self.floor(), 1.0, len, 0, room) {
+            let next = self.next(pos, token, end, &drafts);
+            if marks.contains(&next) {
+                break;
+            }
+            drafts.push(next);
+            self.pending.push(len + made);
+        }
+        drafts
+    }
+
     /// How many drafts a pass makes in all where `made` are made and the copy carries on at a match of `len` tokens and one more
-    /// each time, the chance of those made being the text `likely`: while the chance that all are stays at `floor`, seven at
-    /// most; or all that `room` holds, where the chance that every one of them is stays at PAST.
-    pub(super) fn reach(&self, floor: f64, mut likely: f64, len: usize, made: usize, room: usize) -> usize {
-        let short = room.min(super::COPIED - 1);
+    /// each time, the chance of those made being the text `likely`: while the chance that all are stays at `floor`, the usual
+    /// ones at most; or all that `room` holds, where the chance that every one of them is stays at PAST.
+    pub(crate) fn reach(&self, floor: f64, mut likely: f64, len: usize, made: usize, room: usize) -> usize {
+        let short = room.min(self.usual);
         if room > short && (made..room).map(|j| self.chance(len + j - made)).product::<f64>() * likely >= PAST.max(floor) {
             return room;
         }
@@ -241,13 +249,13 @@ impl Lookup {
     }
 
     /// A pass's picks: `all` of its positions', `vram` of them from VRAM.
-    pub(super) fn picked(&mut self, all: usize, vram: usize) {
+    pub(crate) fn picked(&mut self, all: usize, vram: usize) {
         self.picks = [self.picks[0] + all, self.picks[1] + vram];
     }
 
     /// What the pass's checking run said of the drafts `pending` describes: the first `kept` were
     /// the text. Each copied one up to the first that was not is counted in its match's class.
-    pub(super) fn learn(&mut self, kept: usize) {
+    pub(crate) fn learn(&mut self, kept: usize) {
         let pending = std::mem::take(&mut self.pending);
         let copied = pending.iter().filter(|&&len| len > 0).count();
         if copied > 0 {
@@ -269,9 +277,11 @@ impl Lookup {
 mod tests {
     use super::*;
 
+    /// The most drafts of a run, as Qwen4 has it.
+    const MOST: usize = 15;
+
     fn lookup(text: &[u32]) -> Lookup {
-        let places = RUNS.iter().map(|_| HashMap::default()).collect();
-        let mut l = Lookup { text: vec![], places, tried: [0.0; CLASSES.len()], kept: [0.0; CLASSES.len()], floor: None, everywhere: false, picks: [0; 2], pending: vec![], counts: [0; 4], told: [0; 4] };
+        let mut l = Lookup::set(7, |_| 0.3, (false, None));
         l.put(0, text);
         l
     }
@@ -326,6 +336,22 @@ mod tests {
         (l.tried[class(40)], l.kept[class(40)]) = (40.0, 36.0);
         assert_eq!(l.reach(0.3, 1.0, 40, 0, MOST), 7);
         assert_eq!(l.reach(0.95, 1.0, 40, 0, MOST), 0);
+    }
+
+    #[test]
+    fn a_pass_that_only_copies() {
+        let mut l = lookup(&(0..40).chain(0..20).collect::<Vec<u32>>());
+        assert_eq!(l.copy(60, 20, 3, &[]), [21, 22, 23]); // a match of 21 tokens
+        assert_eq!(l.pending, [21, 22, 23]);
+        l.learn(1);
+        assert_eq!(l.counts, [1, 0, 3, 1]);
+        assert_eq!((l.copy(60, 3, 3, &[]), l.copy(59, 19, 3, &[]), l.pending.len()), (vec![], vec![], 0)); // no match, and another history
+        // Behind a picture's mark the match is as long as what follows the mark, and a copy ends before one.
+        assert_eq!((l.copy(60, 20, 3, &[13]), l.pending.clone()), (vec![21, 22, 23], vec![7, 8, 9]));
+        assert_eq!((l.copy(60, 20, 3, &[23]), l.pending.len()), (vec![21, 22], 2));
+        assert_eq!((l.copy(60, 20, 3, &[19]), l.pending.len()), (vec![], 0));
+        l.own_floor = |_| 0.99;
+        assert_eq!(l.copy(60, 20, 3, &[]), []);
     }
 
     #[test]

@@ -636,6 +636,15 @@ impl Gpu {
     }
 
     pub fn new() -> Result<Gpu, String> {
+        Gpu::opened(mma::wanted())
+    }
+
+    /// The GPU for a model whose kernels do not use the matrix units: they are neither looked at nor spoken of.
+    pub fn without_units() -> Result<Gpu, String> {
+        Gpu::opened(false)
+    }
+
+    fn opened(wanted: bool) -> Result<Gpu, String> {
         // The driver now and then lists no adapter for a moment (seen once in three runs of the unit tests, whose sixteen
         // threads ask at once): it is asked again for two seconds before the engine says that there is none.
         let (_instance, adapter) = (0..20)
@@ -648,11 +657,13 @@ impl Gpu {
                 Some((instance, adapter))
             })
             .ok_or(if cfg!(target_os = "linux") { "no Vulkan GPU adapter found (CPU/llvmpipe adapters are not used). Check access to /dev/dri/renderD*: the user may need the render group." } else { "no Vulkan adapter found" })?;
-        // The matrix units (crate::mma) need kernels written as SPIR-V by the engine itself, which
-        // wgpu takes only with SPIRV_SHADER_PASSTHROUGH; KEYHOLE_MMA=0 asks for nothing of them.
-        let passthrough = mma::wanted() && adapter.features().contains(wgpu::Features::SPIRV_SHADER_PASSTHROUGH);
-        if !passthrough {
-            mma::refuse(if mma::wanted() { "wgpu takes no kernel as SPIR-V on this device" } else { "KEYHOLE_MMA=0" });
+        // Kernels that the engine writes as SPIR-V itself, those whose sums the driver may not change (crate::precise) and
+        // those of the matrix units (crate::mma), are taken by wgpu only with SPIRV_SHADER_PASSTHROUGH; KEYHOLE_MMA=0 asks
+        // for nothing of the units.
+        let passthrough = adapter.features().contains(wgpu::Features::SPIRV_SHADER_PASSTHROUGH);
+        let units = wanted && passthrough;
+        if !units {
+            mma::refuse(if wanted { "wgpu takes no kernel as SPIR-V on this device" } else { "KEYHOLE_MMA=0" });
         }
         let subgroups = subgroups_of(&adapter);
         let descriptor = wgpu::DeviceDescriptor {
@@ -673,7 +684,7 @@ impl Gpu {
                 let a = a?;
                 let uncached = a.physical_device_capabilities().supports_extension(coherent);
                 let imports = a.physical_device_capabilities().supports_extension(host);
-                let mma = passthrough && mma::offered(a.shared_instance().entry(), a.shared_instance().raw_instance(), a.raw_physical_device());
+                let mma = units && mma::offered(a.shared_instance().entry(), a.shared_instance().raw_instance(), a.raw_physical_device());
                 let mut extensions = a.required_device_extensions(descriptor.required_features);
                 if uncached {
                     extensions.push(coherent);
@@ -798,7 +809,7 @@ impl Gpu {
         }
         // Where the device did not offer the units, the load says why, unless KEYHOLE_MMA=0 turned them off: the app's
         // "Measure this PC" puts it in its report (app/bench/lines.mjs), so that a card without them says what it lacks.
-        if !offered && mma::wanted() {
+        if !offered && wanted {
             eprintln!("the matrix units are not taken: {}", mma::refused().unwrap_or_else(|| "the device was opened without them".into()));
         }
         gpu.unrolled = match std::env::var("KEYHOLE_UNROLL").ok().as_deref() {
@@ -812,6 +823,16 @@ impl Gpu {
         Ok(gpu)
     }
 
+    /// Whether a kernel may ask this device to keep 32-bit numbers below 1.2e-38 (denormals) as they are (`crate::precise`).
+    pub fn keeps_denormals(&self) -> bool {
+        let mut floats = vk::PhysicalDeviceFloatControlsProperties::default();
+        let mut all = vk::PhysicalDeviceProperties2::default().push_next(&mut floats);
+        // Safety: the instance and its device live as long as `self`; a device of Vulkan 1.1 at least answers, one that does
+        // not know the structure leaves it at 0.
+        unsafe { self.instance.get_physical_device_properties2(self.physical, &mut all) };
+        floats.shader_denorm_preserve_float32 == vk::TRUE
+    }
+
     /// A compute kernel from SPIR-V words the engine wrote itself (`crate::mma`), with its
     /// bindings 0, 1, 2, ... of group 0 in order: a uniform buffer where `uniform[i]`, else a
     /// storage buffer (read and written). Its entry point is `main`. wgpu checks nothing of such a
@@ -819,6 +840,12 @@ impl Gpu {
     pub fn spirv_kernel(&self, words: &[u32], uniform: &[bool]) -> wgpu::ComputePipeline {
         let group = self.uniform_layout(uniform);
         self.spirv_kernel_on(words, &group)
+    }
+
+    /// `spirv_kernel` that says of each storage buffer whether the kernel only reads it: wgpu then puts no barrier between two
+    /// kernels that read one buffer.
+    pub fn spirv_kernel_reading(&self, words: &[u32], bindings: &[wgpu::BufferBindingType]) -> wgpu::ComputePipeline {
+        self.spirv_kernel_on(words, &self.layout(bindings))
     }
 
     /// `spirv_kernel` with the bindings of `group`, another kernel's (`get_bind_group_layout(0)`):
@@ -840,13 +867,18 @@ impl Gpu {
     /// The bindings 0, 1, 2, ... of group 0: a uniform buffer where `uniform[i]`, else a storage
     /// buffer (read and written).
     fn uniform_layout(&self, uniform: &[bool]) -> wgpu::BindGroupLayout {
-        let entries: Vec<wgpu::BindGroupLayoutEntry> = uniform
+        self.layout(&uniform.iter().map(|&u| if u { wgpu::BufferBindingType::Uniform } else { wgpu::BufferBindingType::Storage { read_only: false } }).collect::<Vec<_>>())
+    }
+
+    /// The bindings 0, 1, 2, ... of group 0, each a buffer of its type.
+    fn layout(&self, bindings: &[wgpu::BufferBindingType]) -> wgpu::BindGroupLayout {
+        let entries: Vec<wgpu::BindGroupLayoutEntry> = bindings
             .iter()
             .enumerate()
-            .map(|(i, &u)| wgpu::BindGroupLayoutEntry {
+            .map(|(i, &ty)| wgpu::BindGroupLayoutEntry {
                 binding: i as u32,
                 visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer { ty: if u { wgpu::BufferBindingType::Uniform } else { wgpu::BufferBindingType::Storage { read_only: false } }, has_dynamic_offset: false, min_binding_size: None },
+                ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
                 count: None,
             })
             .collect();
@@ -1084,24 +1116,30 @@ impl Gpu {
     /// results/archive/engine.md), so a load that will hold more learns its budget here first: the
     /// memory is made in pieces of at most a GiB (a driver may allow no larger one), the budget
     /// read, and the memory given back at once, the pieces in reverse order, so that what is
-    /// made next finds the card as it was. Where the card has no room for a piece, the budget is
+    /// made next finds the card as it was. A piece that the card has no room for is tried in halves
+    /// down to `least` bytes, for who asks how much there is. Where there is none for those, the budget is
     /// read then: if what is held, what is left to make and `spare` are more than it, there will
     /// be none, and it says so at once (the budget and use then, and the bytes left); otherwise
     /// the card is still being given back, and it tries again as `room` does, for WAIT at most.
     /// None inside: the driver reports no budget.
-    pub fn vram_holding(&self, bytes: u64, spare: u64) -> Result<(u64, u64), Option<(u64, u64, u64)>> {
+    pub fn vram_holding(&self, bytes: u64, spare: u64, least: u64) -> Result<(u64, u64), Option<(u64, u64, u64)>> {
         use vk::MemoryPropertyFlags as M;
         let types = &self.memory.memory_types[..self.memory.memory_type_count as usize];
         let index = (0..types.len()).find(|&i| types[i].property_flags.contains(M::DEVICE_LOCAL) && !types[i].property_flags.contains(M::HOST_VISIBLE)).ok_or(None)?;
         let t0 = Instant::now();
         loop {
-            let (mut held, mut left) = (vec![], bytes);
+            let (mut held, mut left, mut most) = (vec![], bytes, 1 << 30);
             while left > 0 {
-                let piece = left.min(1 << 30);
+                let piece = left.min(most);
                 let info = vk::MemoryAllocateInfo::default().allocation_size(piece).memory_type_index(index as u32);
-                let Ok(memory) = (unsafe { self.raw.allocate_memory(&info, None) }) else { break };
-                held.push(memory);
-                left -= piece;
+                match unsafe { self.raw.allocate_memory(&info, None) } {
+                    Ok(memory) => {
+                        held.push(memory);
+                        left -= piece;
+                    }
+                    Err(_) if piece / 2 >= least => most = piece / 2,
+                    Err(_) => break,
+                }
             }
             let vram = self.vram(); // holding what was made
             held.into_iter().rev().for_each(|memory| unsafe { self.raw.free_memory(memory, None) });
@@ -1252,7 +1290,7 @@ impl Gpu {
     /// None where the card has no room: the driver refuses memory of its own past what VRAM
     /// holds, where it makes wgpu's buffers past the budget.
     pub fn vram_raw(&self, bytes: u64) -> Option<(wgpu::Buffer, vk::Buffer, vk::DeviceMemory)> {
-        self.vram_on(bytes, false).map(|(buffer, raw, memory, _)| (buffer, raw, memory))
+        self.vram_on(bytes, false, U::empty()).map(|(buffer, raw, memory, _)| (buffer, raw, memory))
     }
 
     /// Whether the device has VRAM that the CPU writes too (`vram_mapped`).
@@ -1283,7 +1321,12 @@ impl Gpu {
     /// VRAM"). The memory is write-combined, for whole lines written in order and never read. None where the device has no such memory (`has_mapped_vram`), or the
     /// card no room.
     pub fn vram_mapped(&self, bytes: u64) -> Option<(wgpu::Buffer, vk::Buffer, vk::DeviceMemory, *mut u8)> {
-        self.vram_on(bytes, true).map(|(buffer, raw, memory, at)| (buffer, raw, memory, at.expect("mapped VRAM")))
+        self.vram_on(bytes, true, U::empty()).map(|(buffer, raw, memory, at)| (buffer, raw, memory, at.expect("mapped VRAM")))
+    }
+
+    /// `vram_mapped` for the uniforms of kernels: the buffer and where the CPU writes it.
+    pub fn uniforms_mapped(&self, bytes: u64) -> Option<(wgpu::Buffer, *mut u8)> {
+        self.vram_on(bytes, true, U::UNIFORM).map(|(buffer, _, _, at)| (buffer, at.expect("mapped VRAM")))
     }
 
     /// Memory of `bytes` of the type `index`, one of VRAM's: at the highest priority with KEYHOLE_PRIORITY=1.
@@ -1293,11 +1336,12 @@ impl Gpu {
         unsafe { self.raw.allocate_memory(&if self.first { info.push_next(&mut ranked) } else { info }, None) }
     }
 
-    /// `vram_raw`, or with `mapped` `vram_mapped`.
-    fn vram_on(&self, bytes: u64, mapped: bool) -> Option<(wgpu::Buffer, vk::Buffer, vk::DeviceMemory, Option<*mut u8>)> {
+    /// `vram_raw`, or with `mapped` `vram_mapped`; `also` is UNIFORM where kernels bind it as that too.
+    fn vram_on(&self, bytes: u64, mapped: bool, also: U) -> Option<(wgpu::Buffer, vk::Buffer, vk::DeviceMemory, Option<*mut u8>)> {
         use vk::MemoryPropertyFlags as M;
         unsafe {
             let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
+            let usage = if also.contains(U::UNIFORM) { usage | vk::BufferUsageFlags::UNIFORM_BUFFER } else { usage };
             let buffer = self.raw.create_buffer(&self.made(bytes, usage), None).expect("creating a buffer in VRAM");
             let need = self.raw.get_buffer_memory_requirements(buffer);
             let types = &self.memory.memory_types[..self.memory.memory_type_count as usize];
@@ -1316,12 +1360,16 @@ impl Gpu {
             };
             self.raw.bind_buffer_memory(buffer, memory, 0).expect("binding a buffer in VRAM");
             let at = mapped.then(|| self.raw.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).expect("mapping VRAM") as *mut u8);
-            let desc = wgpu::BufferDescriptor { label: None, size: bytes, usage: U::STORAGE | U::COPY_DST | U::COPY_SRC, mapped_at_creation: false };
+            let desc = wgpu::BufferDescriptor { label: None, size: bytes, usage: U::STORAGE | U::COPY_DST | U::COPY_SRC | also, mapped_at_creation: false };
             let made = self.device.create_buffer_from_hal::<Vulkan>(wgpu::hal::vulkan::Device::buffer_from_raw(buffer), &desc);
             // wgpu takes a buffer it did not make for written, and Vulkan promises nothing of new memory.
             let mut encoder = self.device.create_command_encoder(&Default::default());
             encoder.clear_buffer(&made, 0, None);
             self.queue.submit([encoder.finish()]);
+            if mapped {
+                // Or, on a card that another program keeps busy, the zeros would come behind the CPU's first writes and over them.
+                self.wait();
+            }
             Some((made, buffer, memory, at))
         }
     }
@@ -1337,6 +1385,12 @@ impl Gpu {
     /// not cached). Measurement only: the engine's one such buffer is `host_word`'s.
     // shortcut: never freed, like `host`'s memory.
     pub fn host_storage(&self, bytes: u64, cached: bool) -> (wgpu::Buffer, *mut u8) {
+        let (buffer, at, _) = self.host_storage_raw(bytes, cached);
+        (buffer, at)
+    }
+
+    /// `host_storage`, and the buffer's raw handle, for `copy_regions`.
+    pub fn host_storage_raw(&self, bytes: u64, cached: bool) -> (wgpu::Buffer, *mut u8, vk::Buffer) {
         self.host_bound(bytes, |flags| flags.contains(vk::MemoryPropertyFlags::HOST_CACHED) == cached)
     }
 
@@ -1347,13 +1401,16 @@ impl Gpu {
     pub fn host_word(&self, bytes: u64) -> (wgpu::Buffer, *mut u8) {
         use vk::MemoryPropertyFlags as M;
         match self.uncached {
-            true => self.host_bound(bytes, |flags| flags.contains(M::HOST_CACHED | M::DEVICE_COHERENT_AMD | M::DEVICE_UNCACHED_AMD)),
+            true => {
+                let (buffer, at, _) = self.host_bound(bytes, |flags| flags.contains(M::HOST_CACHED | M::DEVICE_COHERENT_AMD | M::DEVICE_UNCACHED_AMD));
+                (buffer, at)
+            }
             false => self.host_storage(bytes, true),
         }
     }
 
     /// `host_storage` in the first memory type in RAM whose flags `kind` takes.
-    fn host_bound(&self, bytes: u64, kind: impl Fn(vk::MemoryPropertyFlags) -> bool) -> (wgpu::Buffer, *mut u8) {
+    fn host_bound(&self, bytes: u64, kind: impl Fn(vk::MemoryPropertyFlags) -> bool) -> (wgpu::Buffer, *mut u8, vk::Buffer) {
         use vk::MemoryPropertyFlags as M;
         unsafe {
             let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
@@ -1369,7 +1426,7 @@ impl Gpu {
             self.raw.bind_buffer_memory(buffer, memory, 0).expect("binding a host storage buffer");
             let at = self.raw.map_memory(memory, 0, bytes, vk::MemoryMapFlags::empty()).expect("mapping a host storage buffer") as *mut u8;
             let desc = wgpu::BufferDescriptor { label: None, size: bytes, usage: U::STORAGE | U::COPY_SRC | U::COPY_DST, mapped_at_creation: false };
-            (self.device.create_buffer_from_hal::<Vulkan>(wgpu::hal::vulkan::Device::buffer_from_raw(buffer), &desc), at)
+            (self.device.create_buffer_from_hal::<Vulkan>(wgpu::hal::vulkan::Device::buffer_from_raw(buffer), &desc), at, buffer)
         }
     }
 
@@ -1611,6 +1668,16 @@ impl Gpu {
             raw.cmd_pipeline_barrier(commands, every, transfer, vk::DependencyFlags::empty(), &[before], &[], &[]);
             raw.cmd_fill_buffer(commands, buffer, 0, 4, value);
             raw.cmd_pipeline_barrier(commands, transfer, vk::PipelineStageFlags::HOST, vk::DependencyFlags::empty(), &[after], &[], &[]);
+        });
+    }
+
+    /// At this point of `encoder` pieces of one buffer go into another as one command, with a barrier behind it for the kernels that follow;
+    /// wgpu would put one before each piece. They wait for nothing before them: the caller knows that nothing on its way touches the pieces.
+    pub fn copy_regions(&self, encoder: &mut wgpu::CommandEncoder, from: vk::Buffer, to: vk::Buffer, regions: &[vk::BufferCopy]) {
+        let barrier = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE);
+        self.record(encoder, |raw, commands| unsafe {
+            raw.cmd_copy_buffer(commands, from, to, regions);
+            raw.cmd_pipeline_barrier(commands, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::COMPUTE_SHADER, vk::DependencyFlags::empty(), &[barrier], &[], &[]);
         });
     }
 
@@ -2031,6 +2098,43 @@ pub unsafe fn landed(last: *const u8) {
     };
     #[cfg(not(target_arch = "x86_64"))]
     std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod mapped_tests {
+    use super::*;
+
+    /// What the CPU writes at once into VRAM that it was just given stays there, however long the GPU has been kept from its work.
+    #[test]
+    fn first_writes_into_mapped_vram_on_a_busy_card() {
+        let Some(gpu) = Gpu::of_a_test().filter(Gpu::has_mapped_vram) else { return };
+        for uniforms in [false, true] {
+            let (busy, mut held) = (gpu.event(), gpu.device.create_command_encoder(&Default::default()));
+            gpu.wait_for_cpu_kernels(&mut held, busy);
+            gpu.submit([held.finish()]);
+            let (raw, words) = (gpu.raw.clone(), 1024);
+            let frees = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                // Safety: an event of the device that `gpu` holds until this thread is joined.
+                unsafe { raw.set_event(busy) }.unwrap();
+            });
+            let (buffer, at) = match uniforms {
+                true => gpu.uniforms_mapped(4 * words).unwrap(),
+                false => gpu.vram_mapped(4 * words).map(|(buffer, _, _, at)| (buffer, at)).unwrap(),
+            };
+            // Safety: the buffer's own memory, which nothing else uses.
+            unsafe { std::slice::from_raw_parts_mut(at.cast::<u32>(), words as usize) }.iter_mut().zip(1..).for_each(|(to, i)| *to = i);
+            wrote_host();
+            frees.join().unwrap();
+            gpu.wait();
+            let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 4 * words, usage: U::COPY_DST | U::MAP_READ, mapped_at_creation: false });
+            let mut copies = gpu.device.create_command_encoder(&Default::default());
+            gpu.host_barrier(&mut copies);
+            copies.copy_buffer_to_buffer(&buffer, 0, &staging, 0, 4 * words);
+            gpu.submit([copies.finish()]);
+            gpu.read(&[&staging], |_, bytes| assert!(bytes.chunks_exact(4).zip(1u32..).all(|(b, i)| b == i.to_le_bytes()), "uniforms {uniforms}: the zeros came last"));
+        }
+    }
 }
 
 /// Ends this thread's writes into a host buffer that the GPU will copy from (`Gpu::host` with

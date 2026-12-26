@@ -112,9 +112,11 @@ not compare. Other PCs that have run the engine: [limits.md](limits.md).
 | Radeon 890M, integrated in a Ryzen AI 9 HX PRO 370, one 48 GB module of RAM (16 GB of it set aside for the GPU), Linux | 0.1.22, UD-IQ2_XXS, the card's own tune | **40.8** | 4.87 | **205.2** | **194.7** | **178.7** | 10,240 | [issue #28](https://github.com/iTroy0/Keyhole/issues/28) |
 | RX 7900 XTX 24 GB (driver 32.0.32031.5009), Ryzen 9 7950X, 64 GB of RAM | 0.1.24, UD-Q4_K_XL | **352.1** | 4.74 | **902.4** | **1,582.2** | **2,474.1** | 8,663 | [issue #29](https://github.com/iTroy0/Keyhole/issues/29) |
 | The same PC | 0.1.24, UD-IQ4_XS | **389.7** | 4.38 | **2,799.6** | **1,868.1** | **2,769.8** | 10,240 | [issue #29](https://github.com/iTroy0/Keyhole/issues/29#issuecomment-8003180165) |
+| The same PC | 0.1.27, UD-IQ4_XS | **418.8** | 4.38 | **2,988.7** | **1,962.1** | **2,989.1** | 10,240 | [issue #29](https://github.com/iTroy0/Keyhole/issues/29#issuecomment-8074948712) |
 | RX 9070 XT 16 GB (driver 32.0.32031.5009), Core Ultra 7 265K, 47 GB of RAM | 0.1.25, UD-IQ4_XS | **322.4** | 4.14 | **1,678.1** | **1,609.9** | **2,536.8** | 5,948 | [issue #30](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8009440901) |
 | The same PC | 0.1.25, UD-IQ4_XS, `KEYHOLE_MMA_FLOATS=1` and `KEYHOLE_TURN=1` | **324.6** | 4.18 | **1,726.2** | **1,645.4** | **2,654.9** | 5,887 | the same |
 | The same PC | 0.1.26, UD-IQ4_XS | **335.6** | 4.16 | **1,231.7** | **1,177.7** | **2,571.1** | 5,744 | [issue #30](https://github.com/iTroy0/Keyhole/issues/30#issuecomment-8043755729) |
+| RX 9070 XT 16 GB (driver 32.0.32031.5009), Ryzen 7 9800X3D, 31 GB of RAM | 0.1.27, UD-IQ4_XS | **359.0** | 4.37 | **1,507.5** | **1,655.2** | **2,703.8** | 5,957 | [issue #39](https://github.com/iTroy0/Keyhole/issues/39) |
 | Radeon 740M, integrated in a Ryzen 5 220, 31 GB of RAM (the GPU up to 10 GB of it; driver 32.0.21032.4002) | 0.1.26, UD-Q2_K_XL, the card's own tune | **18.5** | 8.72 | **78.3** | **45.3** | **65.1** | 4,939 | [issue #37](https://github.com/iTroy0/Keyhole/issues/37) |
 
 The long read is the first 16,384 tokens of the README's long prompt (`engine/fixtures/qwen-long-16k.bin`: `p100k.bin`'s
@@ -148,7 +150,7 @@ of 300 26% and the 16,384 tokens 33% faster, and the code prompt, half of whose 
 99.0% of a written token's picks from there, it wrote 31% faster, its passes also in 23% less time, and read the pieces of 300
 24% and the 16,384 tokens 26% faster. There the code prompt was read 8% slower: that read waits for the drive, which gave this
 load 2.88 GB/s; how much of the difference is the drive's is not measured. Both reports name the GPU itself as the limit; by
-the makers' ratings it moves 960 GB/s to the RX 7900 GRE's 576.
+the makers' ratings it moves 960 GB/s to the RX 7900 GRE's 576. On 0.1.27 the same PC wrote UD-IQ4_XS 7.5% faster than on 0.1.24 and read 5.0 to 7.9% faster.
 
 The RX 9070 XT beside a Core Ultra 7 265K is the table's first Intel processor. Against the reference PC on the same release and
 file it wrote 9% faster, read the code prompt 90%, the 16,384 tokens 25% and the pieces of 300 5% faster, with 606 fewer
@@ -161,6 +163,10 @@ written as fast (317.0 for 318.6 and 324.6 for 322.4), with 61 to 78 fewer exper
 where that way is this card's default, with no switch set: one run, the reply written 3 to 6% faster than in the four runs of 0.1.25, the
 16,384 tokens read as fast as in them (2,444 to 2,655), and the pieces of 300 slower than in any (1,378.6 to 1,645.4). Why is not known.
 On the reference PC the two releases read those pieces within 1.1% of each other (1,510.9 for 1,527.6).
+
+The row of 0.1.27 beside a Ryzen 7 9800X3D is the fastest of an RX 9070 XT in the table for writing, the pieces of 300 and the 16,384 tokens. With no setting
+changed, and with a tune that found the engine's defaults best, it wrote 16% faster than the reference PC did on 0.1.26, read the 16,384 tokens 30% and the pieces
+of 300 10% faster, with 620 fewer experts in VRAM; the drive served 0.1% of the picks. So the slower pieces of 300 of the row before it are not this card's rule.
 
 The Radeon 890M has no memory of its own: it holds all 10,240 experts, but in the PC's RAM, which moves at most 89.6 GB/s by its
 rating to the RX 7900 GRE's 576. So its passes take 5.8 times as long (on 0.1.18, without 0.1.19's kernel shapes for AMD's cards). Before 32 GB were set aside for it in the BIOS and the
@@ -202,6 +208,59 @@ env KEYHOLE_SPARE_GB=0.6 KEYHOLE_MMA=0 $E run $MFLASH $WARMQ $P --tokens 3000 --
 Never waiting stands in for the experts neither VRAM nor RAM holds: 5.2% of a session's picks without the head, 5.9 to
 6.7% with it; the mean KL from exact on the code reply is 1.58e-2 without the head, 1.63e-2 with it
 ([results/archive/now-to-0.1.25.md](../results/archive/now-to-0.1.25.md), "How far from exact"). What each mode promises: [modes.md](modes.md).
+
+## NemoChonk-Nano-95B-A7B
+
+Exact, the only mode of this model, with its drafting head, at a context of 131,072 (the app's own choice) with 21 GB of RAM for experts and 0.6 GB of the GPU's memory left free.
+How the model is computed and checked, and what its files are: [nemochonk.md](nemochonk.md).
+
+**Ordinary requests**, through the server: a class to write, a question in prose, a page to write with a tool, a sum to think about, and two files of 6,107 tokens to review; 420 tokens
+each, drawn at temperature 1.
+
+| File | Written, tok/s over all five | By request | Tokens a pass | The two files read, tok/s | Experts in VRAM, and room for in RAM |
+|---|---:|---:|---:|---:|---:|
+| IQ3_XXS | **146.9** | 128.2 to 166.6 | 1.78 | 1,325 | 4,865 and 9,018 |
+| IQ2_XXS | **171.3** | 153.8 to 192.4 | 1.78 | 1,360 | 6,721 and 11,978 |
+| UD-Q4_K_XL | **63.0** | 55.3 to 72.4 | 1.82 | 1,092 | 2,801 and 6,267 |
+
+The model has 14,336 experts and the drafting head 512. VRAM and RAM hold 94 of 100 of them in IQ3_XXS, all in IQ2_XXS and 61 of 100 in UD-Q4_K_XL, whose others are read from the drive as a
+token picks them: that is what makes it slower.
+
+A processor without AVX-512 takes longer for the experts in RAM, with the same text: over the class, the page and the review IQ3_XXS writes 131 tokens a second for 148 where the same Ryzen 7 7800X3D is held to AVX2
+(`KEYHOLE_SIMD=avx2`).
+
+**The app's own test**, for another PC to compare with: **Measure this PC** ([app.md](app.md), "The Engine screen") at a context of 32,768. A question about a file of code, 1,500 tokens of its
+answer drawn with one seed, a tool's result of 1,197 tokens in pieces of 300, and a long read of 15,822 tokens; tokens a second.
+
+| File | The answer | Tokens a pass | The question, 1,317 tokens | Pieces of 300 | The long read | Experts in VRAM |
+|---|---:|---:|---:|---:|---:|---:|
+| IQ3_XXS | **149.2** | 1.95 | 1,039 | 553 | 1,369 | 4,858 |
+| IQ2_XXS | **198.3** | 2.29 | 1,247 | 881 | 1,383 | 6,731 |
+| UD-Q4_K_XL | **70.7** | 2.06 | 376 | 138 | 1,369 | 2,802 |
+
+**After long prompts**: the first 1,060, 6,579 and 12,177 tokens of a recorded coding session, not tracked, and 300 tokens written after each, the most likely one every time.
+
+```
+MN=models/NemoChonk-Nano-95B-A7B-Preview-GGUF/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf     # or $MG-IQ3_XXS.gguf
+MG=models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO
+MH=models/NemoChonk-Nano-95B-A7B-Preview-GGUF/mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf
+env KEYHOLE_SPARE_GB=0.6 $E run $MN $F/nemo-warm-1200.bin PROMPT.bin --tokens 300 --ctx 131072 --ram-gb 21 --head $MH
+```
+
+| File | Prompt, tokens | Read, tok/s | 300 tokens written after it, tok/s | Tokens a pass |
+|---|---:|---:|---:|---:|
+| IQ3_XXS (37.0 GB) | 1,060 | 1,061.4 | 133.8 | 1.48 |
+|  | 6,579 | 1,351.9 | 183.2 | 3.00 |
+|  | 12,177 | 1,373.2 | 154.8 | 2.11 |
+| IQ2_XXS (28.1 GB) | 1,060 | 1,237.0 | 149.8 | 1.39 |
+|  | 6,579 | 1,394.7 | 220.9 | 3.03 |
+|  | 12,177 | 1,412.9 | 179.1 | 2.10 |
+| UD-Q4_K_XL (53.4 GB) | 1,060 | 324.9 | 62.9 | 1.65 |
+|  | 6,579 | 1,229.8 | 72.8 | 3.00 |
+|  | 12,177 | 1,347.3 | 65.0 | 2.04 |
+
+One run each on 2026-12-26. The loads took 15 to 25 s (`loaded in ... s`), a file's first one some 10 to 20 s more, while the graphics driver compiles its kernels. The command prints for the prompt and for the
+reply the share of the picks that came from VRAM, RAM and the drive, and the milliseconds a token waited for each.
 
 ## How to repeat one
 

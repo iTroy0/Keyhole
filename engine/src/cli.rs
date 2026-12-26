@@ -1,6 +1,6 @@
 //! The engine's commands, which main.rs reads from the command line and calls: the checks against
 //! a reference (checks.rs), `tokens` and `keep` (tools.rs), the chat (chat.rs), the server
-//! (serve.rs), and what a process puts on this PC for the app's panels (watch.rs); and their flags
+//! (serve.rs), the model they open (open.rs), and what a process puts on this PC for the app's panels (watch.rs); and their flags
 //! (flags.rs).
 
 pub mod chat;
@@ -15,6 +15,7 @@ pub mod job {
         Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "engine job is not supported on this platform yet (it uses Windows job objects)"))
     }
 }
+pub mod open;
 pub mod serve;
 pub mod tune;
 pub mod tools;

@@ -16,7 +16,7 @@ pub(super) struct Checkpoint {
 
 /// A number no other checkpoint has, of this process or of one before (a saved context's checkpoints come back with
 /// theirs): counted on from one drawn from the system's randomness at the first.
-pub(super) fn serial() -> u64 {
+pub(crate) fn serial() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     static FIRST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -94,7 +94,7 @@ pub(super) fn head_ring() -> bool {
 /// Where a sequence of `end` positions goes on from for a prompt that shares its first `shared` tokens, as `rewind` finds
 /// it: from its end where the prompt goes on there, else from the latest of its checkpoints (`at`, in order) at or before
 /// the place where the two part; 0 with none there: the prompt is read whole.
-pub(super) fn goes_on_from(mut at: impl DoubleEndedIterator<Item = usize>, end: usize, shared: usize) -> usize {
+pub(crate) fn goes_on_from(mut at: impl DoubleEndedIterator<Item = usize>, end: usize, shared: usize) -> usize {
     if shared >= end {
         return end;
     }

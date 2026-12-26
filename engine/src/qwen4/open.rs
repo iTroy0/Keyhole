@@ -667,7 +667,7 @@ impl Qwen4 {
         let margin = spare() + growth.unwrap_or(if gpu.vendor == 0x10DE { 3e8 } else if cfg!(target_os = "linux") { 4e8 } else { 0.0 });
         let probe = (asked > LEND_FROM).then(|| {
             let (need, t0) = (reckon(asked) + keys_least, Instant::now());
-            (gpu.vram_holding(need, margin as u64), t0.elapsed().as_secs_f64())
+            (gpu.vram_holding(need, margin as u64, 1 << 30), t0.elapsed().as_secs_f64())
         });
         let fits = probe.is_some_and(|(holding, _)| holding.is_ok_and(|(budget, used)| used as f64 + margin <= budget as f64));
         let lend_to = if fits { asked } else { 0 };
@@ -2602,7 +2602,7 @@ impl Qwen4 {
             guessed: [[0; 2]; 2],
             chained: [0; 2],
             draft,
-            lookup: (copied > 0).then(lookup::Lookup::new).flatten(),
+            lookup: (copied > 0).then(draft::lookup).flatten(),
             sure: BY_RULE,
             sampled: None,
             draws: None,

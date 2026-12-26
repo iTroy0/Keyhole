@@ -5,7 +5,7 @@
 // nothing the panel says: the engine's speed, the tiers and the context are the panel's, so here a question is named
 // by what it is about and room by what is read again.
 import { partial } from "../text.js";
-import { base, clock, el, number } from "./dom.js";
+import { base, clock, el, lasting, number } from "./dom.js";
 import { page } from "./page.js";
 
 const word = el("span", { class: "word" }), time = el("span", { class: "time" }), tokens = el("span", { class: "tokens" });
@@ -27,6 +27,7 @@ function liveliest(t) {
 function doing(t) {
     const state = page.state, all = state.chat.items, mine = [];
     for (let i = all.length - 1; i >= 0 && all[i].t !== "user"; i--) mine.push(all[i]); // the turn's items, the latest first
+    const left = t.left >= 5 ? `, about ${lasting(t.left)} left` : ""; // of a long prompt being read
     const asking = mine.find(item => item.state === "asking");
     if (asking) {
         const { kind, key, session } = asking.ask;
@@ -34,7 +35,7 @@ function doing(t) {
             : kind === "read" ? (session || asking.ask.path ? "Asks to read outside the folder" : `Asks to read ${base(key)}`) : session ? "Asks to change files in this folder" : `Asks to write ${base(key)}`, true];
     }
     const room = mine.find(item => (item.kind === "compact" || item.kind === "shed") && item.state && item.state !== "done");
-    if (room) return [room.state === "summarising" ? "Summarising the conversation" : t.reading ? `Reading ${number(t.reading)} tokens again` : "Reading the conversation again"];
+    if (room) return [room.state === "summarising" ? (t.reading >= 1000 ? `Reading ${number(t.reading)} tokens to summarise them${left}` : "Summarising the conversation") : t.reading ? `Reading ${number(t.reading)} tokens again${left}` : "Reading the conversation again"];
     const running = mine.find(item => item.t === "tool" && item.state === "running"), a = running?.input ?? {};
     if (running?.name === "Bash") return ["Running a command"];
     if (running?.name.startsWith("mcp__")) { // an MCP server's tool, by its own name: through call_tool, the one it names
@@ -52,7 +53,7 @@ function doing(t) {
         if (last.name === "Bash") return ["Writing a command"];
     }
     if (last?.t === "think" && last.ms == null) return [`Thinking with ${state.effort || "its own"} effort`];
-    if (t.reading >= 1000) return [`Reading ${number(t.reading)} tokens`]; // the engine's count of a long prompt it reads, at about 100 a second
+    if (t.reading >= 1000) return [`Reading ${number(t.reading)} tokens${left}`]; // the engine's count of a long prompt it reads
     return [liveliest(t)];
 }
 /** The last turn where it did not end by itself: how it ended, how long it took and what it wrote; else nothing. */

@@ -15,8 +15,9 @@
 //! and KEYHOLE_KQ_MANY, where set, give their part themselves, whatever the layers above say. A load says in one line where a tune could matter and
 //! there is none, or the one there is runs no more (`Chosen::note`): the card has no built-in set and no verdict for this
 //! driver and this model's kernels, its tune was made with another driver or other defaults, or its kernels changed.
-//! Only for a file a tune covers (`untunable`): Qwen4-35B-A3B's files with experts in K-quants or IQ4_XS. `layered`
-//! works the state and the line out, for a load and for `inspect` alike.
+//! Only for a file a tune covers (`untunable`): Qwen4-35B-A3B's files with experts in K-quants or IQ4_XS, and NemoChonk-Nano's,
+//! whose shapes are a set of another kind (crate::nemo::tune). `layered` works the state and the line out, for a load and for
+//! `inspect` alike; `rule` is what both models have of it.
 
 pub mod file;
 pub mod sources;
@@ -25,6 +26,7 @@ pub mod verdict;
 use crate::gguf::Gguf;
 use crate::kquants::Kq;
 use crate::mma::placed;
+use crate::nemo::tune as nemo;
 use crate::{kquant_many, kquant_reads, kquant_wide, step_shapes};
 
 /// The shapes of a load's kernels: a step's and a short run's (step_shapes.rs), a read's (kquant_reads.rs), the VRAM
@@ -328,23 +330,26 @@ pub fn kinds_of(g: &Gguf) -> Vec<[Kq; 3]> {
     let arch = g.strings.get("general.architecture").map_or("", String::as_str);
     let int = |key: &str| g.ints.get(&format!("{arch}.{key}")).copied().unwrap_or(0) as usize;
     let layers = int("block_count").saturating_sub(int("nextn_predict_layers"));
-    let kind = |l: usize, part: &str| g.tensors.get(&format!("blk.{l}.ffn_{part}_exps.weight")).and_then(|t| Kq::of(t.typ));
+    let kind = |l: usize, part: &str| g.tensors.get(&format!("blk.{l}.ffn_{part}_exps.weight")).and_then(|t| Kq::read(t.typ));
     (0..layers).map(|l| Some([kind(l, "gate")?, kind(l, "up")?, kind(l, "down")?])).collect::<Option<Vec<_>>>().unwrap_or_default()
 }
 
 /// Why a tune does not cover the file of header `g` (its experts in `kinds`, `kinds_of`), if it does not: a tune is of
-/// Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS, the kernels it shapes. The others take the engine's own
-/// shapes, and a load of them says nothing of a tune.
+/// Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS, the kernels it shapes, and of NemoChonk-Nano's
+/// (crate::nemo::tune). The others take the engine's own shapes, and a load of them says nothing of a tune.
 pub fn untunable(g: &Gguf, kinds: &[[Kq; 3]]) -> Option<&'static str> {
+    if nemo::covers(g) {
+        return None;
+    }
     if g.strings.get("general.architecture").map(String::as_str) != Some("qwen4exp") || g.tensors.get("token_embd.weight").map(|t| t.dims[0]) != Some(2048) {
-        return Some("a tune is of Qwen4-35B-A3B's files; Flash-Next takes its maker's shapes");
+        return Some("a tune is of Qwen4-35B-A3B's files and NemoChonk-Nano's; this model takes the engine's own shapes");
     }
     kinds.is_empty().then_some("a tune is of the files whose experts are in K-quants or IQ4_XS (unsloth's); this file's experts take the engine's own shapes")
 }
 
 /// What a load takes: the shapes, where they came from, and the line it says where a tune could matter (`note`).
-pub struct Chosen {
-    pub set: Set,
+pub struct Chosen<S = Set> {
+    pub set: S,
     pub state: State,
     pub note: Option<String>,
     /// A line for the load's account where a tune's shapes or verdict are taken.
@@ -358,6 +363,14 @@ pub struct Chosen {
     pub entry: Option<file::Entry>,
 }
 
+impl<S> Chosen<S> {
+    /// Without the shapes, which are of a kind for each family of models.
+    fn told(self) -> Chosen<()> {
+        let Chosen { set: _, state, note, said, fresh, marked, entry } = self;
+        Chosen { set: (), state, note, said, fresh, marked, entry }
+    }
+}
+
 /// The switches that give a part of the shapes themselves, by the part each gives and what it is of.
 pub const SWITCHES: [(file::Part, &str, &str); 5] = [
     (file::Part::Step, "KEYHOLE_STEP_SHAPES", "a step's and a short run's"),
@@ -368,7 +381,7 @@ pub const SWITCHES: [(file::Part, &str, &str); 5] = [
 ];
 
 /// The tune file's entries, unless KEYHOLE_TUNED=0 leaves it out; and why there are none where it does not read.
-fn entries_of(env: &dyn Fn(&str) -> Option<String>) -> (Vec<file::Entry>, Option<String>) {
+pub(crate) fn entries_of(env: &dyn Fn(&str) -> Option<String>) -> (Vec<file::Entry>, Option<String>) {
     match env("KEYHOLE_TUNED").as_deref() {
         Some("0") => (vec![], None),
         _ => file::read().map_or_else(|e| (vec![], Some(format!("tune: {e}: the defaults run"))), |entries| (entries, None)),
@@ -390,15 +403,18 @@ pub fn for_load(card: &Card, g: &Gguf, kinds: &[[Kq; 3]], limits: &wgpu::Limits,
 
 /// What `inspect` says of a tune: what a load of the file of header `g` would take on this PC's card, without opening it
 /// (`card`), the state and the line included; an error where a switch names shapes it cannot take. None without a card.
-pub fn inspected(g: &Gguf) -> Option<Result<Chosen, String>> {
+pub fn inspected(g: &Gguf) -> Option<Result<Chosen<()>, String>> {
     let (card, limits, registers) = card()?;
+    if nemo::covers(g) {
+        return Some(nemo::chosen(&card, g, &limits).map(Chosen::told));
+    }
     let (kinds, dims) = (kinds_of(g), sources::Dims::of(g, registers));
     let env = |name: &str| std::env::var(name).ok();
     let (entries, unread) = entries_of(&env);
     let chosen = layered(&card, &signature(g), &kinds, &limits, &|part, entry| sources::hash(&dims, part, entry), &entries, &env, &file::stopped, untunable(g, &kinds).is_none());
     Some(chosen.map(|mut c| {
         c.note = unread.or(c.note);
-        c
+        c.told()
     }))
 }
 
@@ -409,66 +425,25 @@ pub fn inspected(g: &Gguf) -> Option<Result<Chosen, String>> {
 pub fn layered(card: &Card, model: &str, kinds: &[[Kq; 3]], limits: &wgpu::Limits, hash: &dyn Fn(file::Part, &str) -> Option<String>, entries: &[file::Entry], env: &dyn Fn(&str) -> Option<String>, stopped: &dyn Fn(&file::Entry) -> Option<String>, tunable: bool) -> Result<Chosen, String> {
     let subgroups = card.subgroups > 0;
     let defaults = Set::of_card(card.vendor, card.device, kinds, limits, subgroups);
-    // A verdict counts while the defaults are those it judged against (as built, where the card has none: three empty lists).
     let texts = defaults.texts();
-    let judged_against = |e: &file::Entry| e.defaults == texts;
     let switched: Vec<(file::Part, &str, &str)> = SWITCHES.into_iter().filter(|s| env(s.1).is_some()).collect();
     let off = env("KEYHOLE_TUNED").is_some_and(|v| v == "0");
     let entry = (tunable && !off).then(|| file::find(entries, card, model)).flatten();
-    // Without a tune that counts: a card of a family takes its built-in set where the family has one for the file, as a
-    // file a tune does not cover takes the engine's own shapes, and nothing is said; any other card or file takes the
-    // maker's (or every kernel as built), told that a tune may make it faster.
     let untuned = if tunable && built_in(card.vendor, card.device, kinds).is_none() { State::None } else { State::BuiltIn };
-    let none = (untuned == State::None).then(|| format!("tune: this card ({}, driver {}) has no tuned kernel shapes for this model; keyhole-cli tune (a few minutes) may make it faster", card.name, card.driver));
-    let mut fresh = None;
-    let (mut set, state, note, said) = match entry {
-        None => (defaults, untuned, none, None),
-        Some(e) if e.driver != card.driver => {
-            let note = format!("tune: the driver changed since this card was tuned ({} to {}): the defaults run; keyhole-cli tune --check (under a minute) checks it again", e.driver, card.driver);
-            (defaults, State::Unverified, Some(note), None)
-        }
-        Some(e) if stopped(e).is_some() => {
-            let how = stopped(e).unwrap_or_default();
-            let note = format!("tune: the first load with this card's new tune ({}) {how}: the defaults run; keyhole-cli tune --check (under a minute) checks it again", e.date);
-            (defaults, State::Unverified, Some(note), None)
-        }
-        // The defaults found best; where the engine's defaults changed since, as if there were no tune.
-        Some(e) if e.state == State::Checked => match judged_against(e) {
-            true => (defaults, State::Checked, None, Some(format!("tune: the defaults are best on this card, checked {} (KEYHOLE_TUNED=0: the file left out)", e.date))),
-            false => (defaults, untuned, none, None),
-        },
-        Some(e) if !judged_against(e) => {
-            let note = format!("tune: the engine's default kernel shapes changed since this card was tuned ({}): the defaults run; keyhole-cli tune --check (under a minute) checks the tune again", e.date);
-            (defaults, State::Unverified, Some(note), None)
-        }
-        Some(e) => {
-            let (over, left) = e.verified(hash);
-            if over.is_empty() {
-                // Nothing of the tune runs: as without one, a card of a family told nothing (`tune --check` says why).
-                let note = format!("tune: every kernel of this card's tune ({}) changed since ({}): the defaults run; keyhole-cli tune (a few minutes) tunes them again", e.date, left.join(","));
-                (defaults, untuned, none.as_ref().map(|_| note), None)
-            } else {
-                let tuned = defaults.merged(&over);
-                match tuned.too_large(limits, subgroups) {
-                    Some(why) => (defaults, State::Unverified, Some(format!("tune: this card's tune names shapes it cannot run now ({why}): the defaults run")), None),
-                    None => {
-                        let mut said = format!("tune: this card's own kernel shapes, tuned {} ({}; KEYHOLE_TUNED=0: the defaults)", e.date, e.gains());
-                        if !left.is_empty() {
-                            said += &format!("; left out, their kernels changed since: {}", left.join(","));
-                        }
-                        // A switch gives its part in the tune's place; the parts it does not give are the tune's.
-                        let over_by: Vec<String> = switched.iter().filter(|s| over.has(s.0)).map(|s| format!("{} gives {} shapes in its place", s.1, s.2)).collect();
-                        let taken = file::Part::ALL.into_iter().any(|p| over.has(p) && !switched.iter().any(|s| s.0 == p));
-                        if !over_by.is_empty() {
-                            said += &format!("; {}{}", over_by.join(", "), if taken { "" } else { ": none of the tune runs" });
-                        }
-                        fresh = (e.fresh && taken).then(|| e.clone());
-                        (tuned, State::Tuned, None, Some(said))
-                    }
-                }
-            }
-        }
+    let stands = |defaults: &Set, e: &file::Entry| {
+        let (over, left) = e.verified(hash);
+        let tuned = (!over.is_empty()).then(|| {
+            let tuned = defaults.merged(&over);
+            tuned.too_large(limits, subgroups).map_or(Ok(tuned), Err)
+        });
+        // A switch gives its part in the tune's place; the parts it does not give are the tune's.
+        let over_by: Vec<String> = switched.iter().filter(|s| over.has(s.0)).map(|s| format!("{} gives {} shapes in its place", s.1, s.2)).collect();
+        let taken = file::Part::ALL.into_iter().any(|p| over.has(p) && !switched.iter().any(|s| s.0 == p));
+        let switched = if over_by.is_empty() { String::new() } else { format!("; {}{}", over_by.join(", "), if taken { "" } else { ": none of the tune runs" }) };
+        Stands { set: tuned, left, switched, taken }
     };
+    let mut chosen = rule(card, entry, stopped, untuned, defaults, &texts, &stands);
+    let set = &mut chosen.set;
     // The switches give their part themselves.
     if let Some(v) = env("KEYHOLE_STEP_SHAPES") {
         set.step = if v.is_empty() || v == "0" { Default::default() } else { v.parse().map_err(|e| format!("KEYHOLE_STEP_SHAPES: {e}"))? };
@@ -493,8 +468,77 @@ pub fn layered(card: &Card, model: &str, kinds: &[[Kq; 3]], limits: &wgpu::Limit
         }
     }
     // Where the person chose every part (every switch), or left the file out, nothing is said of a tune missing.
-    let chose = off || switched.len() == SWITCHES.len();
-    Ok(Chosen { set, state, note: note.filter(|_| !chose), said, fresh, marked: None, entry: entry.cloned() })
+    if off || switched.len() == SWITCHES.len() {
+        chosen.note = None;
+    }
+    Ok(chosen)
+}
+
+/// What stands of a tune's entry with this engine's kernels.
+pub(crate) struct Stands<S> {
+    /// The defaults with its shapes over them: none where every kernel it names changed since, and why not where the card
+    /// cannot run them.
+    pub set: Option<Result<S, String>>,
+    /// Its shapes that are left out, their kernels changed since.
+    pub left: Vec<String>,
+    /// Which switches give shapes in the place of its own, as the load's line goes on; and whether any of its own run.
+    pub switched: String,
+    pub taken: bool,
+}
+
+/// The rule by which a load takes a tune, and its words, whatever the model and its kind of set: `entry` is the tune file's
+/// for this card and model, `untuned` the state without one, `texts` the defaults as an entry's verdict names those it
+/// judged against (as built, where the card has none: empty lists).
+pub(crate) fn rule<S>(card: &Card, entry: Option<&file::Entry>, stopped: &dyn Fn(&file::Entry) -> Option<String>, untuned: State, defaults: S, texts: &[String; 5], stands: &dyn Fn(&S, &file::Entry) -> Stands<S>) -> Chosen<S> {
+    // A verdict counts while the defaults are those it judged against.
+    let judged_against = |e: &file::Entry| e.defaults == *texts;
+    // Without a tune that counts: a card of a family takes its built-in set where the family has one for the file, as a
+    // file a tune does not cover takes the engine's own shapes, and nothing is said; any other card or file takes the
+    // maker's (or every kernel as built), told that a tune may make it faster.
+    let none = (untuned == State::None).then(|| format!("tune: this card ({}, driver {}) has no tuned kernel shapes for this model; keyhole-cli tune (a few minutes) may make it faster", card.name, card.driver));
+    let mut fresh = None;
+    let (set, state, note, said) = match entry {
+        None => (defaults, untuned, none, None),
+        Some(e) if e.driver != card.driver => {
+            let note = format!("tune: the driver changed since this card was tuned ({} to {}): the defaults run; keyhole-cli tune --check (under a minute) checks it again", e.driver, card.driver);
+            (defaults, State::Unverified, Some(note), None)
+        }
+        Some(e) if stopped(e).is_some() => {
+            let how = stopped(e).unwrap_or_default();
+            let note = format!("tune: the first load with this card's new tune ({}) {how}: the defaults run; keyhole-cli tune --check (under a minute) checks it again", e.date);
+            (defaults, State::Unverified, Some(note), None)
+        }
+        // The defaults found best; where the engine's defaults changed since, as if there were no tune.
+        Some(e) if e.state == State::Checked => match judged_against(e) {
+            true => (defaults, State::Checked, None, Some(format!("tune: the defaults are best on this card, checked {} (KEYHOLE_TUNED=0: the file left out)", e.date))),
+            false => (defaults, untuned, none, None),
+        },
+        Some(e) if !judged_against(e) => {
+            let note = format!("tune: the engine's default kernel shapes changed since this card was tuned ({}): the defaults run; keyhole-cli tune --check (under a minute) checks the tune again", e.date);
+            (defaults, State::Unverified, Some(note), None)
+        }
+        Some(e) => {
+            let Stands { set, left, switched, taken } = stands(&defaults, e);
+            match set {
+                // Nothing of the tune runs: as without one, a card of a family told nothing (`tune --check` says why).
+                None => {
+                    let note = format!("tune: every kernel of this card's tune ({}) changed since ({}): the defaults run; keyhole-cli tune (a few minutes) tunes them again", e.date, left.join(","));
+                    (defaults, untuned, none.as_ref().map(|_| note), None)
+                }
+                Some(Err(why)) => (defaults, State::Unverified, Some(format!("tune: this card's tune names shapes it cannot run now ({why}): the defaults run")), None),
+                Some(Ok(tuned)) => {
+                    let mut said = format!("tune: this card's own kernel shapes, tuned {} ({}; KEYHOLE_TUNED=0: the defaults)", e.date, e.gains());
+                    if !left.is_empty() {
+                        said += &format!("; left out, their kernels changed since: {}", left.join(","));
+                    }
+                    said += &switched;
+                    fresh = (e.fresh && taken).then(|| e.clone());
+                    (tuned, State::Tuned, None, Some(said))
+                }
+            }
+        }
+    };
+    Chosen { set, state, note, said, fresh, marked: None, entry: entry.cloned() }
 }
 
 static TWIN: std::sync::Mutex<Option<Set>> = std::sync::Mutex::new(None);

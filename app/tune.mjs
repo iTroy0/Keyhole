@@ -3,7 +3,7 @@
 // held, the progress from the tune's JSON lines (app/tune/run.mjs), Stop at any time (nothing changes), then the verdict in
 // a sentence and its report to share (app/tune/report.mjs). Re-check judges a saved tune again; Forget takes it out.
 //
-// And what the app knows of each file's tune without starting the engine: for each of Qwen4-35B-A3B's files that is here,
+// And what the app knows of each file's tune without starting the engine: for each of Qwen4-35B-A3B's files and NemoChonk-Nano's that is here,
 // `engine inspect`'s account by the load's own rule (the state /health would say, the tune file's entry of this card and
 // the file, and whether a tune covers the file at all), looked at again after a tune, a Forget, a download or a make, and
 // a change of the settings. A file whose account could not be had has none: the page then says nothing of it.
@@ -20,8 +20,8 @@ import { sweepStops, tuneArgs, tuneRun } from "./tune/run.mjs";
 
 const refuse = (status, words) => Object.assign(new Error(words), { status });
 const UNDER_WAY = ["waiting", "running"];
-/** The files a tune may cover: Qwen4-35B-A3B's and its fine-tunes' (the engine says which it covers). */
-const CANDIDATES = FILES.filter(f => !f.checking && /Qwen4-35B-A3B/.test(f.family) && STARTS.some(s => s.file.id === f.id));
+/** The files a tune may cover: Qwen4-35B-A3B's and its fine-tunes', and NemoChonk-Nano's (the engine says which it covers). */
+const CANDIDATES = FILES.filter(f => !f.checking && /Qwen4-35B-A3B|NemoChonk/.test(f.family) && STARTS.some(s => s.file.id === f.id));
 /** A file's first start: the word a tune of it is planned from. */
 const wordOf = file => STARTS.find(s => s.file.id === file.id).word;
 
@@ -87,7 +87,7 @@ export function tuner({ root = KEYHOLE, engine = [engineExe(root)], folder, vars
     /** A start of `word` as a tune plans it: its file, its engine arguments and its variables; refusals in words. */
     function planned(word) {
         const s = STARTS.find(x => x.word === word);
-        if (!s || !CANDIDATES.includes(s.file)) throw refuse(400, `${word || "that"} is not a file a tune covers: one of Qwen4-35B-A3B's`);
+        if (!s || !CANDIDATES.includes(s.file)) throw refuse(400, `${word || "that"} is not a file a tune covers: one of Qwen4-35B-A3B's or NemoChonk-Nano's`);
         if (!s.file.shards.every(sh => present(folder(), s.file, sh))) throw refuse(409, `${s.file.id} is not downloaded`);
         if (files[s.file.id]?.covers === false) throw refuse(409, `a tune is of the files whose experts are in K-quants or IQ4_XS (unsloth's); ${s.file.id} takes the engine's own shapes`);
         const v = vars(word), made = plan(word, v.env, root, v.flags);

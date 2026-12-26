@@ -9,6 +9,7 @@ use super::shed::Edge;
 use super::wire::Refusal;
 use super::{messages, Api, Format};
 use crate::json::Json;
+use crate::sampling::Sampling;
 use crate::tokenizer::Tokenizer;
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use std::sync::Arc;
 pub(super) struct Reads {
     pub(super) tok: Arc<Tokenizer>,
     pub(super) format: Format,
-    pub(super) sampling: (f64, f64, Option<usize>),
+    pub(super) sampling: Sampling,
     pub(super) model_sampling: bool,
     pub(super) vocab: usize,
     pub(super) ctx: usize,

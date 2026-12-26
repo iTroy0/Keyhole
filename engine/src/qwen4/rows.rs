@@ -131,9 +131,26 @@ fn embed_row_of(typ: u32, d: usize, row: &[u8]) -> Vec<f32> {
             weights
         }
         None if typ == gguf::IQ4_NL => cpu::iq4nl_row(row),
+        None if typ == gguf::Q4_0 => cpu::q4_row(row),
         // A bf16 is the high half of its f32 (ggml's GGML_BF16_TO_FP32).
         None if typ == gguf::BF16 => row.chunks_exact(2).map(|h| f32::from_bits((u16::from_le_bytes([h[0], h[1]]) as u32) << 16)).collect(),
         None => cpu::q8_row(row),
+    }
+}
+
+#[cfg(test)]
+mod embedding {
+    use super::*;
+
+    /// A row of the embedding in each packing that is not a K-quant is decoded as that packing, and is as long as a row of it.
+    #[test]
+    fn a_row_is_read_in_its_own_packing() {
+        let nibbles: Vec<u8> = [0x00, 0x38].into_iter().chain((0..16u8).map(|j| j | (15 - j) << 4)).collect();
+        assert_eq!(embed_row_of(gguf::Q4_0, 32, &nibbles), cpu::q4_row(&nibbles));
+        assert_eq!(embed_row_of(gguf::IQ4_NL, 32, &nibbles), cpu::iq4nl_row(&nibbles));
+        assert_ne!(cpu::q4_row(&nibbles), cpu::iq4nl_row(&nibbles));
+        let bytes: Vec<u8> = (0..34).collect();
+        assert_eq!(embed_row_of(gguf::Q8_0, 32, &bytes), cpu::q8_row(&bytes));
     }
 }
 
@@ -606,7 +623,7 @@ pub(super) struct Ngram {
     pub(super) width: usize,      // weights in a head's row
     pub(super) reset: u32,        // the token that cuts the context before it
     pub(super) table: u64,        // file offset of per_layer_token_embd, in its file
-    pub(super) typ: u32,          // its rows' ggml type: Q8_0 (Qwen4-35B-A3B's), Q4_0 (Flash-Next's), IQ4_NL or Q5_1 (unsloth's files of Qwen4-35B-A3B)
+    pub(super) typ: u32,          // its rows' ggml type: Q8_0 (Qwen4-35B-A3B's), Q4_0 (Flash-Next's), IQ4_NL or Q5_1 (unsloth's files of Qwen4-35B-A3B), Q4_1 or Q5_0 (AtomicChat's)
 }
 
 /// The tokens a next run starts with, whose n-gram rows are read ahead, and how many of them its first piece holds where
@@ -629,6 +646,8 @@ impl Ngram {
         self.width / 32 * match self.typ {
             gguf::Q8_0 => 34,
             gguf::Q5_1 => 24,
+            gguf::Q5_0 => 22,
+            gguf::Q4_1 => 20,
             _ => 18,
         }
     }
@@ -639,6 +658,8 @@ impl Ngram {
             gguf::Q8_0 => cpu::q8_row(row),
             gguf::IQ4_NL => cpu::iq4nl_row(row),
             gguf::Q5_1 => cpu::q5_1_row(row),
+            gguf::Q5_0 => cpu::q5_0_row(row),
+            gguf::Q4_1 => cpu::q4_1_row(row),
             _ => cpu::q4_row(row),
         }
     }
@@ -820,12 +841,12 @@ impl Qwen4 {
     }
 
     /// Bytes of a row of the embedding table as the file stores it: Q8_0, or in unsloth's files a
-    /// K-quant or IQ4_NL (docs/quants.md), or BF16 (ISTA-DASLab's files).
+    /// K-quant or IQ4_NL (docs/quants.md), or BF16 (ISTA-DASLab's files), or Q4_0 (AtomicChat's).
     pub(super) fn embed_len(&self) -> usize {
         match crate::kquants::Kq::of(self.embed_typ) {
             Some(kq) => kq.row_bytes(self.d),
             None if self.embed_typ == gguf::BF16 => 2 * self.d,
-            None => self.d / 32 * if self.embed_typ == gguf::IQ4_NL { 18 } else { 34 },
+            None => self.d / 32 * if matches!(self.embed_typ, gguf::IQ4_NL | gguf::Q4_0) { 18 } else { 34 },
         }
     }
 

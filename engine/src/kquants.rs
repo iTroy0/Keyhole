@@ -1,4 +1,4 @@
-//! ggml's K-quants Q2_K to Q6_K, its IQ4_XS and its Q2_0, and their products on the CPU: a matrix
+//! ggml's K-quants Q2_K to Q6_K, its IQ4_XS, its Q2_0 and its MXFP4, and their products on the CPU: a matrix
 //! times one vector or a batch of vectors, for a dense matrix and for an expert's three matrices
 //! as the model file stores them. The formats are ggml's (ggml-common.h `block_q4_K`,
 //! `block_q5_K`, `block_q6_K`, `block_iq4_xs`, `block_q2_K`, `block_q3_K`, `block_q2_0`;
@@ -82,9 +82,18 @@
 //! bits for every 16 weights, and in the words' top four bits the four nibbles of the block's
 //! fp16 d. The grid and the weight are IQ1_S's.
 //!
+//! MXFP4, 32 weights in 17 bytes (`block_mxfp4`, `dequantize_row_mxfp4`), so 256 in 136: an exponent
+//! byte e, then 16 bytes of 4-bit codes in IQ4_XS's order (byte j holds weight j in its low nibble
+//! and weight 16 + j in its high one). A code's top bit is its sign and the other three its
+//! magnitude, 0, 1, 2, 3, 4, 6, 8 or 12, and a weight is that times 2^(e - 128); the code of a minus
+//! zero gives a plus zero, as in ggml's table. Here eight such blocks are a block of 256. The CPU
+//! takes every exponent byte as ggml does (0 and 1 make denormals, 255 is a number like the others);
+//! the GPU's kernels take 2 to 254 (kquant_kernels.rs `packable`).
+//!
 //! **Every weight is ggml's f32 value, exactly.** d * scale and dmin * min are products of an
 //! 11-bit and a 4-, 6- or 8-bit integer, and times a code (or IQ4_XS's level, of at most 7 bits)
-//! they stay within f32's 24 bits; only Q2_K's, Q4_K's and Q5_K's subtraction of the minimum
+//! they stay within f32's 24 bits (an MXFP4 weight is a small whole number times a power of two);
+//! only Q2_K's, Q4_K's and Q5_K's subtraction of the minimum
 //! rounds, once, as ggml's does (here a fused multiply-subtract, whose product is exact, so the
 //! same value).
 //!
@@ -109,8 +118,8 @@
 //! its 256 weights, 64 at a time (`head`, `chunk`), and the same as plain Rust (`block`). The rows'
 //! loop, the batch of up to 8 vectors, the reduction, the threads and the checks are written once
 //! (`rows`, `plain`, `many`, `matmul`, `experts_many`) and compiled for each format, so the hot
-//! loop has no test of the format. A format of 32-weight blocks (IQ4_NL, Q8_0, MXFP4) would be a
-//! `Decode` of its own; mxfp4.rs's kernels apply a block's scale after its dot product, so on this
+//! loop has no test of the format. IQ4_NL or Q8_0, formats of 32-weight blocks, would be a
+//! `Decode` of their own, as MXFP4 is; mxfp4.rs's kernels apply a block's scale after its dot product, so on this
 //! skeleton their sums would round otherwise than they do now.
 
 use crate::cpu::on_rows;
@@ -122,10 +131,11 @@ use std::hint::spin_loop;
 use std::sync::atomic::{AtomicUsize, Ordering::*};
 
 /// ggml's tensor types (ggml.h, GGML_TYPE_Q2_K, GGML_TYPE_Q3_K, GGML_TYPE_Q4_K, GGML_TYPE_Q5_K,
-/// GGML_TYPE_Q6_K, GGML_TYPE_IQ4_XS and GGML_TYPE_Q2_0).
+/// GGML_TYPE_Q6_K, GGML_TYPE_IQ4_XS, GGML_TYPE_Q2_0, GGML_TYPE_MXFP4).
 pub const Q2_K: u32 = 10;
 pub const Q3_K: u32 = 11;
 pub const Q2_0: u32 = 42;
+pub const MXFP4: u32 = 39;
 pub const IQ3_S: u32 = 21;
 pub const IQ3_XXS: u32 = 18;
 pub const IQ2_XXS: u32 = 16;
@@ -156,12 +166,14 @@ macro_rules! by_kind {
             Kq::Iq2s => { type $k = S2; $call }
             Kq::Iq1s => { type $k = S1; $call }
             Kq::Iq1m => { type $k = M1; $call }
+            Kq::Mxfp4 => { type $k = Mx; $call }
         }
     };
 }
 
-/// A packing of blocks of 256 weights: the K-quants, IQ4_XS, and Q2_0 four blocks at a time.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// A packing of blocks of 256 weights: the K-quants, the IQ packings, and Q2_0 four and MXFP4 eight
+/// blocks at a time.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kq {
     Q4k,
     Q5k,
@@ -177,11 +189,12 @@ pub enum Kq {
     Iq2s,
     Iq1s,
     Iq1m,
+    Mxfp4,
 }
 
 impl Kq {
     /// Every packing.
-    pub const ALL: [Kq; 14] = [Kq::Q4k, Kq::Q5k, Kq::Q6k, Kq::Iq4xs, Kq::Q2k, Kq::Q3k, Kq::Q20, Kq::Iq3s, Kq::Iq3xxs, Kq::Iq2xxs, Kq::Iq2xs, Kq::Iq2s, Kq::Iq1s, Kq::Iq1m];
+    pub const ALL: [Kq; 15] = [Kq::Q4k, Kq::Q5k, Kq::Q6k, Kq::Iq4xs, Kq::Q2k, Kq::Q3k, Kq::Q20, Kq::Iq3s, Kq::Iq3xxs, Kq::Iq2xxs, Kq::Iq2xs, Kq::Iq2s, Kq::Iq1s, Kq::Iq1m, Kq::Mxfp4];
 
     /// The packings the model's fixed weights may be in where the engine has a product of its own
     /// for them (qwen4/fit.rs; the matrix units' codes, mma.rs): the four of unsloth's files of 4
@@ -191,6 +204,12 @@ impl Kq {
     /// The packing of a ggml tensor type, if it is one of these.
     pub fn of(typ: u32) -> Option<Kq> {
         Kq::ALL.into_iter().find(|kq| kq.typ() == typ)
+    }
+
+    /// The same, if it is also one of the types a Qwen4 file is read in (gguf::READ), which MXFP4 is not: what a Qwen4 file's
+    /// tensors are asked by before the file as a whole is held against that list (`Gguf::readable`).
+    pub fn read(typ: u32) -> Option<Kq> {
+        Kq::of(typ).filter(|_| crate::gguf::READ.contains(&typ))
     }
 
     /// The same, if it is one a fixed weight's product is written for (`DENSE`).
@@ -215,6 +234,7 @@ impl Kq {
             Kq::Iq2s => IQ2_S,
             Kq::Iq1s => IQ1_S,
             Kq::Iq1m => IQ1_M,
+            Kq::Mxfp4 => MXFP4,
         }
     }
 
@@ -235,6 +255,7 @@ impl Kq {
             Kq::Iq2s => "IQ2_S",
             Kq::Iq1s => "IQ1_S",
             Kq::Iq1m => "IQ1_M",
+            Kq::Mxfp4 => "MXFP4",
         }
     }
 
@@ -255,6 +276,7 @@ impl Kq {
             Kq::Iq2s => S2::BYTES,
             Kq::Iq1s => S1::BYTES,
             Kq::Iq1m => M1::BYTES,
+            Kq::Mxfp4 => Mx::BYTES,
         }
     }
 
@@ -354,6 +376,7 @@ struct Xs2; // IQ2_XS
 struct S2; // IQ2_S
 struct S1; // IQ1_S
 struct M1; // IQ1_M
+struct Mx; // MXFP4, eight blocks of 32 weights
 
 /// IQ4_NL's levels (ggml-quants.c `kvalues_iq4nl`), which IQ4_XS's codes take.
 const LEVELS: [f32; 16] = [-127.0, -104.0, -83.0, -65.0, -49.0, -35.0, -22.0, -10.0, 1.0, 13.0, 25.0, 38.0, 53.0, 69.0, 89.0, 113.0];
@@ -1388,6 +1411,69 @@ impl Decode for M1 {
     }
 }
 
+/// MXFP4's magnitudes with their signs, by code (ggml-impl.h, ggml-quants.c `kvalues_mxfp4_float`).
+const MX_LEVELS: [f32; 16] = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 0.0, -1.0, -2.0, -3.0, -4.0, -6.0, -8.0, -12.0];
+/// The same as bytes.
+const MX_LEVELS8: [i8; 16] = [0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12];
+
+/// The factor of an MXFP4 block, 2^(e - 128) from its exponent byte e, by its bits (ggml-impl.h
+/// GGML_E8M0_TO_FP32_HALF, which knows no byte for "not a number"): a denormal for 0 and 1.
+fn e8m0(e: u8) -> f32 {
+    f32::from_bits(if e < 2 { 0x0020_0000 << e } else { (e as u32 - 1) << 23 })
+}
+
+impl Decode for Mx {
+    const BYTES: usize = 136;
+    /// The eight blocks' factors, in its first eight places.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        for k in 0..8 {
+            let (d, qs) = (e8m0(b[17 * k]), &b[17 * k + 1..17 * k + 17]);
+            for j in 0..16 {
+                y[32 * k + j] = d * MX_LEVELS[(qs[j] & 0xf) as usize];
+                y[32 * k + 16 + j] = d * MX_LEVELS[(qs[j] >> 4) as usize];
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// Chunk C is blocks 2C and 2C + 1 of 32 weights, each one's low nibbles and then its high ones:
+    /// IQ4_XS's lookups, by a table of MXFP4's.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let levels = _mm512_loadu_ps(MX_LEVELS.as_ptr());
+        let qa = _mm512_cvtepu8_epi32(_mm_loadu_si128(p.add(34 * C + 1) as *const __m128i));
+        let qb = _mm512_cvtepu8_epi32(_mm_loadu_si128(p.add(34 * C + 18) as *const __m128i));
+        let (a, b) = (_mm512_mul_ps(_mm512_set1_ps(head[2 * C]), levels), _mm512_mul_ps(_mm512_set1_ps(head[2 * C + 1]), levels));
+        [
+            _mm512_permutexvar_ps(qa, a),
+            _mm512_permutexvar_ps(_mm512_srli_epi32::<4>(qa), a),
+            _mm512_permutexvar_ps(qb, b),
+            _mm512_permutexvar_ps(_mm512_srli_epi32::<4>(qb), b),
+        ]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        std::array::from_fn(|k| if k < 8 { e8m0(b[17 * k]) } else { 0.0 })
+    }
+
+    /// Block 2C + V / 2's 16 bytes, their low nibbles for V even and their high ones for V odd.
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let k = 2 * C + V / 2;
+        let q = _mm_loadu_si128(p.add(17 * k + 1) as *const __m128i);
+        let four = _mm_and_si128(if V % 2 == 0 { q } else { _mm_srli_epi16::<4>(q) }, _mm_set1_epi8(0x0f));
+        let levels = _mm_shuffle_epi8(_mm_loadu_si128(MX_LEVELS8.as_ptr() as *const __m128i), four);
+        let factor = _mm256_set1_ps(head[k]);
+        [signed8(levels, factor), signed8(_mm_unpackhi_epi64(levels, levels), factor)]
+    }
+}
+
 /// The first 8 of 16 codes as bytes, d * code - m each by a fused multiply-subtract (Q2_K's, Q4_K's
 /// and Q5_K's weights on the AVX2 path).
 #[inline(always)]
@@ -1395,8 +1481,8 @@ unsafe fn less_min(codes: __m128i, d: __m256, m: __m256) -> __m256 {
     _mm256_fmsub_ps(d, _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(codes)), m)
 }
 
-/// The first 8 of 16 signed bytes as floats, times a factor: exact (Q6_K's and IQ4_XS's weights
-/// on the AVX2 path).
+/// The first 8 of 16 signed bytes as floats, times a factor: exact (Q6_K's, IQ4_XS's and MXFP4's
+/// weights on the AVX2 path).
 #[inline(always)]
 unsafe fn signed8(q: __m128i, factor: __m256) -> __m256 {
     _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(q)), factor)
@@ -2077,7 +2163,9 @@ pub(crate) mod tests {
     /// with the edge cases mixed in (scale_bits; Q4_K's and Q5_K's 6-bit scales and minimums of 0
     /// and 63, a block with every scale zero; Q6_K's scales of -128, 0 and 127; IQ4_XS's scales of
     /// 0 and 63, a factor of -32 and of 31; Q2_K's scales and minimums all 0 and all 15; Q3_K's
-    /// scales all 0 and all 63, its codes all -4 and all 3; Q2_0's codes all of one value).
+    /// scales all 0 and all 63, its codes all -4 and all 3; Q2_0's codes all of one value; MXFP4's
+    /// exponents of 61 to 126, as a model's experts have them, the two ends and the least the GPU
+    /// takes, 2, among them, and blocks of nothing but minus zeros).
     pub(crate) fn random_blocks(kq: Kq, blocks: usize, seed: u64) -> Vec<u8> {
         let mut next = random(seed);
         let mut w: Vec<u8> = (0..blocks * kq.block_bytes()).map(|_| next() as u8).collect();
@@ -2178,6 +2266,21 @@ pub(crate) mod tests {
                         7 => b[74..106].fill(0xff),  // every weight negated
                         9 => b[66..74].fill(0xff),   // every code in the grid's upper half
                         _ => {}
+                    }
+                }
+                Mxfp4 => {
+                    for k in 0..8 {
+                        let (n, v) = (8 * i + k, next());
+                        b[17 * k] = match n % 16 {
+                            0 => 61,
+                            5 => 126,
+                            10 => 2,
+                            n if n % 4 == 3 => 61 + (v % 66) as u8,
+                            _ => 119 + (v % 8) as u8, // most, near one another: a sum in which each of them counts
+                        };
+                        if n % 13 == 4 {
+                            b[17 * k + 1..17 * k + 17].fill(0x88);
+                        }
                     }
                 }
                 Q20 => {
@@ -2446,12 +2549,108 @@ pub(crate) mod tests {
         }
     }
 
+    /// An MXFP4 block of 256 written out: its bytes, and the weights they give.
+    /// Block 0's exponent byte is 127, a factor of a half, and block 1's 130, a factor of 4; byte j of both holds code
+    /// j in its low nibble (weight j) and code 15 - j in its high one (weight 16 + j). Code 8 is the minus zero. Blocks 2 to 7
+    /// hold one code each, 7 (12) in the low nibbles and 9 (-1) in the high ones, at the exponents 2, 61, 126, 128, 129 and 252.
+    pub(crate) fn mxfp4_by_hand() -> (Vec<u8>, Vec<f32>) {
+        let codes = [0xf0u8, 0xe1, 0xd2, 0xc3, 0xb4, 0xa5, 0x96, 0x87, 0x78, 0x69, 0x5a, 0x4b, 0x3c, 0x2d, 0x1e, 0x0f];
+        let mut b = vec![127u8];
+        b.extend(codes);
+        b.push(130);
+        b.extend(codes);
+        let mut y = vec![
+            0.0f32, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0, // block 0's low nibbles
+            -6.0, -4.0, -3.0, -2.0, -1.5, -1.0, -0.5, 0.0, 6.0, 4.0, 3.0, 2.0, 1.5, 1.0, 0.5, 0.0, // its high ones
+            0.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 0.0, -4.0, -8.0, -12.0, -16.0, -24.0, -32.0, -48.0, // block 1's
+            -48.0, -32.0, -24.0, -16.0, -12.0, -8.0, -4.0, 0.0, 48.0, 32.0, 24.0, 16.0, 12.0, 8.0, 4.0, 0.0,
+        ];
+        // 2^-126 is f32's least normal number, 2^-67 has the bits (127 - 67) << 23, 2^-2, 1, 2, and 2^124.
+        for (e, factor) in [(2u8, f32::MIN_POSITIVE), (61, f32::from_bits(60 << 23)), (126, 0.25), (128, 1.0), (129, 2.0), (252, f32::from_bits(251 << 23))] {
+            b.push(e);
+            b.extend([0x97u8; 16]);
+            y.extend([12.0 * factor; 16]);
+            y.extend([-factor; 16]);
+        }
+        (b, y)
+    }
+
+    /// The block written out by hand: as `dequantize` gives it, and each weight alone out of every path's product.
+    #[test]
+    fn an_mxfp4_block_by_hand() {
+        let (b, want) = mxfp4_by_hand();
+        assert_eq!((b.len(), want.len(), Mxfp4.block_bytes(), Mxfp4.typ(), Kq::of(39)), (136, 256, 136, 39, Some(Mxfp4)));
+        let mut y = vec![0f32; 256];
+        Mxfp4.dequantize(&b, &mut y);
+        assert_eq!(bits(&y), bits(&want)); // the minus zero a plus zero among them
+        for j in 0..256 {
+            let mut x = vec![0f32; 256];
+            x[j] = 1.0;
+            for path in paths().into_iter().chain([Simd::Scalar]) {
+                let mut got = [0f32];
+                many_on(Mxfp4, path, &b, &[&x], &mut [&mut got]);
+                assert_eq!(got[0], want[j], "weight {j} on {path:?}");
+            }
+        }
+    }
+
+    /// Every code at every exponent byte, 0, 1 and 255 too, on every path: the number in f64, rounded to f32 (12 times 2^126
+    /// is past f32's greatest number, and is the infinity ggml's product gives).
+    #[test]
+    fn mxfp4_decodes_every_code_at_every_exponent() {
+        #[target_feature(enable = "avx512f,avx512bw,avx2,fma,f16c")]
+        unsafe fn wide(b: &[u8], y: &mut [f32; 256]) {
+            let head = Mx::head(b.as_ptr());
+            let all = [Mx::chunk::<0>(b.as_ptr(), &head), Mx::chunk::<1>(b.as_ptr(), &head), Mx::chunk::<2>(b.as_ptr(), &head), Mx::chunk::<3>(b.as_ptr(), &head)];
+            all.iter().flatten().zip(y.chunks_exact_mut(16)).for_each(|(v, y)| _mm512_storeu_ps(y.as_mut_ptr(), *v));
+        }
+        #[target_feature(enable = "avx2,fma,f16c")]
+        unsafe fn narrow<const C: usize>(b: &[u8], y: &mut [f32]) {
+            let (p, head) = (b.as_ptr(), Mx::head8(b.as_ptr()));
+            let all = [Mx::eight::<C, 0>(p, &head), Mx::eight::<C, 1>(p, &head), Mx::eight::<C, 2>(p, &head), Mx::eight::<C, 3>(p, &head)];
+            all.iter().flatten().zip(y.chunks_exact_mut(8)).for_each(|(v, y)| _mm256_storeu_ps(y.as_mut_ptr(), *v));
+        }
+        let magnitude = [0.0f64, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0];
+        for first in 0..=255u8 {
+            // Eight blocks of the exponents from `first` on, byte j of each with the codes j and (j + 5) % 16.
+            let exponent = |k: usize| first.wrapping_add(k as u8);
+            let b: Vec<u8> = (0..8).flat_map(|k| [exponent(k)].into_iter().chain((0..16u8).map(|j| j | ((j + 5) % 16) << 4))).collect();
+            let want: Vec<f32> = (0..256)
+                .map(|i| {
+                    let (k, j) = (i / 32, i % 32);
+                    let code = if j < 16 { j } else { (j - 16 + 5) % 16 };
+                    let sign = if code > 8 { -1.0 } else { 1.0 };
+                    (sign * magnitude[code % 8] * 2f64.powi(exponent(k) as i32 - 128)) as f32
+                })
+                .collect();
+            let mut y = [0f32; 256];
+            Mx::block(&b, &mut y);
+            assert_eq!(bits(&y), bits(&want), "from the exponent {first}");
+            for path in paths() {
+                y.fill(0.5);
+                // Safety: the CPU has the path's instructions (`paths`), and b is a block.
+                unsafe {
+                    match path {
+                        Simd::Avx512 => wide(&b, &mut y),
+                        _ => {
+                            narrow::<0>(&b, &mut y[0..64]);
+                            narrow::<1>(&b, &mut y[64..128]);
+                            narrow::<2>(&b, &mut y[128..192]);
+                            narrow::<3>(&b, &mut y[192..256]);
+                        }
+                    }
+                }
+                assert_eq!(bits(&y), bits(&want), "from the exponent {first} on {path:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_fast_kernel_gives_the_reference_to_the_bit() {
-        // Rows of one block (the last block is the first); the two models' experts' downs (2 and 4
-        // blocks) and widths (8 and 12); the widest inputs (32). Each path, then as `simd` picks.
+        // Rows of one block (the last block is the first); the models' experts' downs (2, 4 and 16
+        // blocks) and widths (3, 8 and 12), and 6; the widest inputs (32). Each path, then as `simd` picks.
         for (kq, path) in Kq::ALL.into_iter().flat_map(|kq| paths().into_iter().map(move |p| (kq, Some(p))).chain([(kq, None)])) {
-            for (rows, cols, seed) in [(3, 256, 1), (5, 512, 6), (17, 1024, 2), (6, 2048, 7), (9, 3072, 3), (4, 8192, 4)] {
+            for (rows, cols, seed) in [(3, 256, 1), (5, 512, 6), (17, 1024, 2), (6, 2048, 7), (9, 3072, 3), (4, 8192, 4), (7, 768, 5), (5, 1536, 8), (3, 4096, 9)] {
                 let w = random_blocks(kq, rows * cols / 256, seed);
                 let x = input(cols, seed + 10);
                 let (mut fast, mut reference) = (vec![0f32; rows], vec![0f32; rows]);
@@ -2597,7 +2796,7 @@ pub(crate) mod tests {
     fn experts_compute_their_three_products() {
         let (cols, ff) = (512, 256);
         let x: Vec<f32> = (0..3).flat_map(|r| input(cols, 40 + r)).collect();
-        let kinds = [(Q4k, Q4k), (Q4k, Q6k), (Iq4xs, Q5k), (Q5k, Q6k), (Iq4xs, Q4k), (Q4k, Q5k), (Q6k, Q6k), (Q20, Q3k), (Q2k, Iq3s), (Iq3s, Q20), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs)];
+        let kinds = [(Q4k, Q4k), (Q4k, Q6k), (Iq4xs, Q5k), (Q5k, Q6k), (Iq4xs, Q4k), (Q4k, Q5k), (Q6k, Q6k), (Q20, Q3k), (Q2k, Iq3s), (Iq3s, Q20), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs), (Mxfp4, Mxfp4), (Iq4xs, Mxfp4)];
         let matrices: Vec<[(Vec<u8>, Kq); 3]> = kinds
             .iter()
             .enumerate()

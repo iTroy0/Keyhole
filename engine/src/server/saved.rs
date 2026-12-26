@@ -31,7 +31,7 @@ use super::generate::Answer;
 use super::park::{holds, LEAST};
 use super::repeats::Turn;
 use super::*;
-use crate::qwen4::{Piece, Plan, Saved, Stay, CHUNK};
+use crate::model::{Piece, Plan, Saved, Stay, CHUNK};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
@@ -43,7 +43,7 @@ pub(super) const IDLE: Duration = Duration::from_secs(120);
 pub(super) const LAST: Duration = Duration::from_secs(20);
 
 /// What stays free on the drive.
-const FREE: u64 = 10_000_000_000;
+const FREE: u64 = if cfg!(test) { 0 } else { 10_000_000_000 };
 
 /// The saved chat that holds the start of every conversation alone: no chat's name, which has no underscore.
 const START: &str = "_start";
@@ -57,7 +57,7 @@ struct Kept {
     held: Vec<u32>,
     turns: Vec<Turn>,
     pictured: Vec<(usize, u64)>, // as `Server::pictured`
-    pictures: Vec<[usize; 3]>,   // where they stand (`Qwen4::pictures_held`)
+    pictures: Vec<[usize; 3]>,   // where they stand (`Model::pictures_held`)
     states: Vec<Saved>,          // in order, the last at the end of `held`
     bytes: u64,
     used: SystemTime,
@@ -71,7 +71,7 @@ impl Kept {
 }
 
 /// The chat whose conversation the context holds, and how many of its first positions are on the drive as they are in
-/// VRAM (after `Qwen4::went_back`).
+/// VRAM (after `Model::went_back`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Live {
     pub(super) id: String,
@@ -397,9 +397,10 @@ impl Shelf {
         self.all.iter().map(|k| k.bytes).chain(self.others.iter().map(|o| o.1)).sum()
     }
 
-    /// The fewest tokens a chat is saved with: what is read again in 3 s, 2,048 at least and 8,192 at most.
+    /// The fewest tokens a chat is saved with: what is read again in 3 s, 2,048 at least and 8,192 at most. In the tests the least,
+    /// however fast their small models read.
     fn least(&self) -> usize {
-        (3.0 * self.speed).clamp(2048.0, 8192.0) as usize
+        (if cfg!(test) { 0.0 } else { 3.0 * self.speed }).clamp(2048.0, 8192.0) as usize
     }
 
     /// The saved chat a prompt goes on from the furthest, and the state it does from; of equals the one used last.
@@ -590,7 +591,7 @@ impl Server {
     /// or None; a save that fails is said and changes nothing for the chat, which is read again as before.
     pub(super) fn save(&mut self, hurry: &dyn Fn() -> bool) -> Option<String> {
         let (t0, least, end) = (Instant::now(), self.shelf.as_ref()?.least(), self.held.len());
-        if end == 0 || self.m.pos != end {
+        if end == 0 || self.m.pos() != end {
             return None;
         }
         let live = self.live.as_mut()?;
@@ -643,7 +644,7 @@ impl Server {
         let mut states = chosen(all, end, turns.iter().rfind(|t| t.to <= end).map(|t| t.from));
         let ends = match &ended {
             Some(s) => s.clone(),
-            None if end == m.pos => m.end(),
+            None if end == m.pos() => m.end(),
             None => return Ok(Ended::Nothing),
         };
         states.push(ends);
@@ -739,8 +740,10 @@ impl Server {
         let Some(id) = id else { return (400, http::error("the body is {\"chat\": ID}, letters, digits and hyphens", "invalid_request_error", None)) };
         self.live.take_if(|l| l.id == id);
         self.parked.iter_mut().for_each(|slot| drop(slot.live.take_if(|l| l.id == id)));
-        if let Some(shelf) = &mut self.shelf {
-            shelf.let_go(&shelf.folder(&id));
+        match (&mut self.shelf, &self.shelves) {
+            (Some(shelf), _) => shelf.let_go(&shelf.folder(&id)),
+            (None, Some((dir, _))) => clear(&dir.join(&id)), // kept before that was switched off (`keeps`)
+            (None, None) => {}
         }
         (200, object([("forgotten", Json::Bool(true))]).to_string())
     }

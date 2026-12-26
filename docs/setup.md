@@ -8,17 +8,17 @@ below is needed for that. The release is made from a clone by `node app/release/
 how to check a downloaded release by its signature.
 
 This page takes a clone from `git clone` to the model answering in the Keyhole app (`Keyhole.cmd`), in its chat or in
-Claude Code, and says what the terminal's scripts read. The engine runs two models: Qwen4-35B-A3B, in several files of
-32 to 60 GB whose experts all fit VRAM and RAM, and Qwen3.8-Flash-Next, 102 GB in 4 bits, which reads experts from the
-drive as it writes. Each step gives the command, its cost where a record has it, and a check.
+Claude Code, and says what the terminal's scripts read. The engine runs three models: Qwen4-35B-A3B, in several files of
+32 to 60 GB whose experts all fit VRAM and RAM, and two that read experts from the drive as they write, Qwen3.8-Flash-Next,
+102 GB in 4 bits, and NemoChonk-Nano, 53 GB. Each step gives the command, its cost where a record has it, and a check.
 
 Words used below:
 
 - **The engine**: this repository's program (`engine/`). It runs the model on the GPU and the CPU and serves it at
   `http://127.0.0.1:8080`.
-- **Experts**: each layer's small networks (Qwen4-35B-A3B 256 a layer, 8 a token; Flash-Next 512 a layer, 10 a token).
-  The engine keeps the most used in VRAM, the others in RAM it locks (16 to 24 GB by file), and for Flash-Next reads
-  the rest from the drive.
+- **Experts**: each layer's small networks (Qwen4-35B-A3B 256 a layer, 8 a token; Flash-Next and NemoChonk-Nano 512 a
+  layer, 10 a token). The engine keeps the most used in VRAM, the others in RAM it locks (16 to 24 GB by file), and for
+  Flash-Next and NemoChonk-Nano reads the rest from the drive.
 - **Exact** and **never waiting**: [modes.md](modes.md).
 - **The scripts**: `chat.sh` (a chat in the terminal, and the one place that turns a mode's word into files and
   flags), `serve.sh` (the engine served to other programs) and `code.sh` (Claude Code on the engine). They are bash
@@ -60,7 +60,7 @@ cd Keyhole
 Check the tools of step 1:
 
 ```
-bash chat.sh models          # seventeen lines, a launcher word each; the first: qwen<TAB>Qwen3.8-Flash-Next, never waiting for the SSD, with its drafting head (...); the default
+bash chat.sh models          # thirty-six lines, a launcher word each; the first: qwen<TAB>Qwen3.8-Flash-Next, never waiting for the SSD, with its drafting head (...); the default
 node app/tests/claude-tools.mjs     # ok
 claude --version             # the version of Claude Code
 ```
@@ -105,6 +105,7 @@ catalog's; each file's SHA-256 is in the catalog, in [qwen4-35b.md](qwen4-35b.md
 | `Qwen4-35B-A3B-GGUF/` | the drafting head `mtp-Qwen4-35B-A3B-Q8_0.gguf` (2.0 GB), used by every word | the same, revision `252c8a4e6592`, `MTP/` there | |
 | `Qwen4-35B-A3B-GGUF/` | `Qwen4-35B-A3B-Q8_0-experts-IQ4_NL` (43.5 GB) and the head's 4-bit copy `mtp-Qwen4-35B-A3B-Q4_0.gguf` (1.1 GB), made on this PC | not downloaded | `qwen4-35b-q4`; the copy serves every 4- to 6-bit word |
 | `Qwen4-35B-A3B-Uncensored-GGUF/` | `Qwen4-35B-A3B-Uncensored-Q8_0` (59.4 GB, OpenUncensored's) and `...-Q8_0-experts-IQ4_NL` (43.0), made on this PC | `OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF`, revision `81a0b3d826fc` | `qwen4-35b-unc-q8`, `qwen4-35b-unc` |
+| `Qwen4-35B-A3B-Uncensored-AtomicChat-GGUF/` | AtomicChat's `Qwen4-35B-A3B-Uncensored-AD-IQ4_XS` (35.4 GB), `Q4_K_M` (38.6), `Q5_K_M` (43.7), `IQ3_S` (31.1), `IQ2_XS` (24.2), `IQ2_XXS` (23.1), each in two parts, the second the n-gram table | `AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`, revision `15a106ab34b6` | `qwen4-35b-unc-iq4xs`, `-unc-q4km`, `-unc-q5km`, `-unc-iq3s`, `-unc-iq2xs`, `-unc-iq2xxs` ([qwen4-35b.md](qwen4-35b.md#10-an-uncensored-copy)) |
 | `Swift-Qwen4-35B-A3B-GGUF/` | ukisai's `Swift-Qwen4-35B-A3B-IQ4_XS` (32.0 GB), `Q8_0` (60.0), `Q5_K_M` (42.4), `Q4_K_M` (35.2), `Q4_K_XL` (36.2), `Q5_K_XL` (43.2), `Q6_K_XL` (52.2), each in two parts; each second part is unsloth's file of the same packing's, linked where that is here | `ukisai/Swift-Qwen4-35B-A3B-GGUF`, revision `13978aa0c053`, a folder of each name there | `qwen4-35b-swift`, `-swift-exact`, `-swift-q5km`, `-swift-q4km`, `-swift-q4kxl`, `-swift-q5kxl`, `-swift-q6kxl` ([qwen4-35b.md](qwen4-35b.md), section 11) |
 
 The files made on this PC are made by the engine from the files above them: the app's **Make**, or from a terminal,
@@ -145,6 +146,37 @@ The command takes the repository's current files: if the sizes differ, the files
 
 ```
 stat -c '%s %n' models/Qwen3.8-Flash-Next-GGUF/*.gguf
+```
+
+### NemoChonk-Nano, for the word `nemochonk-q4kxl`
+
+One file in two parts, unsloth's UD-Q4_K_XL of a preview by Mistral AI and NVIDIA. Its licence is an MIT licence with a
+condition by revenue: read it first ([nemochonk.md](nemochonk.md#1-the-model-and-its-licence)). By hand:
+
+```
+.venv/Scripts/hf download unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf mmproj-BF16.gguf --revision 230bd63684ec5070de38c6feecec8ce2767de429 --local-dir nemochonk-download
+mkdir -p models/NemoChonk-Nano-95B-A7B-Preview-GGUF
+mv nemochonk-download/UD-Q4_K_XL/*.gguf models/NemoChonk-Nano-95B-A7B-Preview-GGUF/
+mv nemochonk-download/m*.gguf models/NemoChonk-Nano-95B-A7B-Preview-GGUF/
+```
+
+| File in `models/NemoChonk-Nano-95B-A7B-Preview-GGUF/` | Bytes |
+|---|---|
+| `NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf` | 49,524,185,280 |
+| `NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf` | 3,858,659,584 |
+| `mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf`: the drafting head, optional; the same text, written faster | 3,530,492,736 |
+| `mmproj-BF16.gguf`: the vision file, optional: without it the model does not see pictures | 3,375,479,264 |
+
+Their SHA-256 are in [nemochonk.md](nemochonk.md#2-the-files). There is nothing else to download:
+its warm-up file is in the repository (step 6).
+
+Which file is for which PC, the app says on its Models page ([app.md](app.md#defaults-from-this-pc)), and `keyhole-cli pull nemochonk` brings that one with the head and the vision file.
+
+**The smaller files** of the same model, ISTA-DASLab's GSQ-RCO ones, for the words `nemochonk-gsq-iq3xxs`, `-iq3s`, `-iq2s`, `-iq2xs` and `-iq2xxs`
+(37, 40, 34, 31 and 28 GB). Each is one file; the drafting head and the vision file are the two above, in their folder:
+
+```
+.venv/Scripts/hf download ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_XXS.gguf --revision e91443894077fb5c48c426c242fe05e277bf9137 --local-dir models/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF
 ```
 
 ### Write the large file anew, in order (worth a few minutes)
@@ -210,7 +242,9 @@ The repository carries them: `engine/fixtures/qwen-warm-wiki-1200.bin` (Flash-Ne
 `engine/fixtures/qwen4-35b-warm-wiki-1200.bin` (384,016 bytes). The launchers and the app take
 `results/cache/qwen-engine/warm-wiki-1200.bin` or `results/cache/qwen4-35b/warm-wiki-1200.bin` instead where it is
 there (the same bytes; `results/cache/` is ignored by git). How the first one was recorded is not in the records
-("Not recorded", below).
+("Not recorded", below). NemoChonk-Nano's, `engine/fixtures/nemo-warm-1200.bin` (672,016 bytes), was not recorded: `python -I
+lab/nemocheck.py warm IMATRIX.gguf OUT.bin` makes it from the counts of each expert's uses that unsloth published with its
+files (`imatrix_unsloth.gguf_file`, 487,424 tokens).
 
 ### The lighter weights for `qwen-lean`: `results/cache/qwen-lossy/iq4-finer`
 
@@ -325,11 +359,11 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_LAN_AT` | the engine (`engine serve`), with `KEYHOLE_LAN_KEY` | this PC's addresses, separated by commas, that the network's other devices are let in on; a connection to another of its addresses is closed unread. The app sets it to the addresses of the home or office network, and gives the engine the new ones as they change ([other-tools.md](other-tools.md), "Which of this PC's addresses") | unset: every address of the PC |
 | `KEYHOLE_SHED` | `code.sh`, the app | the mark in tokens from which stale steps of a session's history leave the prompt (`engine serve --shed`); `0`: none | `0` |
 | `KEYHOLE_SHED_WHOLE` | `code.sh`, the app | how many of a session's last steps a shed leaves whole at most | 2; 4 at a context of 131,072 or more |
-| `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; with `KEYHOLE_KVRAM` (the exact Qwen4-35B-A3B words turn it on past a context of 131,072) its VRAM cache's slots and its RAM pools' blocks too; not with `--shed` or the never-waiting mode; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/long-context.md](../results/long-context.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone)). The launchers and the app set `2` for the exact words where nothing is shed; `0`: none | none in the engine alone: a second conversation overwrites the first's positions |
+| `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; with `KEYHOLE_KVRAM` (the exact Qwen4-35B-A3B words turn it on past a context of 131,072) its VRAM cache's slots and its RAM pools' blocks too; not with `--shed` or the never-waiting mode; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`; NemoChonk-Nano 20.5, and 32 MB for each place it can go back to), and a park leaves 1.5 GB of RAM free ([results/long-context.md](../results/long-context.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone)). The launchers and the app set `2` for the exact words where nothing is shed; `0`: none | none in the engine alone: a second conversation overwrites the first's positions |
 | `KEYHOLE_PARK_GB` | the engine | the most RAM all parked contexts take together, in GB | 8 |
 | `KEYHOLE_SAVED` | the engine (`engine serve`) | a folder in which what the engine has read of each long chat is kept, so that it goes on after a new start without being read again, the same bits ([results/long-context.md](../results/long-context.md#chats-kept-on-the-drive-keyhole_saveddir-off-unless-set)); for requests that name their chat (`keyhole_chat`, [other-tools.md](other-tools.md)), not with `--shed` or the never-waiting mode. The app sets it, with its setting **Keep long chats ready** ([app.md](app.md), "Long chats kept ready") | none is kept |
 | `KEYHOLE_SAVED_GB` | the engine, with `KEYHOLE_SAVED` | the most those chats take together, in GB; the ones used longest ago leave first. `0`: none is kept until `POST /keyhole/saved {"gb": N}` says otherwise | 20 |
-| `KEYHOLE_SAMPLING` | the engine (`engine serve`) | `model`: every request drawn at the model file's temperature, top_p and top_k, whatever it asks (the log says what a request asked for where it differs); `request`: as the request asks. A client that asks for nearly the most likely token at every step, as VS Code's Copilot does, makes a thinking model repeat itself without end ([other-tools.md](other-tools.md)) | `request` (the app and `chat.sh`: `model`) |
+| `KEYHOLE_SAMPLING` | the engine (`engine serve`) | `model`: every request drawn at the model file's temperature, top_p, top_k and min_p, whatever it asks (the log says what a request asked for where it differs); `request`: as the request asks. A client that asks for nearly the most likely token at every step, as VS Code's Copilot does, makes a thinking model repeat itself without end ([other-tools.md](other-tools.md)) | `request` (the app and `chat.sh`: `model`) |
 | `KEYHOLE_HEAD_ROOM` | the engine, the app's further switches | `1`: the drafting head's keys and values, made for the whole context, share their two buffers with the experts of a few layers, those with fewest in VRAM, in what the context has not reached; they leave as it fills them (some 180 more experts in VRAM at the start of a context, none at a full one); the same bits for the same experts. Not on a file whose experts differ in size by layer, with `KEYHOLE_LEND`, or with the moves packed straight into VRAM (`KEYHOLE_BAR`); the load says why | the head's buffers hold its keys and values alone |
 | `KEYHOLE_HEAD_SEEN` | the engine, the launchers, the app's further switches | `N`: beside `KEYHOLE_HEAD_LIST`, the drafting head's list also takes each token the context comes to hold, up to N of them (4,096 holds a long session's), so that a reply's rarer tokens, mostly ones its context already holds, are drafted too, and a shorter list drafts what a longer one does; the same text, since the model checks every draft. The launchers set 4,096 beside a list of 32,768 for the exact words of Qwen4-35B-A3B's files in 4 to 6 bits (the table below): 1.5% more written on the code reply and 2.4% deep in a long session, one text written again; `0` there keeps the list of 65,536 alone. 286 MB of RAM for the head's output matrix as its file has it ([results/drafting.md](../results/drafting.md#the-drafting-heads-list-with-the-tokens-the-context-holds-keyhole_head_seen-2026-12-15-off-unless-set), "The drafting head's list with the tokens the context holds") | the list alone |
 | `KEYHOLE_BALANCE_PRICES` | the engine | `CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP,LAID,BESIDE]` in ms: the prices by which a long read balances its experts between the CPU and the GPU, for the PC it runs on; with `KEYHOLE_TIMES=1` each piece prints what it priced beside what the CPU measured, to fit them by ([results/reading.md](../results/reading.md#a-long-read-on-the-rx-9070-xt-the-balances-prices-and-the-scratchs-room-2026-12-13)) | the reference PC's |
@@ -478,7 +512,15 @@ time (too little for 2% of a long piece), and no shape of the experts by expert 
 in pieces of 1,024 positions, whatever it gains in shorter ones. Where the GPU's
 clock gave too few timings, nothing is written either. On this PC a run took about a minute and found the defaults
 best ([results/tune.md](../results/tune.md#tune-for-this-card-keyhole-engine-tune-on-the-reference-pc)); a verdict that judges twice takes some 50 s more there. It takes Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS
-(unsloth's); the others, Flash-Next's, the 8-bit file and the IQ4_NL-experts file, take the engine's own shapes.
+(unsloth's), and NemoChonk-Nano's; the others, Flash-Next's, the 8-bit file and the IQ4_NL-experts file, take the engine's own shapes.
+
+**NemoChonk-Nano's** set is one list, the shape of a matrix's product for a length of run, `ROWSxCOLUMNS@LENGTHS=SHAPE`: `18528x3072@1=row,512x3072@16-63=m8`. The lengths
+are 1, 2, 3, 4, 5-8, 9-15, 16-63 and 64+ positions, a shape `row`, `8x4` (rows and positions of half a workgroup) or `m16` and `m16a` (a thread a row for 16 positions). The search
+times every such shape of its twelve sizes of matrix, on made-up weights that take 1.8 GB of VRAM; the verdict has one load of the model with its experts where they are and
+runs each piece of a session with the defaults, the proposals and the defaults again, those of 1 to 4 positions judged as writing and those of 24, 96 and 256 as reading, by the
+rule above. No run of 5 to 15 positions is timed there: the shapes that won the search at those lengths are kept or left with the rest of reading's. Its drafting head takes no part. All runs' picks and logits must be the same. The defaults were measured on an RX 7900 GRE, and a load on any other card
+says that a tune may make it faster. `KEYHOLE_PRODUCT_SHAPES=LIST` gives the shapes itself (`0`: the defaults). On this PC a tune took 74 s, the load in it, and found the
+defaults best ([results/tune.md](../results/tune.md#nemochonk-nanos-products-2026-12-26)).
 
 The tune file is `tune.json` in the app's data folder (`%LOCALAPPDATA%\Keyhole` on Windows; on Linux
 `$XDG_DATA_HOME/Keyhole` where that is a full path, else `~/.local/share/Keyhole`), or `KEYHOLE_TUNE_FILE`'s; the engine
@@ -505,14 +547,34 @@ file a tune does not cover says nothing. A switch over a tune is named in the lo
 the tune. `GET /health` and `GET /v1/models` (under `keyhole`) say `"tune"`: `tuned`, `checked` (the defaults found
 best), `built-in` (the card's family's set, or a file a tune does not cover), `unverified` or `none`.
 
+### NemoChonk-Nano's flags
+
+`bash chat.sh nemochonk-q4kxl` and `bash serve.sh nemochonk-q4kxl` start it with a context of 32,768 and 24 GB of RAM for experts;
+`KEYHOLE_CTX` and `KEYHOLE_RAM_GB` change them, and on a PC with 32 GB of RAM 21 GB leave more to Windows. `KEYHOLE_DRY=1` prints the
+command. The engine by itself:
+
+```
+keyhole-engine serve MODEL.gguf engine/fixtures/nemo-warm-1200.bin --ctx 32768 --ram-gb 21 [--vram-gb G] [--head HEAD.gguf] [--port N] [--name NAME]
+```
+
+It takes these flags and no others: `--ctx` (1 to 262,144), `--ram-gb`, `--vram-gb` (the most GB of experts in VRAM),
+`--head` (the model's drafting head: the same text, written faster) and `--twin` (the model on the CPU, slow, the same text); with `serve` also `--port` and `--name`; with `chat` also `--reasoning`,
+`--temperature`, `--top-p`, `--top-k`, `--seed`, `--tokens` and `--show-reasoning`. **A flag of the other models is refused**
+before anything loads, by its name: `--no-wait` and what goes with it, `--mtp`, `--no-mtp`, `--draft`, `--sure`,
+`--vision`, `--ple`, `--shed`, `--batch`, `--still`, `--moves`, `--trades`. So are the variables `KEYHOLE_LORA`, `KEYHOLE_MIX`
+and `KEYHOLE_FIXED8`. `KEYHOLE_PARK`, `KEYHOLE_SAVED`,
+`KEYHOLE_SPARE_GB`, `KEYHOLE_LOOKUP`, `KEYHOLE_THINK`, `KEYHOLE_SAMPLING`, `KEYHOLE_SIMD`, `KEYHOLE_LAN_KEY`, `KEYHOLE_TIMES` and `KEYHOLE_TURNS` work as for the others; the
+switches that set how the Qwen models' kernels run (the second table above) change nothing here. `keyhole-engine tune` takes it ([above](#tune-for-this-card));
+`KEYHOLE_PRODUCT_SHAPES` gives the shapes that it would find.
+
 ### Contexts
 
 [modes.md](modes.md), "Context", says what each context costs. The scripts' default is 32,768 tokens; the choices are
-32,768, 49,152, 65,536, 98,304 and 131,072, 262,144 for Qwen4-35B-A3B's words, and 524,288 for its exact words of the
+32,768, 49,152, 65,536, 98,304 and 131,072, 262,144 for the words of Qwen4-35B-A3B and NemoChonk-Nano, and 524,288 for Qwen4-35B-A3B's exact words of the
 files in 4 to 6 bits (`app/settings.mjs`). The app's
-"auto" is the longest context whose full keys and values in 32 bits fit in 45% of the card, and for Qwen4-35B-A3B
-within what the driver's budget leaves beside its other parts (49,152 on an 8 GB card), never past 131,072
-(`app/fit.mjs`). Claude Code's longest reply is a quarter of the context (`code.sh`).
+"auto" is the longest context whose full keys and values in 32 bits fit in 45% of the card, and for Qwen4-35B-A3B and
+NemoChonk-Nano within what the driver's budget leaves beside the model's other parts (49,152 and, by the file, 65,536 or 98,304 on an 8 GB card), never past 131,072
+(`app/fit.mjs`, `app/fit/nemochonk.mjs`). Claude Code's longest reply is a quarter of the context (`code.sh`).
 
 ### The first minute
 
@@ -619,6 +681,10 @@ gives back at the load what it finds it does not need. For a Radeon 890M in a
 PC with 96 GB (50.47 GB of them the GPU's budget) Automatic then means 2 GB for experts in RAM at 131,072 tokens and
 11 GB at 524,288, where 0.1.19 meant 8 GB, and 0.1.18 19 GB and 32,768; one that may use 17 GB in a PC of 31 asks 2 GB
 for UD-IQ2_XXS at 32,768, where 0.1.24 locked 8. The 2 GB were not yet run on such a PC, and a figure too small is refused at the load in words ("RAM for N experts is too little"), not a crash.
+
+NemoChonk-Nano's load divides that RAM by itself, on Windows too: the GPU takes what is free but for 3 GB, and what the BIOS set
+aside for it, as far as its budget goes, and `--ram-gb` is the most that is locked beside it, for the experts that the GPU's part has no
+lasting place for. The load says both. It has not run on such a PC yet.
 
 Checked on one machine only: an AMD Ryzen AI 7 PRO 360 with a Radeon 890M (RADV), 60 GiB of RAM
 and ext4, Qwen3.8-Flash-Next at `--ram-gb 12 --vram-gb 12`. It served a night at a context of

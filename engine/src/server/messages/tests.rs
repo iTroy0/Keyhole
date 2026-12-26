@@ -1,7 +1,8 @@
 use super::*;
-use super::convert::{conversation, effort, qwen_effort};
+use super::convert::{effort, thinks};
 use super::super::{format::Format, generate::Answer, Rendered};
 use crate::qwen;
+use crate::sampling::Sampling;
 use crate::server::conversation::{Call, Event, Message, Role, Tool};
 use crate::tokenizer::Tokenizer;
 
@@ -9,6 +10,14 @@ use crate::tokenizer::Tokenizer;
 fn prompt(tok: &Tokenizer, format: Format, body: &Json, own: Own) -> Result<(Vec<u32>, Vec<Tool>), String> {
     super::prompt(tok, format, body, own, 0).map(|(prompt, tools, _)| (prompt, tools))
 }
+
+/// A request's conversation as Qwen's formats take it.
+fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), String> {
+    super::convert::conversation(body, Format::Qwen)
+}
+
+/// The settings the model file has in these tests.
+const OWN: Sampling = Sampling { temperature: 1.0, top_p: 0.95, top_k: Some(20), min_p: 0.0 };
 
 /// A request as Claude Code 2.1.332 sent it after the call of a reply that began with a thinking block
 /// (results/cache/client/think/002.json, with its system and the Read tool's schema shortened).
@@ -165,6 +174,7 @@ fn a_picture_does_not_end_the_session() {
 #[test]
 fn a_picture_the_server_sees_is_its_tokens() {
     use super::super::pictures::{base64, look, places, until, Eyes};
+    use crate::vision::Kind;
     let (tok, vocab) = bytes_and_tags();
     let render = |body: &Json| crate::gguf::text(&vocab, &prompt(&tok, Format::Qwen, body, &mut |_: &[u32], _: &Message| None).unwrap().0);
     // One pixel as a PNG: Windows decodes it, and the size rule makes the smallest picture of it, 3 x 3 tokens.
@@ -176,12 +186,12 @@ fn a_picture_the_server_sees_is_its_tokens() {
                      {{"role": "assistant", "content": [{{"type": "tool_use", "id": "t", "name": "Read", "input": {{"file_path": "shot.png"}}}}]}},
                      {{"role": "user", "content": [{{"type": "tool_result", "tool_use_id": "t", "content": [{{"type": "image", "keyhole_grid": [40, 40], "source": {{"type": "base64", "media_type": "image/png", "data": "{data}"}}}}]}},
                                                   {{"type": "text", "text": "And now?"}}]}}]}}"#)).unwrap();
-    let eyes = Eyes::new(Default::default(), 1024);
+    let eyes = Eyes::new(Default::default(), Kind::Qwen, 1024);
     let mut body = request(DOT);
     let looks = look(Some(&eyes), &mut body, &|| false).unwrap();
     // Held at the encoder's size, and decoded once: the second copy of the same picture takes the first's grid, and
-    // carries no pixels for the encoder (each copy was decoded, resized and encoded before).
-    assert_eq!(looks.iter().map(|l| (l.grid, l.pixels.as_ref().map(|p| (p.0, p.1)))).collect::<Vec<_>>(), [([3, 3], Some((96, 96))), ([3, 3], None)]);
+    // carries nothing for the encoder (each copy was decoded, resized and encoded before).
+    assert_eq!(looks.iter().map(|l| (l.grid, l.held.as_ref().map(Vec::len))).collect::<Vec<_>>(), [([3, 3], Some(96 * 96 * 3)), ([3, 3], None)]);
     assert_eq!(looks[0].hash, looks[1].hash);
     // A client gone before the first decode: no picture is decoded, and the request is not looked at further.
     assert_eq!(look(Some(&eyes), &mut request(DOT), &|| true).err(), Some(super::super::pictures::Unlooked::Gone));
@@ -190,12 +200,13 @@ fn a_picture_the_server_sees_is_its_tokens() {
     assert!(text.contains(&format!("\n<tool_response>\n{picture}\n</tool_response><|im_end|>\n<|im_start|>user\nAnd now?<|im_end|>")), "{text}");
     // Where they stand in the prompt: each run of the picture's token, between its two marks.
     let ids = prompt(&tok, Format::Qwen, &body, &mut |_: &[u32], _: &Message| None).unwrap().0;
-    let at = places(&ids, tok.special("<|image_pad|>"), &looks).unwrap();
+    let marks = Format::Qwen.marks(&tok).unwrap();
+    let at = places(&ids, marks, &looks).unwrap();
     assert!(at.len() == 2 && at.iter().all(|&a| ids[a - 1] == tok.special("<|vision_start|>") && ids[a + 9] == tok.special("<|vision_end|>")));
-    assert!(places(&ids, tok.special("<|image_pad|>"), &looks[..1]).is_err(), "a prompt with a picture more than the request's is not run");
+    assert!(places(&ids, marks, &looks[..1]).is_err(), "a prompt with a picture more than the request's is not run");
     // A picture the server holds is not decoded again.
     let kept = Eyes { seen: vec![super::super::pictures::Seen::known(&looks[0])], ..eyes };
-    assert!(look(Some(&kept), &mut request(DOT), &|| false).unwrap().iter().all(|l| l.grid == [3, 3] && l.pixels.is_none()));
+    assert!(look(Some(&kept), &mut request(DOT), &|| false).unwrap().iter().all(|l| l.grid == [3, 3] && l.held.is_none()));
     // One that cannot be read is said in a line, and without the vision part every picture is, as before.
     let mut bad = request("AAAA");
     assert!(look(Some(&kept), &mut bad, &|| false).unwrap().is_empty());
@@ -239,6 +250,7 @@ fn blocks_errors_and_choices() {
 
 #[test]
 fn efforts_for_each_model() {
+    let qwen_effort = |body: &Json, template| qwen::effort_in(template, thinks(body)?);
     let flash = |text: &str| qwen_effort(&Json::parse(text).unwrap(), qwen::Template::FlashNext).unwrap();
     assert_eq!(flash(AFTER_CALL), Some("xhigh")); // Claude Code's xhigh, with thinking adaptive
     assert_eq!(flash("{}"), Some("xhigh"));
@@ -277,7 +289,7 @@ fn qwen4_renders_its_own_template() {
     let results = r#"{"role": "tool", "tool_call_id": "p", "content": " pong "}, {"role": "tool", "tool_call_id": "p", "content": "again"}"#;
     let want = "<|im_start|>system\nReasoning effort is set to high.\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"ping\", \"description\": \"\", \"parameters\": {}}}\n</tools>\n\nIf you choose to call a function, use exactly this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\nHi.<|im_end|>\n<|im_start|>assistant\n<think>Ping it.</think><tool_call>\n<function=ping>\n<parameter=a>\ntrue\n</parameter>\n<parameter=b>\nnull\n</parameter>\n<parameter=c>\n1e-07\n</parameter>\n<parameter=d>\n0\n</parameter>\n<parameter=e>\n[false]\n</parameter>\n<parameter=s>\n1.0\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>tool\n pong \n<|im_end|>\n<|im_start|>tool\nagain\n<|im_end|>\n<|im_start|>assistant\n<think>";
     assert_eq!(render(&format!(r#"{{"messages": [{hi}, {call}, {results}], {tools}}}"#)), want);
-    assert_eq!(QWEN4.template(), qwen::Template::Qwen4);
+    assert_eq!(QWEN4.template(), Some(qwen::Template::Qwen4));
 }
 
 #[test]
@@ -293,7 +305,7 @@ fn what_does_not_fit_is_refused_in_the_apis_words() {
 /// sampling temperature 1, top_p 0.95 and top_k 20; `fields` are added to a request of one message.
 fn read_with(tok: &Tokenizer, fields: &str) -> Result<super::super::request::Request, String> {
     let body = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "hi"}}]{fields}}}"#)).unwrap();
-    super::super::request::request(tok, Format::Qwen, (1.0, 0.95, Some(20)), false, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default())).map_err(|why| why.message)
+    super::super::request::request(tok, Format::Qwen, OWN, false, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default())).map_err(|why| why.message)
 }
 
 /// KEYHOLE_SAMPLING=model: a request is drawn at the model's temperature, top_p and top_k whatever it asks, and what it
@@ -304,16 +316,16 @@ fn the_models_sampling_whatever_a_request_asks() {
     let (tok, _) = bytes_and_tags();
     let read = |model: bool, fields: &str| {
         let body = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "hi"}}]{fields}}}"#)).unwrap();
-        super::super::request::request(&tok, Format::Qwen, (1.0, 0.95, Some(20)), model, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default()))
+        super::super::request::request(&tok, Format::Qwen, OWN, model, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default()))
     };
     let greedy = read(false, r#", "temperature": 0, "top_p": 1"#).unwrap();
     assert!(greedy.sampler.greedy() && greedy.asked.is_none());
     let model = read(true, r#", "temperature": 0, "top_p": 1"#).unwrap();
     let d = model.sampler.draws().expect("it draws");
     assert!(!model.sampler.greedy() && d.temperature() == 1.0 && d.top_k() == 20);
-    assert_eq!(model.asked, Some((0.0, 1.0, Some(20))));
+    assert_eq!(model.asked, Some(Sampling { temperature: 0.0, top_p: 1.0, ..OWN }));
     let near = read(true, r#", "temperature": 0.1"#).unwrap();
-    assert_eq!((near.sampler.draws().unwrap().temperature(), near.asked), (1.0, Some((0.1, 0.95, Some(20)))));
+    assert_eq!((near.sampler.draws().unwrap().temperature(), near.asked), (1.0, Some(Sampling { temperature: 0.1, ..OWN })));
     assert_eq!(read(true, "").unwrap().asked, None); // nothing asked: nothing to say
     assert!(read(true, r#", "temperature": 3"#).is_err());
 }
@@ -325,6 +337,35 @@ fn a_top_k_is_at_most_the_vocabulary() {
     let top_k = |fields: &str| read_with(&tok, fields).unwrap().sampler.draws().expect("it draws").top_k();
     assert_eq!([r#", "top_k": 1e12"#, r#", "top_k": 1e999"#, r#", "top_k": 1000"#, r#", "top_k": 1001"#].map(top_k), [1000; 4]);
     assert_eq!([r#", "top_k": 40"#, r#", "top_k": 40.7"#, r#", "top_k": 0"#, r#", "top_k": -3"#, ""].map(top_k), [40, 40, 0, 0, 20]); // 0: no top_k
+}
+
+/// A request's own min_p is drawn by, a min_p of 0 as none at all, and the model file's where it gives none; with
+/// KEYHOLE_SAMPLING=model the file's always. It was named in the log as left out before.
+#[test]
+fn a_requests_min_p_is_honoured() {
+    let (tok, _) = bytes_and_tags();
+    // Drawn with one: no draft can be told ahead (`Sampler::draws`), and of two tokens the second goes at a fifth of the first.
+    let drawn = |own: Sampling, model: bool, fields: &str| {
+        let body = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "hi"}}], "seed": 1, "temperature": 1{fields}}}"#)).unwrap();
+        let mut r = super::super::request::request(&tok, Format::Qwen, own, model, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default())).map_err(|why| why.message)?;
+        let both = (0..200).any(|_| r.sampler.pick(&[0.0, 0.2f32.ln()]) == 1);
+        Ok::<_, String>((r.sampler.draws().is_none(), both, r.asked.map(|a| a.min_p)))
+    };
+    let file = Sampling { min_p: 0.5, ..OWN };
+    assert_eq!(drawn(OWN, false, ""), Ok((false, true, None)));
+    assert_eq!(drawn(OWN, false, r#", "min_p": 0.3"#), Ok((true, false, None)));
+    assert_eq!(drawn(OWN, false, r#", "min_p": 0.1"#), Ok((true, true, None)));
+    assert_eq!(drawn(file, false, ""), Ok((true, false, None)));
+    assert_eq!(drawn(file, false, r#", "min_p": 0"#), Ok((false, true, None)));
+    assert_eq!(drawn(file, true, r#", "min_p": 0"#), Ok((true, false, Some(0.0))));
+    for wrong in ["1.1", "-0.1", "1e999"] {
+        assert!(drawn(OWN, false, &format!(r#", "min_p": {wrong}"#)).unwrap_err().starts_with("min_p must be at least 0 and at most 1, not "), "{wrong}");
+    }
+    // The file's own (`general.sampling.min_p`), and none where it has none.
+    let mut g = super::super::scripted::head(&[], "qwen35");
+    assert_eq!(super::super::sampling(&g), Sampling { temperature: 1.0, top_p: 1.0, top_k: None, min_p: 0.0 });
+    g.floats.insert("general.sampling.min_p".into(), 0.005);
+    assert_eq!(super::super::sampling(&g).min_p, 0.005);
 }
 
 /// Each number of a request in its range, or a refusal that names the field and the range: a temperature of 1e999 drew
@@ -1029,14 +1070,14 @@ fn short_forms() {
                      {{"role": "user", "content": [{{"type": "tool_result", "tool_use_id": "t", "content": [{{"type": "text", "text": "shot.png:"}}, {image}]}}]}},
                      {{"role": "assistant", "content": [{{"type": "tool_use", "id": "u", "name": "Read", "input": {{"file_path": "shot.png"}}}}]}},
                      {{"role": "user", "content": [{{"type": "tool_result", "tool_use_id": "u", "content": [{image}]}}]}}]}}"#)).unwrap();
-    let eyes = Eyes::new(Default::default(), 1024);
+    let eyes = Eyes::new(Default::default(), crate::vision::Kind::Qwen, 1024);
     let looks = look(Some(&eyes), &mut body, &|| false).unwrap();
     let (ids, _, cut) = super::prompt(&tok, Format::Qwen, &body, &mut *none, 1).unwrap();
     assert_eq!((looks.len(), &cut.unseen[..]), (3, &[1][..]));
     let t = crate::gguf::text(&vocab, &ids);
     assert!(t.contains(&format!("<tool_response>\nshot.png:\n{PICTURE_GONE}\n</tool_response>")), "{t}");
     let seen: Vec<_> = looks.into_iter().enumerate().filter(|(k, _)| !cut.unseen.contains(k)).map(|(_, look)| look).collect();
-    assert_eq!(places(&ids, tok.special("<|image_pad|>"), &seen).unwrap().len(), 2);
+    assert_eq!(places(&ids, Format::Qwen.marks(&tok).unwrap(), &seen).unwrap().len(), 2);
 
     // Through chat completions the same: a call's arguments are text there, a result a message of its own.
     let chat = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "Write it."}},

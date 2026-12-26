@@ -1,7 +1,8 @@
 //! Rendering a conversation into the tokens of a prompt, as each model file's chat template renders it.
 
-use crate::server::conversation::{Message, Role, Tool};
 use crate::json::Json;
+use crate::prompt::{declare, Prompt};
+use crate::server::conversation::{Message, Role, Tool};
 use crate::tokenizer::Tokenizer;
 
 const XHIGH: &str = "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.";
@@ -60,10 +61,6 @@ pub fn effort_in(template: Template, word: Option<&str>) -> Result<Option<&'stat
     }
 }
 
-/// How a render refused for text past the tokenizer's bound begins (`Prompt::done`): in the words of Anthropic's API for
-/// a prompt longer than the context, on which Claude Code shortens a conversation.
-pub const TOO_LONG: &str = "prompt is too long: its text of ";
-
 /// What the server writes to close a reply's thinking at its cap, as the template closes reasoning: a newline (left out
 /// when the reasoning ends in one), `</think>`, and the blank line after it.
 pub const CLOSE: &str = "\n</think>\n\n";
@@ -75,69 +72,16 @@ pub(super) fn trim(s: &str) -> &str {
     s.trim_matches(SPACE)
 }
 
-/// The tokens of a prompt: text is gathered up to the template's next special token and tokenized at once. Only the
-/// template's own special tokens are tokens (`template`); the conversation's text is all text (`text`), so a message
-/// that spells `<|im_end|>` is those characters. llama.cpp parses special tokens across the whole rendered prompt,
-/// the messages' text too: the two differ for such a message.
-///
-/// A render tokenizes no more text than the tokenizer's bound (`Tokenizer::bound`: what a prompt of the server's context
-/// could hold): past it, no more text is kept or tokenized, and the render is refused (`done`).
-struct Prompt<'a> {
-    tok: &'a Tokenizer,
-    ids: Vec<u32>,
-    text: String,
-    said: usize, // the bytes of text this render was given
-}
-
-impl<'a> Prompt<'a> {
-    fn new(tok: &'a Tokenizer) -> Prompt<'a> {
-        Prompt { tok, ids: vec![], text: String::new(), said: 0 }
-    }
-
-    /// Whether the text so far is within the tokenizer's bound.
-    fn within(&self) -> bool {
-        self.said <= self.tok.most_text().0
-    }
-
-    /// Text to tokenize at the next flush, within the bound.
-    fn add(&mut self, s: &str) {
-        self.said = self.said.saturating_add(s.len());
-        if self.within() {
-            self.text += s;
-        }
-    }
-
-    fn flush(&mut self) {
-        if self.within() {
-            self.ids.extend(self.tok.encode_text_kept(&self.text));
-        }
-        self.text.clear();
-    }
-
-    /// The prompt's tokens, or the refusal of a conversation of more text than the bound.
-    fn done(mut self) -> Result<Vec<u32>, String> {
-        self.flush();
-        let (most, longest) = self.tok.most_text();
-        match self.within() {
-            true => Ok(self.ids),
-            false => Err(format!("{TOO_LONG}{} bytes is more than a context of {} tokens holds, at {longest} bytes a token at most", self.said, most / longest.max(1))),
-        }
-    }
-
+/// What Qwen's templates write into a prompt.
+impl Prompt<'_> {
     /// What the template writes: the special tokens in it (`<|im_end|>`, `<tool_call>` ...) are the tokens.
     fn template(&mut self, mut s: &str) {
         while let Some((at, len, id)) = s.char_indices().find_map(|(i, _)| self.tok.special_at(&s[i..]).map(|(len, id)| (i, len, id))) {
-            self.add(&s[..at]);
-            self.flush();
-            self.ids.push(id);
+            self.text(&s[..at]);
+            self.mark(id);
             s = &s[at + len..];
         }
-        self.add(s);
-    }
-
-    /// What the conversation says: all of it is text.
-    fn text(&mut self, s: &str) {
-        self.add(s);
+        self.text(s);
     }
 
     /// What a user's message or a tool's result says, trimmed as the template trims it, with each of its
@@ -189,14 +133,6 @@ fn parameters(arguments: &str) -> Vec<(String, Json)> {
         Ok(Json::Object(members)) => members,
         _ => vec![],
     }
-}
-
-/// A tool as the template declares it (`tool | tojson`): in the shape llama.cpp gives the template, whatever
-/// the API's (a missing description is empty, missing parameters are {}).
-fn declare(t: &Tool) -> String {
-    let parameters = if t.parameters == Json::Null { Json::Object(vec![]) } else { t.parameters.clone() };
-    let function = Json::Object(vec![("name".into(), t.name.as_str().into()), ("description".into(), t.description.as_str().into()), ("parameters".into(), parameters)]);
-    Json::Object(vec![("type".into(), "function".into()), ("function".into(), function)]).spaced()
 }
 
 /// The conversation as `template` renders it, up to where the model starts writing. `effort` is xhigh,

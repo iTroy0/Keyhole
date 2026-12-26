@@ -1,10 +1,14 @@
 use super::http::foreign;
-use super::scripted::{self, Model, Script};
+use super::scripted::{self, Script, Scripted};
 use super::{Door, Format, Server};
 use crate::json::Json;
+use crate::sampling::Sampling;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{atomic::Ordering::Relaxed, Arc};
 use std::time::{Duration, Instant};
+
+mod mistral;
+mod nemo;
 
 /// The whole server on a model that writes what its requests say (scripted.rs), at an address of this PC until the tests'
 /// process ends.
@@ -19,17 +23,24 @@ fn served(format: Format, ctx: usize, set: impl FnOnce(&mut Server) + Send + 'st
 }
 
 fn served_on(listener: TcpListener, format: Format, ctx: usize, set: impl FnOnce(&mut Server) + Send + 'static) -> Served {
-    let door = Door::open(listener, String::new()).unwrap();
-    let (at, script) = (door.at, Arc::new(Script::default()));
+    let script = Arc::new(Script::default());
     let own = script.clone();
-    std::thread::spawn(move || {
-        let g = scripted::head(&scripted::SPECIAL, "qwen35");
-        let mut server = Server::new(Model::new(&g, ctx, own), &g, format, "scripted".into());
+    let at = serves(listener, move || {
+        let g = scripted::head_of(format);
+        let mut server = Server::new(Box::new(Scripted::new(&g, ctx, own)), &g, format, "scripted".into());
         set(&mut server);
-        server.run(door)
+        server
     });
-    ask(at, "GET /v1/models HTTP/1.1\r\n\r\n"); // which waits for the load
     Served { at, script }
+}
+
+/// The address of the server that `made` makes, in the thread that runs it.
+fn serves(listener: TcpListener, made: impl FnOnce() -> Server + Send + 'static) -> SocketAddr {
+    let door = Door::open(listener, String::new()).unwrap();
+    let at = door.at;
+    std::thread::spawn(move || made().run(door));
+    ask(at, "GET /v1/models HTTP/1.1\r\n\r\n"); // which waits for the load
+    at
 }
 
 /// An answer: its status, its head's lines, its body with a chunked one's chunks joined, and whether it came to its end
@@ -400,7 +411,7 @@ fn what_the_engine_cannot_give_is_refused_by_name() {
     assert_eq!(s.message(reply, own).get("content.1.text"), r#""Hello.""#);
     let left = |body: &str| super::request::left_out(&Json::parse(body).unwrap());
     assert_eq!(left(&format!("{{{}}}", &own[2..])), ["web_search", "thread", "thinking.budget_tokens"]);
-    assert_eq!(left(r#"{"tools": [{"type": "sk-secret", "name": "x"}, {"name": "Read", "input_schema": {}}, {"type": "function", "function": {}}], "presence_penalty": 0, "min_p": 0.1}"#), ["a tool of a type of its own", "min_p"]);
+    assert_eq!(left(r#"{"tools": [{"type": "sk-secret", "name": "x"}, {"name": "Read", "input_schema": {}}, {"type": "function", "function": {}}], "presence_penalty": 0, "frequency_penalty": 0.1, "min_p": 0.1}"#), ["a tool of a type of its own", "frequency_penalty"]);
 }
 
 /// A request that wants JSON has the model asked for it, at the end of the system text, by either API and with the schema it
@@ -609,7 +620,12 @@ fn changed(v: &mut Json, draw: &mut dyn FnMut(usize) -> usize, odd: &[Json]) {
 /// at as the door looks at one that waits, and served. A fault in either shows as an answer that never comes.
 #[test]
 fn no_request_ends_the_engine() {
-    let s = served(Format::Qwen, 4096, |_| ());
+    any_request(Format::Qwen, "Hm.\n</think>\n\nStill here.");
+}
+
+/// `no_request_ends_the_engine` on a model of `format`, which answers `Still here.` with `last` when all are done.
+fn any_request(format: Format, last: &str) {
+    let s = served(format, 4096, |_| ());
     let seeds = [
         ("/v1/chat/completions", r#"{"model": "m", "stream": false, "stream_options": {"include_usage": true}, "max_tokens": 60, "max_completion_tokens": 50, "temperature": 1, "top_p": 0.9, "top_k": 20, "seed": 7, "n": 1, "logprobs": false,
             "stop": ["END", "\n\n"], "tool_choice": "auto", "parallel_tool_calls": false, "reasoning_effort": "low", "response_format": {"type": "json_schema", "json_schema": {"name": "a", "description": "d", "schema": {"type": "object"}, "strict": true}},
@@ -632,10 +648,10 @@ fn no_request_ends_the_engine() {
         {"type": "tool", "name": "Read"}, {"type": "function", "function": {"name": "Read"}}, {"type": "allowed_tools", "allowed_tools": {"mode": "required", "tools": []}}, {"role": "user", "content": "«x»"}, {"role": "tool", "content": null}]"#;
     let Json::Array(mut odd) = Json::parse(odd).unwrap() else { unreachable!() };
     odd.push("long ".repeat(3000).as_str().into());
-    let g = scripted::head(&scripted::SPECIAL, "qwen35");
+    let g = scripted::head_of(format);
     let mut tok = crate::tokenizer::Tokenizer::new(&g);
     tok.bound(4096);
-    let door = super::ahead::Reads { tok: Arc::new(tok), format: Format::Qwen, sampling: (1.0, 1.0, None), model_sampling: false, vocab: g.tokens.len(), ctx: 4096, sheds: false };
+    let door = super::ahead::Reads { tok: Arc::new(tok), format, sampling: Sampling { temperature: 1.0, top_p: 1.0, top_k: None, min_p: 0.0 }, model_sampling: false, vocab: g.tokens.len(), ctx: 4096, sheds: false };
     // A picture's size in tokens is the server's to write (`pictures::GRID`), and a client's own is not read: one of many
     // millions, taken for true, would fill the memory with the picture's tokens.
     for (to, path) in [(super::door::To::Chat, "/v1/chat/completions"), (super::door::To::Messages, "/v1/messages"), (super::door::To::Count, "/v1/messages/count_tokens")] {
@@ -672,7 +688,7 @@ fn no_request_ends_the_engine() {
         answered[looked as usize] += 1;
     }
     assert!(answered.iter().all(|&n| n > 200), "{answered:?}");
-    assert_eq!(s.chat("Hm.\n</think>\n\nStill here.", "").get("choices.0.message.content"), r#""Still here.""#);
+    assert_eq!(s.chat(last, "").get("choices.0.message.content"), r#""Still here.""#);
 }
 
 /// A server of the scripted model for the client programs of this PC: `KEYHOLE_TEST_SERVE=PORT[,SECONDS]`, the seconds it
@@ -693,19 +709,20 @@ fn call_markup_in_the_log() {
     use super::{generate::Answer, repeats::markup};
     use crate::server::conversation::{Call, Tool};
     use crate::json::Json;
+    const TAGS: &[&str] = &["<function=", "<tool_call>"];
     let tools = [Tool { name: "Read".into(), description: String::new(), parameters: Json::Null }];
     let call = |name: &str, arguments: &str| Call { name: name.into(), arguments: arguments.into() };
     let fine = Answer { reasoning: "Hm.".into(), content: "Reading.".into(), calls: vec![call("Read", r#"{"path":"a"}"#)] };
-    assert_eq!(markup(&fine, &tools, &Default::default()), None);
+    assert_eq!(markup(&fine, &tools, &Default::default(), TAGS), None);
     // A block that went out as text, a tag in the thinking, a call of no declared tool, a call cut off.
     let odd = Answer { reasoning: "I call <function=Read> now.".into(), content: "<tool_call>\n{}\n</tool_call>".into(), calls: vec![call("Raed", "{}"), call("Read", r#"{"path":"a"#)] };
     let mut m = crate::qwen::Markup { unread: 1, ..Default::default() };
     m.shapes[crate::qwen::Shape::NoFunctionEnd as usize] = 1;
     let want = "blocks that gave no call 1, tags as text in the answer 1, tags as text in the thinking 1, calls of no declared tool 1, calls whose arguments are no JSON object 1; read as calls: calls without </function> 1";
-    assert_eq!(markup(&odd, &tools, &m).as_deref(), Some(want));
+    assert_eq!(markup(&odd, &tools, &m, TAGS).as_deref(), Some(want));
     let mut read = crate::qwen::Markup::default();
     (read.shapes[crate::qwen::Shape::Json as usize], read.shapes[crate::qwen::Shape::Spelling as usize]) = (2, 1);
-    assert_eq!(markup(&fine, &tools, &read).as_deref(), Some("read as calls: calls as JSON in the wrapper 2, names by their spelling 1"));
+    assert_eq!(markup(&fine, &tools, &read, TAGS).as_deref(), Some("read as calls: calls as JSON in the wrapper 2, names by their spelling 1"));
 }
 
 /// Where `tokens` first loop by `rule`: after how many of them, the period and the count; None if nowhere.

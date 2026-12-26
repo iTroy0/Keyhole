@@ -6,11 +6,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { newKey } from "./engine/lan.mjs";
 import { FAMILIES } from "./engine/modes.mjs";
-import { STARTS, longest } from "./models/catalog.mjs";
+import { KNOWN, STARTS, longest } from "./models/catalog.mjs";
 import { ramMost } from "./fit.mjs";
 import os from "node:os";
 
-/** The contexts a start may ask for (`--ctx`); past 131,072 Qwen4-35B-A3B's alone (`contexts`). */
+/** The contexts a start may ask for (`--ctx`); past 131,072 not Flash-Next's (`contexts`). */
 export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144, 524288];
 /** The longest context of a mode, by its word; for a file of one's own, by its family. */
 const most = (mode, family) => {
@@ -130,21 +130,27 @@ export const PLAIN = {
  *  with `only` is given to a start of one of these words and to no other, and stays as it was set for them. Given to
  *  another, the engine would stop at its load (a LoRA adapter is made for one model's tensors: `lora` for Flash-Next's,
  *  `lora35` for Qwen4-35B-A3B's), or nothing would read it (the words with a head have it on unless it is switched off,
- *  the exact ones by one switch and the never-waiting ones by another). */
-// The words by the catalog (app/models/catalog.mjs): Flash-Next's, Qwen4-35B-A3B's (its uncensored copy's too), the exact
-// modes with a head (the 8-bit Flash-Next file has none), the never-waiting ones and those of them with the head's switch.
-const wordsOf = test => STARTS.filter(test).map(s => s.word);
+ *  the exact ones by one switch and the never-waiting ones by another). `never`: a group of never-waiting words alone. */
+// The words by the catalog (app/models/catalog.mjs), each group named by the families it is of, so that a family that no
+// group names is given none of these: Flash-Next's, Qwen4-35B-A3B's (its uncensored copy's too), their exact modes, those
+// with a head (the 8-bit Flash-Next file has none), the never-waiting ones and those of them with the head's switch.
+// NemoChonk-Nano, in exact mode alone, has its own drafting head, whose drafts a pass are not chosen, and its own vision file; it
+// sheds nothing: beside the settings that are every start's, which have no `only`, it takes the switches of these two and those of
+// every exact mode (`exact`: conversations parked in RAM or kept on the drive).
+const wordsOf = test => KNOWN.filter(test).map(s => s.word);
 // A file of one's own (`own`) is served and exact, with a drafting head unless it is off: it takes those settings, not a
 // LoRA adapter or a switch of one family alone.
-const FLASH = wordsOf(s => s.file.model === "flash-next"), Q35 = wordsOf(s => s.file.model !== "flash-next");
+const FLASH = wordsOf(s => s.file.kind.startsWith("flash")), Q35 = wordsOf(s => s.file.kind.startsWith("q35")), QWEN = [...FLASH, ...Q35];
+const EXACT = wordsOf(s => s.mode.name === "Exact" && QWEN.includes(s.word));
 export const ONLY = {
     flash: { says: "Qwen3.8-Flash-Next only.", words: FLASH },
     q35: { says: "Qwen4-35B-A3B only.", words: Q35 },
-    served: { says: "Qwen3.8-Flash-Next and Qwen4-35B-A3B only.", words: [...FLASH, ...Q35, OWN] },
-    exact: { says: "Exact modes only.", words: [...wordsOf(s => s.mode.name === "Exact"), OWN] },
-    head: { says: "Exact modes only.", words: [...wordsOf(s => s.mode.name === "Exact" && s.file.kind !== "flash-q8"), OWN] },
-    qwen: { says: "qwen and qwen4-35b only.", words: wordsOf(s => s.mode.name === "Never waiting") },
-    never: { says: "The never-waiting modes of Qwen3.8-Flash-Next and Qwen4-35B-A3B only.", words: wordsOf(s => s.mode.name === "Never waiting") },
+    served: { says: "Qwen3.8-Flash-Next and Qwen4-35B-A3B only.", words: [...QWEN, OWN] },
+    exact: { says: "The exact modes only.", words: [...wordsOf(s => s.mode.name === "Exact"), OWN] },
+    head: { says: "The exact modes of Qwen3.8-Flash-Next and Qwen4-35B-A3B only.", words: [...EXACT.filter(word => word !== "qwen-q8"), OWN] },
+    drafts: { says: "The exact modes only.", words: [...EXACT.filter(word => word !== "qwen-q8"), ...wordsOf(s => s.file.kind === "nemo"), OWN] },
+    qwen: { says: "qwen and qwen4-35b only.", never: true, words: wordsOf(s => s.mode.name === "Never waiting") },
+    never: { says: "The never-waiting modes of Qwen3.8-Flash-Next and Qwen4-35B-A3B only.", never: true, words: wordsOf(s => s.mode.name === "Never waiting") },
 };
 /** Whether a start of `word` takes what `only` limits (no `only`, or no word: every start does). */
 export const takes = (only, word) => !only || !word || only.words.includes(word);
@@ -168,8 +174,8 @@ export const SWITCHES = [
     { name: "KEYHOLE_RAW_RUNS", only: ONLY.served, says: "0: a written token's commands reach the graphics driver through wgpu, which checks each of them again, as the engine did before: for a driver that freezes or resets while a reply is written; a little slower, the same text" },
     { name: "KEYHOLE_WRITTEN", only: ONLY.served, says: "0: a prompt's batch trades experts between RAM and VRAM by its own counts alone, as the engine did before" },
     { name: "KEYHOLE_SHED_PIN", only: ONLY.served, says: "0: a shed keeps no checkpoint at its edge (for measuring what the checkpoint saves)" },
-    { name: "KEYHOLE_PARK", only: ONLY.served, says: "0: no conversation parked; N: up to N other conversations kept in RAM while one is served (the exact modes have 2 where they can park), each put back when it comes again, so that a program that sends requests of its own between a conversation's turns (VS Code's, Claude Code's) does not make the engine read the conversation again; the same bits. Not never waiting, or with a shed (results/long-context.md)" },
-    { name: "KEYHOLE_SAMPLING", only: ONLY.served, says: "model (set by the app): every request is drawn at the model's own temperature, top_p and top_k, whatever the program that sends it asks; request: as it asks. VS Code's Copilot asks for nearly the most likely token at every step, which makes the model repeat itself without end (docs/other-tools.md)" },
+    { name: "KEYHOLE_PARK", only: ONLY.exact, says: "0: no conversation parked; N: up to N other conversations kept in RAM while one is served (the exact modes have 2), each put back when it comes again, so that a program that sends requests of its own between a conversation's turns (VS Code's, Claude Code's) does not make the engine read the conversation again; the same bits. Not with a shed (results/long-context.md)" },
+    { name: "KEYHOLE_SAMPLING", says: "model (set by the app): every request is drawn at the model's own temperature, top_p and top_k, whatever the program that sends it asks; request: as it asks. VS Code's Copilot asks for nearly the most likely token at every step, which makes the model repeat itself without end (docs/other-tools.md)" },
     { name: "KEYHOLE_SSD_LOG", says: "a file: every expert read from the SSD is written to it, for ssdprobe/ssdlog.py" },
 ];
 const PLAINLY = /^[A-Za-z0-9._:+\\/-]{1,200}$/;
@@ -185,38 +191,44 @@ function switches(v) {
 
 /** The advanced settings, each with what it does, its default, its range and whether the engine must start again for
  *  it. Each one reaches the engine today, through the launch scripts (`launch`), at a start of the words its `only`
- *  names (ONLY). A default of null is the scripts' own choice, which `by` says. */
+ *  names (ONLY). A default of null is the scripts' own choice, which `by` says. `saysAlone` is said in place of `says` for a
+ *  file of exact mode alone (NemoChonk-Nano's), whose experts and speeds are others. */
 /** The most RAM a start may lock on this PC, in GB (fit.mjs, `ramMost`): 28 on a 32 GB PC. */
 const RAM_MOST = ramMost(os.totalmem());
 
 export const ADVANCED = {
     // What the model has read of a chat, kept on the drive (engine/saved.mjs). The engine that runs takes both at once.
     saved: { group: "Chat", label: "Keep long chats ready", kind: "bool", default: false, only: ONLY.exact, check: yes("whether long chats are kept ready"),
-        says: "What the model has read of a chat is kept on the drive, so that a long chat you open again goes on at once instead of being read again. A chat of 125,000 tokens came back in 1 second where reading it took 62, with the same replies. It is written when you go to another chat, after two minutes without a message and as Keyhole closes; short chats, which are read in a few seconds, are not. It is as private as the chats themselves, and beside them. Off: what was kept is deleted, and your chats stay. Not while stale steps leave (Making room). Taken at once." },
+        says: "What the model has read of a chat is kept on the drive, so that a long chat you open again goes on at once instead of being read again. A chat of 125,000 tokens came back in 1 second where reading it took 62, with the same replies. It is written when you go to another chat, after two minutes without a message and as Keyhole closes; short chats, which are read in a few seconds, are not. It is as private as the chats themselves, and beside them. Off: what was kept is deleted, and your chats stay. Not while stale steps leave (Making room). Taken at once.",
+        saysAlone: "What the model has read of a chat is kept on the drive, so that a long chat you open again goes on at once instead of being read again. A chat of 13,000 tokens came back in an eighth of a second where reading it took 32 seconds, with the same replies. It is written when you go to another chat, after two minutes without a message and as Keyhole closes; short chats, which are read in a few seconds, are not. It is as private as the chats themselves, and beside them. Off: what was kept is deleted, and your chats stay. Taken at once." },
     savedGb: { group: "Chat", label: "Room for them, at most", unit: "GB", min: 2, max: 1000, default: 20, only: ONLY.exact, with: "saved", check: whole(2, 1000, "the room for chats"),
         says: "The most the chats kept ready take on the drive: the ones used longest ago leave first, and 10 GB of the drive always stay free. Taken at once." },
     shed: { group: "Making room", label: "Stale steps leave from", unit: "tokens", min: 0, max: 262144, step: 1024, default: 0, only: ONLY.served, restart: true, check: whole(0, 262144, "the mark"),
         says: "From this many tokens in the prompt on, the engine holds a session's older steps in a short form and reads again what follows them (engine serve --shed). 0, the default: never; a step held short is a step the model no longer sees whole." },
     shedWhole: { group: "Making room", label: "Steps left whole", min: 1, max: 16, by: "2 (4 from 131,072 on)", only: ONLY.served, restart: true, check: whole(1, 16, "the steps left whole"),
         says: "How many of a session's last steps a shed leaves as they are, at most (--shed-whole): of those, only as many as leave 4,096 tokens or fewer out of their short form, the newest one always." },
-    ramGb: { group: "Memory", label: "RAM for experts", unit: "GB", min: 8, max: RAM_MOST, by: "24", only: ONLY.served, restart: true, check: whole(8, RAM_MOST, "the RAM"),
-        says: "The RAM the engine locks for experts: 24 GB hold 8,642 of them and leave a 32 GB PC about 7 GB for Windows and everything else; up to all of this PC's RAM but 4 GB. Windows may grant less at a start, down to 18 GB, and then RAM holds fewer. Qwen4-35B-A3B's 8-bit experts are larger: 24 GB hold 7,154 of them." },
+    ramGb: { group: "Memory", label: "RAM for experts", unit: "GB", min: 8, max: RAM_MOST, by: "24", restart: true, check: whole(8, RAM_MOST, "the RAM"),
+        says: "The RAM the engine locks for experts: 24 GB hold 8,642 of them and leave a 32 GB PC about 7 GB for Windows and everything else; up to all of this PC's RAM but 4 GB. Windows may grant less at a start, down to 18 GB, and then RAM holds fewer. Qwen4-35B-A3B's 8-bit experts are larger, and so are NemoChonk-Nano's: 24 GB hold 7,154 and 7,163 of them.",
+        saysAlone: "The RAM the engine locks for experts: 24 GB hold 7,163 of the 53 GB file's and more of a smaller one's, and leave a 32 GB PC about 7 GB for Windows and everything else; up to all of this PC's RAM but 4 GB. Windows may grant less at a start, down to 18 GB, and then RAM holds fewer." },
     vramGb: { group: "Memory", label: "VRAM for experts, at most", unit: "GB", min: 1, max: 16, step: 0.5, by: "none (all the driver gives)", restart: true, check: between(1, 16, 0.5, "the VRAM"),
-        says: "A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255. Fewer experts in VRAM is slower; it leaves VRAM to another program." },
+        says: "A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255. Fewer experts in VRAM is slower; it leaves VRAM to another program.",
+        saysAlone: "A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 2,688 of the 53 GB file's and more of a smaller one's. Fewer experts in VRAM is slower; it leaves VRAM to another program." },
     spareGb: { group: "Memory", label: "Room left on the GPU for other programs", unit: "GB", min: 0.5, max: 4, step: 0.1, default: 0.6, restart: true, check: between(0.5, 4, 0.1, "the room left on the GPU"),
         says: "The GPU memory the engine leaves free when it starts (KEYHOLE_SPARE_GB); it stays free while the engine runs. 0.6 GB is what 1.2 left once a session's first reply was written, before the engine made at its load the memory a session takes later. A browser's first seconds with a video page take 1.2 GB; beside an engine that left 0.5 GB, another program could take 1.07 GB before the engine's memory was moved out and its writing stalled. Each GB more is a GB fewer of experts in VRAM: 1.2 against 0.6 holds 340 experts fewer of the 4-bit-experts file." },
-    think: { group: "Replies", label: "Thinking cap", unit: "tokens", min: 0, max: 32768, step: 256, by: "half of a reply's room", only: ONLY.served, restart: true, check: whole(0, 32768, "the cap"),
+    think: { group: "Replies", label: "Thinking cap", unit: "tokens", min: 0, max: 32768, step: 256, by: "half of a reply's room", restart: true, check: whole(0, 32768, "the cap"),
         says: "A cap on a reply's thinking at every effort (KEYHOLE_THINK); the engine closes the thinking there. 0: none. Unset, a reply thinks up to half of its room, the rest left to act: the model's makers set no cap of their own, and the effort only tells the model how hard to think." },
-    head: { group: "Exact mode", label: "Drafting head", only: ONLY.head, kind: "bool", default: true, restart: true, check: yes("the drafting head"),
-        says: "The model's own head drafts tokens for the model to check, so an exact mode writes the same text faster: Flash-Next 22% in a scripted session at temperature 0, Qwen4-35B-A3B 78 to 80 tok/s for 72 on a code reply. Off: its VRAM goes to experts (Flash-Next's head takes 2.3 GB, 847 experts' room). The never-waiting modes have a switch of their own." },
+    head: { group: "Exact mode", label: "Drafting head", only: ONLY.drafts, kind: "bool", default: true, restart: true, check: yes("the drafting head"),
+        says: "The model's own head drafts tokens for the model to check, so an exact mode writes the same text faster: Flash-Next 22% in a scripted session at temperature 0, Qwen4-35B-A3B 78 to 80 tok/s for 72 on a code reply. Off: its VRAM goes to experts (Flash-Next's head takes 2.3 GB, 847 experts' room). The never-waiting modes have a switch of their own.",
+        saysAlone: "The model's own head drafts up to three tokens, which the model checks in one pass: the same text, written faster, the most in code and in calls of tools. Used where its file is. Off: its VRAM goes to experts." },
     headNever: { group: "Replies", label: "Drafting head", only: ONLY.qwen, kind: "bool", default: true, restart: true, check: yes("the drafting head"),
         says: "The model's own head drafts tokens for the model to check: faster (Flash-Next 61 to 64 tok/s for 51 on a code reply and 53.8 in a Claude Code session; Qwen4-35B-A3B 73 to 77 on a code reply). Its VRAM is taken from experts, so a few more picks are stood in for and the text is a little further from exact. Used where its file is; off: KEYHOLE_HEAD=0." },
     draft: { group: "Exact mode", label: "Drafts a pass", only: ONLY.head, min: 1, max: 8, default: 3, restart: true, check: whole(1, 8, "the drafts a pass"),
         says: "How many tokens the drafting head proposes a pass (--draft)." },
     showPreview: { group: "Replies", label: "Let the model open the preview", kind: "bool", default: true, check: yes("letting the model open the preview"), says: "The model may put a file of the folder before you beside the chat (its tool Show): never asked, once a reply at most, never taking the focus. Off: it is not offered the tool. Taken at the next message." },
     pickSkills: { group: "Replies", label: "Let the model pick skills", kind: "bool", default: false, check: yes("letting the model pick skills"), says: "The model is told every installed skill's name and what it is for (some 30 tokens a skill, in every request) and loads one itself when a request fits it (its tool Skill). Off: a skill is used when you ask for it, with /NAME at the start of a message or by its name. Skills are read from ~/.claude/skills and the working folder's .claude/skills. Taken at the next message." },
-    vision: { group: "Replies", label: "Vision", kind: "bool", default: true, only: ONLY.served, restart: true, check: yes("vision"),
-        says: "The model sees pictures through its vision file, which is read when the first picture comes (834 MB of RAM for a second or two). Off: the model does not see pictures." },
+    vision: { group: "Replies", label: "Vision", kind: "bool", default: true, restart: true, check: yes("vision"),
+        says: "The model sees pictures through its vision file, which is read when the first picture comes (834 MB of RAM for a second or two). Off: the model does not see pictures.",
+        saysAlone: "The model sees pictures through its vision file, which is read from the drive for each new picture. Off: the model does not see pictures." },
     waitHeaviest: { group: "Never waiting", label: "Missing experts waited for", only: ONLY.never, min: 0, max: 10, default: 1, restart: true, check: whole(0, 10, "the experts waited for"),
         says: "While a never-waiting mode writes, it still waits for this many of a layer's heaviest wanted experts that memory lacks (--wait-heaviest). Waiting for fewer was a quarter faster in one test, and the model acted worse." },
     waitShare: { group: "Never waiting", label: "Least weight waited for", only: ONLY.never, min: 0, max: 1, step: 0.01, default: 0, restart: true, check: between(0, 1, 0.01, "the least weight"),

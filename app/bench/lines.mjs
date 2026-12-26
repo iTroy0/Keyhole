@@ -1,5 +1,5 @@
 // What a run of "Measure this PC" says beyond its headline numbers (app/bench.mjs, `parse`), read from the lines the
-// engine's `run` prints in every run, with no switch of its own (engine/src/qwen4/commands.rs `report`, open.rs,
+// engine's `run` prints in every run, with no switch of its own (engine/src/report.rs, qwen4/open.rs,
 // store.rs, gpu.rs): the load (VRAM, RAM, the drive), each part's split of a token's time on the CPU's clock and where its
 // experts' picks were served from, the kernels' shapes the card took, and its matrix units. KEYHOLE_TIMES would say more
 // (the GPU's own clock), but it costs a read 1.6 to 2.4% on the reference PC, so the measured runs go without it.

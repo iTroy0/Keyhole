@@ -8,6 +8,7 @@ Where a section further down says otherwise, this list is the later word. What w
 
 - RDNA4 (RX 9000): the driver computed loops over arrays wrong, so the engine probes for that at the load and writes them out ([the fault](#the-unit-tests-on-this-card-five-of-the-gpus-failed-and-why)). It reads long prompts as RDNA3 does since 2026-12-23 ([its default](reading.md#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22)).
 - The RX 7600 and the Radeon 740M to 890M have two thirds of the RX 7900 GRE's registers. By AMD's compiler a written run's delta rule ran out of them there; on Windows such a card now takes it in a form that fits, with the same bits ([the count](#the-engines-kernels-on-other-radeon-chips-by-amds-compiler-2026-12-24), [the form](#the-delta-rule-for-chips-with-fewer-registers-2026-12-24)). Not measured on such a card.
+- NemoChonk-Nano on cards that are not here: no kernel of its three measured files runs out of registers on the smaller chips, none needs what an RX 9070 XT's driver computes wrong, and as on cards of 8, 10 and 12 GB its 2- and 3-bit files load at 131,072 positions ([there](#nemochonk-nano-on-cards-that-are-not-here-2026-12-26)). Not run on such a card.
 - NVIDIA's cards take their matrix units where the load's own check gives every output the CPU's bits: an RTX 3070 Laptop GPU read 8,192 tokens at 549.53 and 550.67 tok/s for 391.90 ([there](#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18)). An RTX 3090 wrote UD-IQ4_XS at 245.5 and 249.2 ([there](#what-it-measured)).
 - Without AVX-512 the CPU takes AVX2 kernels with the same bits, 3 to 5% slower where forced on the reference PC ([AVX2](archive/cards-history.md#the-cpus-kernels-with-avx2-the-same-bits-3-to-5-slower-on-the-reference-pc)); a Ryzen 9 5900X runs on them.
 - On Linux a card that fills up during a pass can hang and reset the GPU; keeping it from filling makes that rarer, not impossible ([what is left](#what-this-does-not-do)).
@@ -737,6 +738,105 @@ against 2 and 8 and stayed with 4. A tune of a card that takes the new form drop
 **Not checked:** the speed on any card that takes it, and that such a card's driver gives the numbers above; that an RDNA2 card's driver denies the dot product (if one did not, it would take this form, with
 the same bits); Mesa's compiler. Of the kernels of that start one more has 16 bytes of scratch on the small chips, the one that finds old positions their places in VRAM (`qwen4_kernels/kvram.rs`, 1,024
 threads); 41 have as many on gfx1201 alone, most of them far from their limit, so 16 bytes need not mean that registers ran out.
+
+## NemoChonk-Nano on cards that are not here (2026-12-26)
+
+**Status:** Read from the kernels' texts, from AMD's compiler and from loads on the reference PC with VRAM left free. The model itself has run on no other card than the RX 7900 GRE.
+
+`G` is a file of the model, `K` is `engine/target/release/kbench.exe`.
+
+### RDNA4: no kernel indexes an array by a loop's counter
+
+An RX 9070 XT's driver computes a function's array wrong where a loop's counter indexes it ([the fault](#the-unit-tests-on-this-card-five-of-the-gpus-failed-and-why)), and the engine
+writes such loops out for it (`engine/src/unroll.rs`). A loop that breaks off, or whose count only the run knows, cannot be written out, nor is one for the sake of a vector. Four of this
+model's kernels had one: the residual streams' reads and the routed experts' sum (`break`), the choice of the positions that the attention reads (the numbers of a vector, one by one) and the attention's
+softmax (the same). The first two are in every pass. They now do the same without. A unit test (`precise::tests::no_kernel_indexes_an_array_by_a_loops_counter`) goes through every kernel of the model, in
+every packing and in the shapes that a tune may name, and through those of its picture encoder, with their loops written out, and fails where one is left, also where a function indexes by a number that it is handed. What it lets pass is a decode step
+that picks a number out of a word or a vec4 it has just read by the unit it is handed: Qwen4's steps do so too, and their tests passed on an RX 9070 XT.
+
+With `KEYHOLE_UNROLL=1`, as on such a card, on the RX 7900 GRE:
+
+- the kernels' card tests and whole passes beside their twins: the same bits (`nemo_kernels::`, `nemo::whole`, `nemo::tests::packed`);
+- `verify` of GSQ-RCO IQ3_XXS, a token at a time, in runs of 8 and at once: all 1,288 picks, and the hash that the engine prints without it, `968cf8e459cd6fd1`.
+
+Constant tables that the data index (the packings' grids) are not such a case: that driver gave the right numbers for UD-IQ4_XS's levels, which stood in one when the fault was found.
+
+**What a driver takes to compile them.** `K nemo kernels G time fresh` compiles a file's kernels as if the driver had never seen them, on eight threads as a load does: IQ3_XXS's 416 in 11.6 s, and in 19.3 with their loops
+written out, one of them up to 1.4 and 3.1 s. Before a block's input was one kernel for passes of up to four positions alone, its 365 took 40.3 s, one up to 9. A driver keeps what it compiled, so this is the first load of a file.
+
+### Chips with fewer registers: none of the kernels runs out
+
+The 595 different kernels of loads of UD-Q4_K_XL, GSQ-RCO IQ3_XXS and IQ2_XXS with the drafting head, by the Radeon GPU Analyzer 2.15.1 as in [the count of Qwen4's](#the-engines-kernels-on-other-radeon-chips-by-amds-compiler-2026-12-24):
+
+| chip | cards | built | with values kept in memory | most registers a thread |
+|---|---|---:|---:|---:|
+| gfx1100 | RX 7900 GRE to 7900 XTX | 588 | 0 | 247 |
+| gfx1102 | RX 7600 | 588 | 0 | 243 |
+| gfx1201, loops written out | RX 9070, 9070 XT | 577 | 0 | 247 |
+
+The others had not come out within 100 s, or their turn had not come: long runs' kernels on the first two, input products of a pass on the third. gfx1150 (Radeon 880M, 890M) gave gfx1102's numbers in the 328 that were built for it; gfx1101, 1103 and 1200 were not
+built, being alike to 1100, 1102 and 1201 in what they hold.
+
+A gfx1102 has as many threads of a kernel at once as a gfx1100 in 134 of 588, three quarters or more in 85 and half or more in the rest. In 180 one workgroup alone fits a compute unit.
+
+179 of those are the products of runs of five positions and more in which a thread is a row for up to 16 of them (`Many`): 72 registers a thread, so a SIMD of the small chips holds 7 of their subgroups for the 8 that two workgroups
+on a compute unit need. The last is the DeltaProduct's walk, 248 registers: one of its workgroups fits a compute unit there, where three fit two on a gfx1100; a dispatch has 24 of them, less than an RX 7600 has units. No kernel was
+given another form: nothing is kept in memory, and `engine tune` races narrower shapes of the first.
+
+The kernels that long runs got the same day (the DeltaProduct's walk and the attention for many positions, products of 32 positions a thread) were built for these chips by themselves, 13 of them for gfx1100, 1102 and 1201: none keeps
+a value in memory, with 38 to 230 registers on a gfx1102. Later that day the streams' kernels and most products of runs were written anew: of IQ3_XXS's 175 kernels that no count had seen, 44 of different shapes were built for gfx1102 and gfx1201, with 156 registers at most (the
+streams' 121). One keeps something in memory, 48 bytes a thread on gfx1201 alone: the product of 3,072 rows of 12,288 weights in Q8_0 for long runs, at 96 registers of the 256 that a thread may have.
+
+```
+K nemo kernels G dir=DIR                       # every kernel's SPIR-V, no GPU; KEYHOLE_UNROLL=1: as an RX 9070 XT gets them
+rga -s vk-spv-offline -c gfx1102 -c gfx1150 -c gfx1100 -a STATISTICS.csv --isa ISA.txt --comp DIR/NUMBER.spv
+```
+
+### Integrated graphics: the GPU's part first
+
+The memory of a Radeon 780M or 890M is the PC's RAM. The load took all of the driver's budget and then locked the RAM it was told, as if the two were apart. Now (`engine/src/nemo/open.rs`):
+
+- the GPU takes at most what is free, less 3 GB, and what the BIOS set aside for it;
+- RAM is locked for no more than the experts that this part has no lasting place for and 1 GB, and never for more than is free less 2 GB;
+- the load says how the two share.
+
+**Why the GPU's part first**, by reckoning. A written token of IQ3_XXS reads 2.64 GB of fixed weights and 280 experts of 2.28 MB, 3.28 GB. At the 89.6 GB/s of a Radeon 890M's memory that is 37 ms (27 tokens a second before any draft),
+of IQ2_XXS 31 ms, of UD-Q4_K_XL 62, whichever processor reads. So an expert is no slower in one part than in the other, but one in the GPU's needs no hand-off to the processor and back.
+
+On the RX 7900 GRE made to pass for such a GPU, at a context of 131,072 and with 21 GB asked for: 15.0 GB for the GPU and 9.8 locked beside them, 4,904 experts in VRAM and 4,191 in RAM, a reply written. With 1 GB of RAM for experts, as where
+the GPU's part holds them all, IQ2_XXS loads and writes too. The part of the BIOS was added after that run and has not run on such a PC.
+
+### Smaller and larger cards
+
+Loads on the reference PC with so much VRAM left free that the rest is a smaller card's (`KEYHOLE_SPARE_GB=8.6`, `6.6`, `4.5`), 21 GB of RAM, a context of 131,072, the drafting head, a prompt of 1,060 tokens of a real session and 200
+tokens written; one run each. Builds ran beside IQ3_XXS's, so its speeds may be low.
+
+| as a card of | file | experts in VRAM at the load | and with the context full | read, tok/s | written, tok/s |
+|---|---|---:|---:|---:|---:|
+| 8 GB | GSQ-RCO IQ2_XXS | 2,619 | 959 | 702 | 112.7 |
+| 8 GB | GSQ-RCO IQ3_XXS | 1,833 | 583 | 510 | 89.4 |
+| 10 GB | GSQ-RCO IQ2_XXS | 3,736 | 2,067 | 768 | 124.0 |
+| 10 GB | GSQ-RCO IQ3_XXS | 2,642 | 1,415 | 549 | 100.8 |
+| 12 GB | GSQ-RCO IQ2_XXS | 4,909 | 3,232 | 829 | 135.3 |
+| 12 GB | GSQ-RCO IQ3_XXS | 3,515 | 2,273 | 598 | 108.2 |
+
+These cards compute as the reference PC's does: a real one of 8 GB has a smaller chip and is slower. At 262,144 positions IQ2_XXS does not load as on 8 GB, and says that it takes 9.21 GB beside the experts and to start with a shorter context; the longest that the card can load is named, or, where no context is short enough, a smaller file.
+
+What other cards would hold, from the file's header alone, as a load reckons it (`K nemo holds G vram=7.7,24.4,32.6`; the loads above held within 35 experts of it), of 14,336 experts at the load and with the context full, at 131,072 positions:
+
+| VRAM that the card gives | GSQ-RCO IQ2_XXS | GSQ-RCO IQ3_XXS | UD-Q4_K_XL |
+|---|---|---|---|
+| 7.7 GB (a card of 8) | 2,400 and 703 | 1,664 and 406 | does not load; 584 and 165 at 65,536 |
+| 24.4 GB (of 24) | 11,534 and 9,936 | 8,561 and 7,325 | 5,363 and 4,531 |
+| 32.6 GB (of 32 and more) | all, and 12,819 | 11,834 and 10,618 | 7,720 and 6,888 |
+
+### The tune
+
+`engine tune` covers the smaller files: it races each matrix in the packing it has, on IQ3_XXS another shape beat the default in 72 of 304 pairs of a matrix and a length of run, and every shape gave the bits of the twin. On the reference PC the search took 83 s and the verdict 125 with its load; it found
+1.33% (± 0.07) of the GPU's time in writing and nothing certain in reading, less than the 2% for which a tune is kept. A tune belongs to a file's list of packings and sizes (`tune::signature`), so that of one file is not taken for another's.
+
+**Not checked:** any of this on such a card: the bits and speeds of an RX 9070 XT, what Mesa's compiler makes of the kernels, an integrated GPU's load, a real card of 8, 10, 12 or 24 GB, a tune on a slower GPU, whose search ends after 240 s with the
+largest matrices raced first.
 
 ## The GPU reset on Linux when the card fills during a pass (an RX 9070 XT, 2026-12-17 and 18)
 

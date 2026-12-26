@@ -1,7 +1,7 @@
 //! Experts in RAM, backed by the model file on the SSD.
 //!
 //! RAM holds a fixed number of experts in one locked allocation. An expert that is not
-//! there is read straight from the GGUF, unbuffered, its three matrices in parallel, into
+//! there is read straight from the GGUF, unbuffered, its matrices in parallel, into
 //! the place of the expert that has gone unused the longest. Reads can also be started
 //! ahead of need (`prefetch`); `get` then waits only for what it asks for.
 //!
@@ -56,7 +56,15 @@
 //! there into its slot before the read is reported, so a slot only ever holds the 3-bit form. The
 //! model's own load opens its store without it (qwen4/open.rs).
 //!
-//! What an expert is, the store reads from the file (`open`): the packing of its matrices
+//! What an expert is and where its matrices lie, the store is told (`Experts`, `open_as`): a gate
+//! or none, the sizes and packings of its matrices, and by layer the file and the place of each. A
+//! store's layers are those that have experts, one after another, whatever blocks of the model they
+//! are in; its files may be the parts of a split model, each with handles of its own; an expert's
+//! input and output need not be as wide as the model. An expert without a gate is two matrices
+//! everywhere: two reads, two regions of a slot, and its place in VRAM's layout
+//! (kquant_kernels::Layout::two).
+//!
+//! Of a Qwen4 file the store reads it itself (`open`, `Experts::of_qwen4`): the packing of the matrices
 //! (IQ4_NL or Q8_0), their sizes (gate and up `ff` rows of the model's width `cols`, down `cols`
 //! rows of `ff`), how many experts a layer has and a token uses, and from the architecture how
 //! gate and up combine (cpu::Act). Qwen3.8-Flash-Next (qwen4exp): IQ4_NL (its 8-bit file: Q8_0,
@@ -72,7 +80,9 @@
 //! under 4 bits has layers whose experts differ by half their bytes, so where KEYHOLE_RAM_ROOMS=1
 //! asks for it (a PC whose RAM does not hold what VRAM lacks in whole slots) a slot keeps only the
 //! pages its own expert takes (`rooms`, `settle`), and RAM of some bytes holds as many experts as
-//! fit it whichever they are (`held`). RAM holds them as
+//! fit it whichever they are (`held`). A caller that asks for it (`Rooms::Filled`: NemoChonk-Nano's load) has RAM
+//! hold as many as fit at any time instead: an expert that comes takes the place of the one that goes next and,
+//! where that was smaller, makes further ones leave (`slot_by_bytes`). RAM holds them as
 //! stored, and no other file's experts (KEYHOLE_MIX). An expert that leaves VRAM comes back from
 //! VRAM's copy of it (`prefetch_from`) in its layout there (kquant_kernels::pack_expert), put back
 //! as the file has it (`copy_kq`).
@@ -88,12 +98,16 @@ mod slots;
 #[cfg(test)]
 #[path = "store/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "store/experts_tests.rs"]
+mod experts_tests;
 
 pub use copy::mix;
 use copy::{ns, smaller, Copy, Form, Mix, Read};
 use readers::{Page, Readers};
 use crate::cpu::Act;
 use crate::gguf;
+use crate::kquant_kernels::Layout;
 use crate::kquants::Kq;
 use crate::mxfp4::{Format, Levels};
 use crate::tiers::Worth;
@@ -103,8 +117,9 @@ use std::io::{self, Write as _};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::OpenOptionsExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::time::Instant;
 
 const PAGE: usize = 4096;
@@ -114,8 +129,56 @@ const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
 const FILE_FLAG_NO_BUFFERING: i32 = libc::O_DIRECT; // the Linux unbuffered-read flag, whose value is the architecture's
 const NONE: u32 = u32::MAX;
 
-/// The three matrices of an expert, by their place in the tensor names.
+/// The matrices of an expert, by their place in the tensor names. Their numbers are 0, 1 and 2 for every model: an
+/// expert without a gate has the parts 1 and 2.
 pub const PARTS: [&str; 3] = ["gate", "up", "down"];
+
+/// What the experts of a model are and where its files have them, for `Store::open_as`.
+pub struct Experts {
+    /// Experts of a layer, and how many of them a token uses.
+    pub experts: usize,
+    pub per_token: usize,
+    /// Numbers of an expert's input and output, and its hidden values: gate and up are `ff` rows of `cols`, down
+    /// `cols` rows of `ff`.
+    pub cols: usize,
+    pub ff: usize,
+    /// How gate and up combine; None where cpu.rs does not compute the model's experts.
+    pub act: Option<Act>,
+    /// What RAM sets aside for an expert where the layers' differ in size.
+    pub rooms: Rooms,
+    /// The files that hold the experts, each once.
+    pub files: Vec<PathBuf>,
+    /// Of each layer, where its gates, its ups and its downs are; no layer has a gate where the experts have none.
+    pub places: Vec<[Option<Place>; 3]>,
+}
+
+/// One matrix of every expert of a layer, an expert's behind that of the one before.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub packing: Packing,
+    pub file: usize, // of `Experts::files`
+    pub offset: u64, // of the first expert's first byte
+}
+
+/// What RAM sets aside for an expert of a file whose layers' experts differ in size (`own_rooms`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rooms {
+    /// As much as the largest there is takes.
+    Largest,
+    /// What it takes itself, in as many slots as RAM has room for whichever experts they hold (`held`).
+    Own,
+    /// What it takes itself, and as many at any time as those there leave room for: one that comes makes as many leave as its bytes need
+    /// (`Store::slot_by_bytes`).
+    Filled,
+}
+
+/// How a file packs experts: all in one format of mxfp4.rs, or each layer's gates and ups in one K-quant and its
+/// downs in another; without a gate, ups and downs each in one of their own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Packing {
+    Plain(Format),
+    Kq(Kq),
+}
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -262,27 +325,35 @@ impl Holder {
 
 pub struct Store {
     readers: Readers,
-    small: File, // unbuffered, for `read`
+    small: File, // the first file, unbuffered, for `read`
     offsets: [Vec<u64>; 3], // file offset of each layer's gate, up and down tensor
+    files: Vec<[usize; 3]>, // [layer] the file each of them is in, by its place in `Experts::files`
+    parts: Range<usize>,    // the matrices an expert has: 0..3, or 1..3 without a gate
     pub layers: usize,
     pub experts: usize, // per layer
     pub per_token: usize, // experts a token uses in each layer
-    pub cols: usize,    // the model's width: inputs of gate and up, outputs of down
+    pub cols: usize,    // inputs of gate and up, outputs of down: Qwen4's are the model's width
     pub ff: usize,      // outputs of gate and up, inputs of down
     pub format: Format, // of the matrices in the file; for a file of K-quants (`kinds`) not used
     /// A file of K-quants: [layer] the packings of gate, up and down; empty for the formats of
-    /// mxfp4.rs, which `format` names for every matrix.
+    /// mxfp4.rs, which `format` names for every matrix. Experts without a gate have up's in its place.
     pub kinds: Vec<[Kq; 3]>,
-    pub act: Act,       // how gate and up combine
-    stored: usize,      // bytes of one matrix in the file (of K-quants: of a gate)
+    pub act: Option<Act>, // how gate and up combine (`Experts::act`)
+    stored: usize,      // bytes of one matrix in the file (of K-quants: of the first layer's first)
     matrix: usize,      // bytes of one matrix in RAM: as stored, or in the 3-bit form
     sizes: Vec<[usize; 3]>, // of K-quants: [layer] the bytes of an expert's gate, up and down in the file
     /// Bytes a slot sets aside for its gate, up and down: whole pages, with room for where a
     /// stored one starts in its first page; of K-quants as many as the largest of any layer needs.
     regions: [usize; 3],
-    /// slot -> the bytes it keeps of its three regions, from each one's first: what its expert takes, none while
+    /// slot -> the bytes it keeps of each of its regions, from its first: what its expert takes, none while
     /// it holds no expert. Empty where every slot keeps its regions whole (every file but those of `own_rooms`).
     rooms: Vec<[usize; 3]>,
+    /// Bytes that `rooms` may take in all, less those lent for a while, and what they take: of `Rooms::Filled`, elsewhere 0. And what
+    /// they took when the first of those lent went (`lend`).
+    budget: usize,
+    taken: usize,
+    lent_bytes: usize,
+    lent_from: usize,
     levels: Vec<Levels>, // small RAM: [layer * 3 + part], for the 3-bit form; otherwise none
     mix: Option<Mix>,   // KEYHOLE_MIX with `experts`: the experts read from another file
     ram: *mut u8,
@@ -294,7 +365,10 @@ pub struct Store {
     pending: Vec<u8>,   // slot -> its reads not yet finished
     ahead: Vec<bool>,   // slot -> read ahead and not asked for since
     behind: bool,       // what is asked for now is read behind what is waited for (`prefetch_behind`)
-    pinned: Vec<bool>,  // slot -> no other expert may take it (`pin`)
+    pinned: Vec<bool>,  // slot -> no other expert may take it (`pin`, `lend`)
+    lent: Vec<u32>,     // slots whose pages the system has back for a while (`lend`), each pinned and empty
+    came: Vec<u8>,      // slot -> of an expert on its way, a bit for each matrix whose read is done
+    formed: Vec<bool>,  // slot -> the caller has put its expert into a form of its own (`form`)
     now: u64,
     worth: Option<Worth>, // `keep_by_worth`: who makes room; None, the one unused the longest
     /// `quiet`: kept by worth, `ask`, `get` and their reads count no use, and hold what they name
@@ -328,13 +402,14 @@ pub struct Store {
     /// The records go to the file where a position ends and when the store is dropped: a server
     /// is not stopped but killed, and its store is never dropped.
     log: Option<(File, Vec<[u64; 8]>)>,
-    /// Bytes of the file that holds the experts, for `loaded`.
+    /// Bytes of the files that hold the experts, for `loaded`.
     file_bytes: u64,
 }
 
-/// Bytes a matrix of `bytes` takes of RAM: whole pages, with room for where it starts in the first as the file has it.
+/// Bytes a matrix of `bytes` takes of RAM: whole pages, with room for where it starts in the first as the file has it;
+/// none for the gate of experts that have none.
 fn room_of(bytes: usize) -> usize {
-    (bytes + PAGE - 1).div_ceil(PAGE) * PAGE
+    if bytes == 0 { 0 } else { (bytes + PAGE - 1).div_ceil(PAGE) * PAGE }
 }
 
 /// Set by a reader thread whose lock of a read's pages failed (`carry_out`): `Store::settle` then says so once, and
@@ -357,7 +432,7 @@ pub(crate) fn ending_its_page(bytes: usize) -> &'static mut [u8] {
     }
 }
 
-/// Whether RAM keeps each expert at its own size: asked for (KEYHOLE_RAM_ROOMS=1, `asked`), of a file of K-quants
+/// Whether RAM keeps each expert at its own size: asked for (`Experts::rooms`; of a Qwen4 file KEYHOLE_RAM_ROOMS=1), of a file of K-quants
 /// with a packing under 4 bits (one the fixed weights have no product in, kquants::Kq::DENSE) whose layers' experts
 /// take `each` bytes, not all the same. Such a file's layers differ by half their bytes (ISTA-DASLab's GSQ-RCO
 /// Q3_K: 0.95 to 1.80 MB an expert), and slots of the largest's size take 1.53 times its experts' bytes. It is for a
@@ -387,16 +462,27 @@ fn held(each: &[usize], experts: usize, slot: usize, bytes: usize) -> usize {
     count + left / slot
 }
 
+/// How many experts RAM of `bytes` holds at the most, the smallest of `experts` a layer: the slots of a store that holds as many as fit
+/// (`Rooms::Filled`).
+fn smallest(each: &[usize], experts: usize, bytes: usize) -> usize {
+    let mut sizes = each.to_vec();
+    sizes.sort_unstable();
+    let mut left = bytes;
+    sizes.into_iter().map(|size| {
+        let fit = (left / size).min(experts);
+        left -= fit * size;
+        fit
+    }).sum()
+}
+
 /// The refusal of a model whose expert matrix `name` is of ggml type `typ`, which the store does not compute.
 fn other_experts(path: &Path, name: &str, typ: u32, why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("{}: {name} is {}: {why}", path.display(), gguf::type_name(typ)))
 }
 
-impl Store {
-    /// Opens a GGUF of qwen4exp (any of its files if it is split) and sets aside `ram_bytes` of
-    /// RAM for experts: as stored, or with `small` (a table of levels from `python lab/qwen4_lossy.py
-    /// table`) in the 3-bit form.
-    pub fn open(path: &Path, ram_bytes: usize, small: Option<&Path>) -> io::Result<Store> {
+impl Experts {
+    /// The experts of a GGUF of qwen4exp (any of its files if it is split), by its header alone.
+    pub fn of_qwen4(path: &Path) -> io::Result<Experts> {
         let g = crate::sources::read_model(path)?; // a split's file that holds only the n-gram table may be missing, with --ple
         // What the file holds of its experts is checked here, before any RAM is taken: a file that falls short is an error
         // that names it and what it lacks.
@@ -414,20 +500,17 @@ impl Store {
         // Layer 0's gate says what every expert matrix is; the others must agree. Of K-quants, each
         // layer's gate and up are of one packing and its down of its own.
         let first = tensor(0, "gate", "weight")?;
-        let kinds: Vec<[Kq; 3]> = match Kq::of(first.typ) {
+        let kinds: Vec<[Kq; 3]> = match Kq::read(first.typ) {
             None => vec![],
             Some(_) => (0..layers).flat_map(|l| PARTS.map(|part| (l, part))).map(|(l, part)| {
                 let t = tensor(l, part, "weight")?;
-                Kq::of(t.typ).ok_or_else(|| other_experts(path, &format!("blk.{l}.ffn_{part}_exps.weight"), t.typ, "layer 0's gate is a K-quant, an IQ packing or Q2_0, and the engine reads every expert matrix in one of them then"))
+                Kq::read(t.typ).ok_or_else(|| other_experts(path, &format!("blk.{l}.ffn_{part}_exps.weight"), t.typ, "layer 0's gate is a K-quant, an IQ packing or Q2_0, and the engine reads every expert matrix in one of them then"))
             }).collect::<io::Result<Vec<Kq>>>()?.chunks_exact(3).map(|k| [k[0], k[1], k[2]]).collect(),
         };
         let format = match kinds.is_empty() {
             true => Format::of(first.typ).ok_or_else(|| other_experts(path, "blk.0.ffn_gate_exps.weight", first.typ, "the engine computes experts in Q8_0, IQ4_NL, Q2_0, the K-quants Q2_K to Q6_K and the IQ packings IQ1_S to IQ4_XS"))?,
             false => Format::Iq4nl, // not used: `kinds` says what each matrix is
         };
-        if small.is_some() && (format == Format::Q8 || !kinds.is_empty()) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "--small-ram keeps 4-bit experts in 3 bits; this file's experts are Q8_0 or K-quants"));
-        }
         let [cols, ff, experts] = first.dims[..] else { return Err(bad(format!("blk.0.ffn_gate_exps.weight is {:?}, where the experts' tensors are a width by a hidden size by the experts", first.dims))) };
         let (cols, ff, experts) = (cols as usize, ff as usize, experts as usize);
         let block = if kinds.is_empty() { 32 } else { 256 };
@@ -437,7 +520,7 @@ impl Store {
         if let Some(l) = kinds.iter().position(|k| k[0] != k[1]) {
             return Err(bad(format!("layer {l}'s experts' gate is {} and its up {}, where the engine reads both in one packing", kinds[l][0].name(), kinds[l][1].name())));
         }
-        let mut offsets = [vec![], vec![], vec![]];
+        let mut places = vec![[None; 3]; layers];
         for (p, part) in PARTS.iter().enumerate() {
             let dims = if *part == "down" { [ff, cols, experts] } else { [cols, ff, experts] };
             for l in 0..layers {
@@ -445,13 +528,51 @@ impl Store {
                 if !((t.typ == first.typ || !kinds.is_empty()) && t.dims == dims.map(|d| d as u64) && t.file == first.file) {
                     return Err(bad(format!("blk.{l}.ffn_{part}_exps.weight is {} {:?} in {}, where layer 0's gate is {} {:?} in {}", gguf::type_name(t.typ), t.dims, t.file.display(), gguf::type_name(first.typ), first.dims, first.file.display())));
                 }
-                offsets[p].push(t.offset);
+                let packing = kinds.get(l).map_or(Packing::Plain(format), |k| Packing::Kq(k[p]));
+                places[l][p] = Some(Place { packing, file: 0, offset: t.offset });
             }
         }
         let act = match g.strings.get("general.architecture").map(String::as_str) {
             Some("qwen4exp") => Act::Silu,
             other => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {}", path.display(), crate::server::not_served(other)))),
         };
+        let rooms = if std::env::var("KEYHOLE_RAM_ROOMS").as_deref() == Ok("1") { Rooms::Own } else { Rooms::Largest };
+        Ok(Experts { experts, per_token: used, cols, ff, act: Some(act), rooms, files: vec![first.file.clone()], places })
+    }
+}
+
+impl Store {
+    /// Opens a GGUF of qwen4exp (any of its files if it is split) and sets aside `ram_bytes` of
+    /// RAM for experts: as stored, or with `small` (a table of levels from `python lab/qwen4_lossy.py
+    /// table`) in the 3-bit form.
+    pub fn open(path: &Path, ram_bytes: usize, small: Option<&Path>) -> io::Result<Store> {
+        Store::open_as(Experts::of_qwen4(path)?, ram_bytes, small)
+    }
+
+    /// `open` for the experts of any model: `what` says what they are and where they lie. `small` as in `open`, for
+    /// experts of a gate, up and down in IQ4_NL.
+    pub fn open_as(what: Experts, ram_bytes: usize, small: Option<&Path>) -> io::Result<Store> {
+        let Experts { experts, per_token: used, cols, ff, act, rooms: asked_rooms, files, places } = what;
+        let layers = places.len();
+        let parts = if places.iter().all(|l| l[0].is_none()) { 1..3 } else { 0..3 };
+        assert!(layers > 0 && places.iter().all(|l| parts.clone().all(|p| l[p].is_some_and(|place| place.file < files.len()))), "a layer's experts lack a matrix, or its file");
+        // By layer the packing of gate, up and down: up's for a gate there is none of.
+        let packings: Vec<[Packing; 3]> = places.iter().map(|l| [l[0].or(l[1]), l[1], l[2]].map(|place| place.unwrap().packing)).collect();
+        let (format, kinds): (Format, Vec<[Kq; 3]>) = match packings[0][1] {
+            Packing::Plain(format) => {
+                assert!(parts.start == 0 && packings.iter().flatten().all(|&p| p == Packing::Plain(format)), "experts in IQ4_NL or Q8_0 are a gate, an up and a down, every one in the same");
+                (format, vec![])
+            }
+            // The format is not used: `kinds` says what each matrix is.
+            Packing::Kq(_) => (Format::Iq4nl, packings.iter().map(|l| l.map(|p| if let Packing::Kq(kq) = p { kq } else { panic!("experts in K-quants and others in {p:?}") })).collect()),
+        };
+        if small.is_some() && (format == Format::Q8 || !kinds.is_empty()) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "--small-ram keeps 4-bit experts in 3 bits; this file's experts are Q8_0 or K-quants"));
+        }
+        let block = if kinds.is_empty() { 32 } else { 256 };
+        if cols % block != 0 || ff % block != 0 || used > experts {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {experts} experts a layer of {cols} by {ff}, {used} of them a token, where the engine computes sizes in multiples of {block}", files[0].display())));
+        }
         // The table: u32 layers, then per layer and matrix (gate, up, down) the level of each of the 16 codes, f32.
         let levels: Vec<Levels> = match small {
             None => vec![],
@@ -465,9 +586,10 @@ impl Store {
                 floats.chunks_exact(16).map(Levels::new).collect()
             }
         };
-        // ff rows of cols, or cols rows of ff: the same bytes. Of K-quants each layer's own.
-        let sizes: Vec<[usize; 3]> = kinds.iter().map(|k| [ff * k[0].row_bytes(cols), ff * k[1].row_bytes(cols), cols * k[2].row_bytes(ff)]).collect();
-        let stored = sizes.first().map_or_else(|| ff * format.row_bytes(cols), |s| s[0]);
+        // ff rows of cols, or cols rows of ff: the same bytes. Of K-quants each layer's own; no bytes for no gate.
+        let gates = if parts.start == 0 { ff } else { 0 };
+        let sizes: Vec<[usize; 3]> = kinds.iter().map(|k| [gates * k[0].row_bytes(cols), ff * k[1].row_bytes(cols), cols * k[2].row_bytes(ff)]).collect();
+        let stored = sizes.first().map_or_else(|| ff * format.row_bytes(cols), |s| s[parts.start]);
         let (matrix, region) = match levels.is_empty() {
             true => (stored, room_of(stored)),
             false => (ff * format.row3_bytes(cols), (ff * format.row3_bytes(cols)).div_ceil(PAGE) * PAGE), // written here, from the first byte
@@ -480,7 +602,8 @@ impl Store {
         // A file with a packing under 4 bits whose layers' experts differ in size: RAM keeps each expert at its own
         // size (`own_rooms`), and holds as many as fit it whichever they are (`held`).
         let each: Vec<usize> = sizes.iter().map(|s| s.iter().map(|&bytes| room_of(bytes)).sum()).collect();
-        let own = own_rooms(&kinds, &each, std::env::var("KEYHOLE_RAM_ROOMS").as_deref() == Ok("1"));
+        let own = own_rooms(&kinds, &each, asked_rooms != Rooms::Largest);
+        let filled = own && asked_rooms == Rooms::Filled;
         let holds = |bytes: usize| if own { held(&each, experts, slot_bytes, bytes) } else { bytes / slot_bytes };
         // The room: `ram_bytes`, locked. Locking needs the working set raised first, and Windows refuses while the
         // memory is not there. That was seen in 2 of 6 loads of a release check and in 3 of 36 real
@@ -536,7 +659,7 @@ impl Store {
         }
         if !locked && bytes != ram_bytes {
             release(ram);
-            (ram, slots, _) = room(ram_bytes)?;
+            (ram, slots, size) = room(ram_bytes)?;
         } else if locked && (bytes != ram_bytes || asked.elapsed().as_secs_f64() > 1.0) {
             // Said only when the load was not the usual one: counts and seconds, as everything this engine prints.
             println!("  RAM: {:.1} GB locked of the {:.1} asked for, after {:.1} s of asking: the PC had no more free at first", size as f64 / 1e9, ram_bytes as f64 / 1e9, asked.elapsed().as_secs_f64());
@@ -547,6 +670,9 @@ impl Store {
         // by the thread that reads it (`carry_out`) or before its copy from VRAM (`copy_kq`).
         if own {
             release(ram);
+            if filled {
+                slots = smallest(&each, experts, size);
+            }
             // Safety: a fresh reservation that this Store owns until it is dropped.
             ram = unsafe { VirtualAlloc(std::ptr::null_mut(), slots * slot_bytes, 0x2000, 4) };
             if ram.is_null() {
@@ -559,11 +685,13 @@ impl Store {
             _ => None,
         };
         let t0 = Instant::now();
-        let file_bytes = std::fs::metadata(&first.file)?.len();
+        let file_bytes = files.iter().map(|file| Ok(std::fs::metadata(file)?.len())).sum::<io::Result<u64>>()?;
         Ok(Store {
-            readers: Readers::new(&first.file, mix.as_ref().map(|m| m.path.as_path()), format, t0)?,
-            small: open_unbuffered(&first.file)?,
-            offsets,
+            readers: Readers::new(&files, mix.as_ref().map(|m| m.path.as_path()), format, t0)?,
+            small: open_unbuffered(&files[0])?,
+            offsets: [0, 1, 2].map(|p| places.iter().map(|l| l[p].map_or(0, |place| place.offset)).collect()),
+            files: places.iter().map(|l| l.map(|place| place.map_or(0, |place| place.file))).collect(),
+            parts,
             layers,
             experts,
             per_token: used,
@@ -577,6 +705,10 @@ impl Store {
             sizes,
             regions,
             rooms: if own { vec![[0; 3]; slots] } else { vec![] },
+            budget: if filled { size } else { 0 },
+            taken: 0,
+            lent_bytes: 0,
+            lent_from: 0,
             levels,
             mix,
             ram,
@@ -589,6 +721,9 @@ impl Store {
             ahead: vec![false; slots],
             behind: false,
             pinned: vec![false; slots],
+            lent: vec![],
+            came: vec![0; slots],
+            formed: vec![false; slots],
             now: 0,
             worth: None,
             quiet: false,
@@ -647,8 +782,8 @@ impl Store {
         self.gpu_reads.truncate(slots);
     }
 
-    /// Says what the drive gave the load, once the load's reads are done: the GB its matrices took of the file that
-    /// holds the experts, and the rate while at least one read was in a thread's hands (`Drive`). Numbers only, in
+    /// Says what the drive gave the load, once the load's reads are done: the GB its matrices took of the files that
+    /// hold the experts, and the rate while at least one read was in a thread's hands (`Drive`). Numbers only, in
     /// every load's output; the app's look at this PC (chat/checks.mjs) reads them, as a file that has come to read
     /// slowly as it aged makes the engine slow (results/placement.md, "The file written anew").
     pub fn loaded(&self) {
@@ -658,24 +793,30 @@ impl Store {
         println!("  the drive: {gb:.2} GB read from the model's file of {:.2} GB in {busy:.2} s of reading: {rate:.2} GB/s", self.file_bytes as f64 / 1e9);
     }
 
-    /// Bytes an expert takes in VRAM: three matrices, the bytes they take in the file. Of K-quants
+    /// Where the matrices of an expert of layer `l` are in VRAM, of a file of K-quants.
+    fn layout(&self, l: usize) -> Layout {
+        let kinds @ [_, up, down] = self.kinds[l];
+        if self.parts.start == 0 { Layout::new(self.cols, self.ff, kinds) } else { Layout::two(self.cols, self.ff, [up, down]) }
+    }
+
+    /// Bytes an expert takes in VRAM: its matrices, the bytes they take in the file. Of K-quants
     /// the largest expert of any layer's as VRAM lays it out (kquant_kernels::Layout), which a slot
     /// of VRAM holds: the file's bytes too, but for a matrix in Q3_K or IQ3_S, which takes 112 bytes
     /// a block there for the file's 110.
     pub fn expert_bytes(&self) -> usize {
         match self.kinds.is_empty() {
             true => 3 * self.stored,
-            false => self.kinds.iter().map(|&kinds| crate::kquant_kernels::Layout::new(self.cols, self.ff, kinds).bytes()).max().unwrap_or(0),
+            false => (0..self.layers).map(|l| self.layout(l).bytes()).max().unwrap_or(0),
         }
     }
 
     /// Bytes of one matrix in the file, in RAM and in VRAM (split). Of K-quants, which differ by
-    /// matrix and layer, a gate's: `layer_bytes` gives each.
+    /// matrix and layer, the first layer's first: `layer_bytes` gives each.
     pub fn matrix_bytes(&self) -> usize {
         self.stored
     }
 
-    /// Bytes of matrix `part` (0 gate, 1 up, 2 down) of an expert of layer `l` in the file.
+    /// Bytes of matrix `part` (0 gate, 1 up, 2 down) of an expert of layer `l` in the file; 0 for a gate there is none of.
     pub fn layer_bytes(&self, l: usize, part: usize) -> usize {
         self.sizes.get(l).map_or(self.stored, |s| s[part])
     }
@@ -704,7 +845,26 @@ impl Store {
         Holder { ram: self.ram as usize, all: self.slots * self.slot_bytes(), locked: self.locked }
     }
 
-    /// Bytes a slot takes in RAM: its three matrices' regions.
+    /// Bytes that an expert of layer `l` takes of RAM: its own pages where slots keep no more, else a slot's.
+    fn room(&self, l: usize) -> usize {
+        if self.rooms.is_empty() { self.slot_bytes() } else { self.sizes[l].iter().map(|&bytes| room_of(bytes)).sum() }
+    }
+
+    /// Experts that RAM has room for: its slots, or where an expert takes its own bytes as many as fit of the size they have in the mean.
+    pub fn holds_about(&self) -> usize {
+        if self.budget == 0 { self.slots } else { (self.budget / ((0..self.layers).map(|l| self.room(l)).sum::<usize>() / self.layers)).min(self.slots) }
+    }
+
+    /// How many of these experts, from the last backwards, RAM has room for together.
+    pub fn last_that_fit(&self, ids: &[u32]) -> usize {
+        if self.budget == 0 {
+            return ids.len().min(self.slots);
+        }
+        let mut left = self.budget;
+        ids.iter().rev().map_while(|&id| left.checked_sub(self.room(id as usize / self.experts)).map(|rest| left = rest)).count().min(self.slots)
+    }
+
+    /// Bytes a slot takes in RAM: its matrices' regions.
     pub fn slot_bytes(&self) -> usize {
         self.regions.iter().sum::<usize>()
     }
@@ -741,18 +901,19 @@ impl Store {
 
     /// The read of matrix `part` of `id` from the file, to `to`, for slot `slot`.
     fn read_of(&self, id: u32, part: usize, to: usize, slot: u32, form: Form) -> Read {
-        let (at, stored) = (self.offset(id, part), self.layer_bytes(id as usize / self.experts, part));
+        let l = id as usize / self.experts;
+        let (at, stored) = (self.offset(id, part), self.layer_bytes(l, part));
         let skew = (at % PAGE as u64) as usize;
         let other = self.mix.as_ref().filter(|m| m.take[id as usize]).map(|m| {
             let at = m.offsets[part][id as usize / self.experts] + (id as usize % self.experts * m.stored) as u64;
             let skew = (at % PAGE as u64) as usize;
             (at - skew as u64, (skew + m.stored).div_ceil(PAGE) * PAGE, skew, skew + m.stored)
         });
-        Read { offset: at - skew as u64, len: (skew + stored).div_ceil(PAGE) * PAGE, skew, need: skew + stored, to, slot, form, queued: ns(self.t0), kind: 0, other, hold: !self.rooms.is_empty() && self.locked }
+        Read { file: self.files[l][part], offset: at - skew as u64, len: (skew + stored).div_ceil(PAGE) * PAGE, skew, need: skew + stored, to, slot, part, form, queued: ns(self.t0), kind: 0, other, hold: !self.rooms.is_empty() && self.locked }
     }
 
-    /// `out.len()` bytes of the model file that holds the experts at `offset`, read unbuffered
-    /// (see the top of this file).
+    /// `out.len()` bytes at `offset` of the model file that holds the experts, the first of them if
+    /// there are more, read unbuffered (see the top of this file).
     pub fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
         let skew = (offset % PAGE as u64) as usize;
         let mut pages: Vec<Page> = (0..(skew + out.len()).div_ceil(PAGE)).map(|_| Page([0; PAGE])).collect();

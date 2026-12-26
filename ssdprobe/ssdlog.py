@@ -101,7 +101,15 @@ def ms(v):
     return "none" if len(v) == 0 else f"{1e3 * v.mean():.2f} (median {1e3 * v[len(v) // 2]:.2f}, 90th {1e3 * v[len(v) * 9 // 10]:.2f})"
 
 
-def written(q, s, e, r, b, waits, kind, marks):
+def reads_of_an_expert(slot):
+    """3, or 2 where the experts have no gate: every expert that comes into a slot is that many reads into it. An engine
+    that was stopped may have ended in the middle of some."""
+    counts = np.bincount(slot)
+    counts = counts[counts > 0]
+    return 3 if len(counts) == 0 or (counts % 3 == 0).mean() >= (counts % 2 == 0).mean() else 2
+
+
+def written(q, s, e, r, b, waits, kind, slot, marks):
     """The tokens written one at a time: a position whose end is more than 10 ms from the next one's and the last one's
     (a batch's positions end together, but for the first, after which the batch's records are written: a few ms)."""
     n, gap = len(marks), np.diff(marks)
@@ -111,7 +119,7 @@ def written(q, s, e, r, b, waits, kind, marks):
         lone[1:-1] &= gap[1:] > 1e-2
     if not lone.any():
         return
-    began, ended = waits[:, 0], waits[:, 1]
+    began, ended, per = waits[:, 0], waits[:, 1], reads_of_an_expert(slot)
 
     def at(t):  # the written token a time is in, or -1: a token is from the position's end before it to its own
         j = np.minimum(np.searchsorted(marks, t, "left"), n - 1)
@@ -149,8 +157,8 @@ def written(q, s, e, r, b, waits, kind, marks):
     print(f"written one at a time: {tokens} tokens, {1e3 * span / tokens:.2f} ms a token; the drive busy {100 * busy / span:.0f}% of that, at {b[rw].sum() / busy / 1e9:.2f} GB/s; "
           f"reads in flight, share of the time: " + ", ".join(f"{label} {100 * v / span:.0f}%" for label, v in zip(("none", "1-2", "3-5", "6-8"), shares)))
     front, hurried, late = rw & (kind & FRONT > 0), rw & (kind & HURRIED > 0), rw & (kind & (FRONT | HURRIED | WAITED) == WAITED)
-    print(f"  experts a token: {front.sum() / 3 / tokens:.2f} asked for now, {(rw & (kind & FRONT == 0)).sum() / 3 / tokens:.1f} read ahead "
-          f"({hurried.sum() / 3 / tokens:.2f} of them moved to the front when a token waited for them, {late.sum() / 3 / tokens:.2f} waited for in a thread's hands); {b[rw].sum() / tokens / 1e6:.0f} MB a token")
+    print(f"  experts a token: {front.sum() / per / tokens:.2f} asked for now, {(rw & (kind & FRONT == 0)).sum() / per / tokens:.1f} read ahead "
+          f"({hurried.sum() / per / tokens:.2f} of them moved to the front when a token waited for them, {late.sum() / per / tokens:.2f} waited for in a thread's hands); {b[rw].sum() / tokens / 1e6:.0f} MB a token")
     print(f"  waits a token: {w.sum() / tokens:.2f}, {1e3 * (ended - began)[w].sum() / tokens:.2f} ms; each for {waits[w, 2].mean():.2f} experts")
     for label, sel in (("for an expert asked for now", w & asked), ("for experts on their way only", w & ~asked)):
         if sel.any():
@@ -176,13 +184,13 @@ def written(q, s, e, r, b, waits, kind, marks):
         wi, ri = w & mine[np.maximum(wt, 0)], rw & mine[np.maximum(rt, 0)]
         each = lambda sel: f"{sel.sum() / count:.2f}, {1e3 * (ended - began)[sel].mean() if sel.any() else 0:.2f}"
         print(f"    {i + 1}: {count}; {1e3 * seconds / count:.2f}; {each(wi & asked)}; {each(wi & ~asked)}; {1e3 * (ended - began)[wi].sum() / count:.2f}; "
-              f"{(ri & (kind & FRONT == 0)).sum() / 3 / count:.1f}; {100 * drive((theirs >= 0) & mine[np.maximum(theirs, 0)])[0] / seconds:.0f}%")
+              f"{(ri & (kind & FRONT == 0)).sum() / per / count:.1f}; {100 * drive((theirs >= 0) & mine[np.maximum(theirs, 0)])[0] / seconds:.0f}%")
 
 
 def main():
     q, s, e, r, called, b, waits, kind, slot, marks = load(sys.argv[1])
     if kind is not None:
-        written(q, s, e, r, b, waits, kind, marks)
+        written(q, s, e, r, b, waits, kind, slot, marks)
     if "--at" in sys.argv:
         cuts = [float(v) for v in sys.argv[sys.argv.index("--at") + 1:]]
     else:

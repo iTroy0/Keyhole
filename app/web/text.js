@@ -2,38 +2,73 @@
 // DOM nodes. No text of the model's is ever given to the browser as HTML, so nothing the model writes can
 // become a script or a form. These functions touch no document: the host's self-check runs them in Node.
 
-/** A line's inline marks: `code`, **bold**, *italic*, [text](address) and a bare address. Gives strings and
- *  { t: "code" | "b" | "i" | "a", ... }. Only http and https addresses become links. */
+/** Whether what stands between a formula's marks is one, and not words, amounts of money or a pattern: it has a command, something
+ *  raised, lowered or equal, or no word of three letters. */
+const isFormula = s => /[\p{L}\d\\]/u.test(s) && (/\\[A-Za-z]|[\^_=]/.test(s) || !/\p{L}{3}/u.test(s));
+
+/** A line's inline marks: `code`, a formula (\(..\), \[..\], $..$ or $$..$$), **bold**, *italic*, [text](address) and a bare address.
+ *  Gives strings and { t: "code" | "math" | "b" | "i" | "a", ... }. Only http and https addresses become links. A dollar begins a formula where no
+ *  space follows it, and ends one where none stands before it and no digit behind it: "$5 and $10" are amounts. */
 export function inline(text) {
     const out = [], say = s => (typeof out.at(-1) === "string" ? (out[out.length - 1] += s) : out.push(s));
-    const marks = /(`+)([^]*?)\1|\*\*(?=\S)([^]*?\S)\*\*|(?<![\w*])\*(?=[^\s*])([^*]*?[^\s*])\*(?!\w)|(?<![\w_])_(?=[^\s_])([^_]*?[^\s_])_(?!\w)|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>"')\]]+)|\\([\\`*_[\]#>~-])/g;
+    const marks = /(`+)([^]*?)\1|(\\\(|\\\[|\$\$|(?<![\\$\w])\$(?=[^\s$]))|\*\*(?=\S)([^]*?\S)\*\*|(?<![\w*])\*(?=[^\s*])([^*]*?[^\s*])\*(?!\w)|(?<![\w_])_(?=[^\s_])([^_]*?[^\s_])_(?!\w)|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>"')\]]+)|\\([\\`*_[\]#>~$-])/g;
     let at = 0;
     for (let m; (m = marks.exec(text)); at = marks.lastIndex) {
         if (m.index > at) say(text.slice(at, m.index));
         if (m[1]) out.push({ t: "code", text: m[2].replace(/^ (.*) $/s, "$1") });
-        else if (m[3] !== undefined) out.push({ t: "b", inl: inline(m[3]) });
-        else if (m[4] !== undefined || m[5] !== undefined) out.push({ t: "i", inl: inline(m[4] ?? m[5]) });
-        else if (m[6] !== undefined) /^https?:\/\//i.test(m[7]) ? out.push({ t: "a", href: m[7], inl: inline(m[6]) }) : say(m[0]);
-        else if (m[8]) {
-            const href = m[8].replace(/[.,;:!?]+$/, ""); // a sentence's end is not the address's
+        else if (m[3]) {
+            const [, tex, end] = ENDS[m[3]].exec(text.slice(marks.lastIndex)) ?? [];
+            if (tex && isFormula(tex)) {
+                out.push({ t: "math", tex, written: m[3] + tex + end, ...((m[3] === "\\[" || m[3] === "$$") && { own: true }) });
+                marks.lastIndex += tex.length + end.length;
+            } else say(m[3] === "\\[" ? "[" : m[3]);
+        } else if (m[4] !== undefined) out.push({ t: "b", inl: inline(m[4]) });
+        else if (m[5] !== undefined || m[6] !== undefined) out.push({ t: "i", inl: inline(m[5] ?? m[6]) });
+        else if (m[7] !== undefined) /^https?:\/\//i.test(m[8]) ? out.push({ t: "a", href: m[8], inl: inline(m[7]) }) : say(m[0]);
+        else if (m[9]) {
+            const href = m[9].replace(/[.,;:!?]+$/, ""); // a sentence's end is not the address's
             out.push({ t: "a", href, inl: [href] });
-            marks.lastIndex -= m[8].length - href.length;
-        } else say(m[9]);
+            marks.lastIndex -= m[9].length - href.length;
+        } else say(m[10]);
     }
     if (at < text.length) say(text.slice(at));
     return out;
 }
 
+// What closes a formula by what opened it: the formula, then the closing mark.
+const ENDS = { "\\(": /^([^]+?)(\\\))/, "\\[": /^([^]+?)(\\\])/, "$$": /^((?:\\[^]|[^\\$])+)(\$\$)/, "$": /^((?:\\[^]|[^\\$\n])*?(?:\\[^\s]|[^\s\\$]))(\$)(?![\d$])/ };
+// Where a formula with lines of its own begins, and how many lines it has at most.
+const DISPLAY = /^ {0,3}(\$\$|\\\[|\\begin\{((?:equation|align|gather|multline|eqnarray|alignat|flalign)\*?)\})/, LONGEST = 80;
+
+/** The formula that begins in line `i` and has its lines to itself: [its block, the line behind it]. Null where it has not: it stands in
+ *  a sentence, is no formula, or never ends. One not closed yet at the text's end (a reply still being written) is shown as it is written. */
+function displayed(lines, i, [, open, name]) {
+    const close = open === "$$" ? "$$" : open === "\\[" ? "\\]" : `\\end{${name}}`, body = [];
+    for (let j = i; j < lines.length && j < i + LONGEST; j++) {
+        const line = j > i ? lines[j] : lines[i].trimStart().slice(open.length), end = line.indexOf(close);
+        if (end < 0) { body.push(line); continue; }
+        const behind = line.slice(end + close.length).trim(), tex = [...body, line.slice(0, end)].filter(l => l.trim()).join("\n");
+        if (behind.length > 1 || /[^.,;:]/.test(behind) || !isFormula(tex)) return null;
+        const written = [...lines.slice(i, j), lines[j]].join("\n");
+        return [{ t: "math", tex: (name ? open + tex + close : tex) + behind, written }, j + 1];
+    }
+    return i + body.length === lines.length && body.slice(1).every(l => l.trim()) ? [{ t: "math", written: lines.slice(i).join("\n"), open: true }, lines.length] : null;
+}
+
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/, ITEM = /^( *)([-*+]|\d{1,9}[.)])( +|$)/, RULE = /^ {0,3}([-*_])( *\1){2,} *$/;
 const cells = line => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(cell => inline(cell.trim().replaceAll("\\|", "|")));
 
-/** Markdown as blocks: { t: "p" | "h" | "code" | "ul" | "ol" | "quote" | "table" | "hr", ... }. A fence that has
+/** Markdown as blocks: { t: "p" | "h" | "code" | "math" | "ul" | "ol" | "quote" | "table" | "hr", ... }. A fence that has
  *  not been closed yet (a reply still being written) is code to the end. */
 export function parse(text) {
     const lines = text.replaceAll("\r", "").split("\n"), blocks = [];
     for (let i = 0; i < lines.length;) {
-        const line = lines[i], fence = FENCE.exec(line), item = ITEM.exec(line);
+        const line = lines[i], fence = FENCE.exec(line), item = ITEM.exec(line), begun = DISPLAY.exec(line), shown = begun && displayed(lines, i, begun);
         if (!line.trim()) i++;
+        else if (shown) {
+            blocks.push(shown[0]);
+            i = shown[1];
+        }
         else if (fence) {
             const body = [];
             for (i++; i < lines.length && !new RegExp(`^ {0,3}${fence[1][0]}{${fence[1].length},}\\s*$`).test(lines[i]); i++) body.push(lines[i]);
@@ -65,7 +100,7 @@ export function parse(text) {
             blocks.push(table);
         } else {
             const body = [];
-            for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !/^ {0,3}(#{1,6}\s|>)/.test(lines[i]) && !RULE.test(lines[i]) && !(ITEM.test(lines[i]) && body.length && /^ {0,3}([-*+]|1[.)]) /.test(lines[i])); i++) body.push(lines[i].trim());
+            for (; i < lines.length && lines[i].trim() && !FENCE.test(lines[i]) && !(body.length && DISPLAY.test(lines[i])) && !/^ {0,3}(#{1,6}\s|>)/.test(lines[i]) && !RULE.test(lines[i]) && !(ITEM.test(lines[i]) && body.length && /^ {0,3}([-*+]|1[.)]) /.test(lines[i])); i++) body.push(lines[i].trim());
             blocks.push({ t: "p", inl: inline(body.join("\n")) });
         }
     }

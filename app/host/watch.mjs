@@ -9,6 +9,9 @@ import { fold, slash } from "../common.mjs";
 
 const QUIET = 150, MOST = 1000;
 const SKIP = /(^|\/)(\.git|node_modules|target|__pycache__|\.venv|dist|\.next)(\/|$)/i;
+/** The name a file is written under for a moment before it takes its own (tools/files.mjs, `atomic`): no change of the
+ *  person's folder, and the pane said that it was what had changed. */
+const MOMENT = /(^|\/)\.[^/]+\.\d+\.[0-9a-z]+\.tmp$/;
 
 /** The watch of the host's state `h` (start.mjs), told to the page through `tell`: a `changed` event with the files that
  *  changed (their paths in the folder; at most 200, `many` when there were more) and when. */
@@ -24,7 +27,7 @@ export function watcher(h, tell) {
     const heard = (kind, name) => {
         if (!name) return;
         const rel = slash(String(name));
-        if (SKIP.test(rel)) return;
+        if (SKIP.test(rel) || MOMENT.test(rel)) return;
         if (held.size < 200) held.add(rel); else many = true;
         const now = Date.now();
         first ||= now;

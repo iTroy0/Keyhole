@@ -1,5 +1,5 @@
 //! A conversation with tools, as the server reads it from a request of either API and the chat format
-//! (qwen.rs) renders it; and what the model writes, as the reader of its reply (`qwen::Reader`) gives it out.
+//! (qwen.rs, mistral.rs) renders it; and what the model writes, as the reader of its reply (`format.rs`, `Reader`) gives it out.
 //!
 //! The messages here are the conversation itself, not any API's shape of it: `request.rs` makes them from an
 //! OpenAI chat-completions request, `messages/convert.rs` from a request of Anthropic's Messages API.

@@ -39,11 +39,14 @@ replies are used: code after a 1,354-token code prompt, and prose after a 46-tok
 | `qwen4-35b` | the same | never waiting, with the head | yes |
 | `qwen4-35b-unc` | Qwen4-35B-A3B-Uncensored, its experts in IQ4_NL, made on this PC | exact, with the stock model's head | yes |
 | `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head; the 121 tensors the file holds in BF16 where the engine computes Q8_0 (four of its mixers' products) load repacked in Q8_0, and the load says so; its BF16 `ssm_beta_alpha` is computed in BF16 | yes |
+| `qwen4-35b-unc-iq4xs`, `-unc-q4km`, `-unc-q5km`, `-unc-iq3s`, `-unc-iq2xs`, `-unc-iq2xxs` | Qwen4-35B-A3B-Uncensored, AtomicChat's AD files | exact, with the stock model's head, as `qwen4-35b-iq4xs`, `-q4km` and `-q5km` | yes |
 | `qwen4-35b-swift`, `-swift-q4km`, `-swift-q4kxl`, `-swift-q5km`, `-swift-q5kxl`, `-swift-q6kxl` | Swift-Qwen4-35B-A3B, ukisai's fine-tune, its files in unsloth's recipes (IQ4_XS, Q4_K_M, ...) | exact, with the stock model's head, as `qwen4-35b-iq4xs`, `-q4km`, ... | yes |
 | `qwen4-35b-swift-exact` | Swift-Qwen4-35B-A3B, its 8-bit file | exact, with the stock model's head, as `qwen4-35b-exact` | yes |
 | `qwen` (what the scripts start with no word) | Qwen3.8-Flash-Next, the 4-bit file | never waiting, with the head where its file is | yes |
 | `qwen-exact` | the same | exact, with the head where its file is | yes |
 | `qwen-q8` (experimental) | Qwen3.8-Flash-Next, the 8-bit file | exact, without the head | yes, among the experimental files |
+| `nemochonk-q4kxl` | NemoChonk-Nano-95B-A7B, a preview by Mistral AI and NVIDIA, unsloth's UD-Q4_K_XL file | exact, the one mode it has; with the head where its file is given (`--head`) | yes |
+| `nemochonk-gsq-iq3xxs`, `-gsq-iq3s`, `-gsq-iq2s`, `-gsq-iq2xs`, `-gsq-iq2xxs` | the same model, ISTA-DASLab's GSQ-RCO files of 28 to 40 GB | exact, as `nemochonk-q4kxl`, with the same head | IQ3_XXS and IQ2_XXS; the other three have not been run, and are shown and not offered |
 | `qwen-lean` (experimental) | the 4-bit file, two attention projections in 4 bits | never waiting, 16-bit keys and values | no: `chat.sh` only |
 | `qwen-fixed8` (experimental) | the 4-bit file, its always-used tensors from the 8-bit file | never waiting | no: `chat.sh` only |
 
@@ -139,6 +142,16 @@ holding some 25 experts fewer. The load lends only where the budget VRAM will ha
 then holds, and its line says the budget it found: with the head, up to a context of about 117,000 positions
 (`results/archive/reading-history.md`, "The batch's rows lent to experts"). Never waiting, the reply after a lent read was slower, or
 stood in for more of its picks, in four jobs of six.
+
+**On NemoChonk-Nano** (`nemochonk-q4kxl` and the `nemochonk-gsq-` words) exact is the only mode: every token waits for the experts it picked, and there is
+no switch that stands in for one. Its exact is also stricter than the Qwen words'. Every sum has one order, whatever the
+length of the run and whichever processor computes it, so the text does not depend on which experts VRAM holds: the
+gate's 46 tokens print one hash with 4 GB of experts in VRAM and nothing moving, and with 7 GB and experts moving
+([nemochonk.md](nemochonk.md#8-what-exact-means-here)). Against the lab's 32-bit reference all 1,288 picks are the same, at a KL
+of 2.4e-12. Of 114,688 choices of experts over 4,096 tokens none differed from the reference's on an article. On a coding session 10
+differed from the reference's pass in 64-bit floats and 127 from its pass in 32; those two passes differ from each other at 127 as well
+([nemochonk.md](nemochonk.md#12-how-it-is-checked)). Its passes check up to three drafts, copied from the context or made by
+its drafting head, with the bits of a token at a time: one text and one hash of the logits with the head, without it, and with neither kind of draft.
 
 ## Never waiting (`qwen`, `qwen4-35b`)
 
@@ -245,7 +258,8 @@ to a start; `chat.sh` leaves out an adapter whose file name says Flash-Next on a
 The model thinks before it answers or calls a tool. The effort is what the model's template tells it:
 Qwen4-35B-A3B's takes low ("keep your thinking brief"), high (its default) and xhigh ("think carefully through the
 task, validate key assumptions"); medium is high there, max is xhigh. Flash-Next's takes low, medium and xhigh, high and
-max being xhigh (`engine/src/qwen/template.rs`). None of the app's five efforts turns thinking off. The models' makers
+max being xhigh (`engine/src/qwen/template.rs`). NemoChonk-Nano's takes low, high (its default) and max: medium is high there,
+xhigh is max (`engine/src/mistral/template.rs`). None of the app's five efforts turns thinking off. The models' makers
 set no cap on thinking: Qwen4-35B-A3B's card recommends thinking for coding and agentic work and allows up to 262,144
 tokens of reasoning. So the server closes the thinking only where it reaches half of the reply's room (its
 `max_tokens`, or the context left), leaving the other half to act, or where it only repeats itself; `KEYHOLE_THINK`
@@ -274,6 +288,11 @@ within what the driver's budget leaves beside its other parts (49,152 on an 8 GB
 
 **A context costs VRAM only as it fills.** A position's keys take their room from the experts in VRAM only once the
 context reaches it, so a load holds as many experts at any size ([architecture.md](architecture.md), "The context").
+
+**On NemoChonk-Nano** a position takes 23,040 bytes with its drafting head, so a full context 0.75 GB at 32,768, 1.51 at 65,536 and 3.02 at
+131,072. The load makes that room whole, and experts lie in it until the text comes: loads at 32,768, 65,536, 131,072 and 262,144 had 2,760 to 2,779 in
+VRAM on the reference PC's 16 GB card, of which 2,603, 2,385, 1,949 and 1,073 stay in a full context ([nemochonk.md](nemochonk.md#9-where-everything-lies)).
+A card must still have the whole room free at the load. Its keys are in 32 bits at every length, and 262,144 is the longest.
 
 **What a full context costs.** On Flash-Next, with the whole room taken at the load (so as many experts as a full
 context leaves) but few positions held, the short code reply was 2, 5, 11 and 21% slower at 49,152, 65,536, 98,304 and

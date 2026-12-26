@@ -319,6 +319,7 @@ fn fill(kernel: &str, kq: Kq, pairs: usize) -> String {
 
 /// Workgroups of `experts_rows` in y and z for a matrix of `rows` rows (x: the columns).
 pub fn rows_tiles(rows: usize) -> [u32; 2] {
+    assert!(rows % ROWS_A_GROUP == 0, "{rows} rows by expert: {ROWS_A_GROUP} a workgroup");
     [(rows / ROWS_A_GROUP) as u32, 1]
 }
 

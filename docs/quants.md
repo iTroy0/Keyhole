@@ -67,7 +67,7 @@ and UD-Q6_K_XL's the 8-bit file's. What each holds where the model's 8-bit file 
   more over tiles of the columns (`results/reading.md`, "The CPU's K-quant experts over their columns in tiles").
 - **The rest.** attn_qkv_gate in a K-quant is a product of its own beside ssm_beta_alpha's (Q8_0); the mixers' up
   products in Q6_K go through the three kernels the fused one stands for; the output matrix, the embedding's rows
-  (Q8_0, IQ4_NL or a K-quant), BF16's products and the n-gram rows of IQ4_NL and Q5_1 each by its type.
+  (Q8_0, IQ4_NL or a K-quant), BF16's products and the n-gram rows of IQ4_NL, Q5_1, Q5_0 and Q4_1 each by its type.
 
 ## Exact
 
@@ -167,6 +167,38 @@ RAM at its own size (`KEYHOLE_RAM_ROOMS=1`), which holds as many as fit whicheve
 in 5 GB for 2,625, the same bits. The app and `keyhole-cli` ask for it where whole slots of the start's RAM would not
 hold the experts VRAM lacks, and nowhere else, since the first read after a load is then 15 to 23% slower: GSQ-RCO
 Q3_K fits a PC of 24 GB with an 8 GB card in 14 GB of RAM that way. `chat.sh` locks 16 GB for each of these words.
+
+## MXFP4: NemoChonk-Nano's experts
+
+[NemoChonk-Nano](nemochonk.md)'s makers released its experts in MXFP4, and unsloth's UD-Q4_K_XL file holds them so: the codes are
+the makers' own, only laid out in another order. A block is 32 weights in 17 bytes, 4.25 bits a weight: an exponent byte `e`, then 32 codes of
+4 bits. Byte `j` of the 16 holds weight `j` in its low half and weight `j + 16` in its high half.
+
+```
+weight = T[code] * 2^(e - 128)        T = 0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12
+```
+
+Every weight is an exact 32-bit float. The exponent bytes of the file lie from 61 to 126; the engine takes 2 to 254 and refuses an
+expert that has another. In VRAM a matrix takes the bytes it takes in the file, all codes first and then the exponent bytes
+(`engine/src/kquant_kernels.rs`), and an expert of two matrices of 768 by 4,096 weights 3,342,336 bytes.
+
+As a decode step it is one more packing of the K-quant kernels (`engine/src/kquants.rs`, `Kq::Mxfp4`), and the store reads experts in it. The
+experts of NemoChonk-Nano go through kernels in that model's own order of sums, on the GPU `nemo_kernels/experts.rs` and on the CPU
+`lanes.rs`, with the same bits on both ([nemochonk.md](nemochonk.md#8-what-exact-means-here)). No file of Qwen4-35B-A3B in MXFP4 was
+tried.
+
+The lab's decoder of MXFP4 (`lab/nemochonk.py`) was held to ggml's: every exponent byte from 0 to 252 with every code at each of the 32 places,
+983,040 weights, none different.
+
+## NemoChonk-Nano's GSQ-RCO files
+
+ISTA-DASLab's files of the same model have its experts in IQ1_S to IQ3_S and its other large matrices in those, IQ4_XS, Q4_K, Q8_0 and BF16, each tensor by
+itself ([nemochonk.md](nemochonk.md#2-the-files)). A weight is the number that ggml's own decoder gives. In an IQ packing that is a half
+float, times a scale of at most 5 bits, times a level or an entry of a grid of at most 7: exact in a 32-bit float, in whatever order the three are multiplied. In Q4_K
+it is a product less another, rounded once.
+
+The bytes are read as for Qwen4-35B-A3B's files above, and in VRAM a matrix lies as theirs do. The sums are not the same: NemoChonk-Nano's kernels add in the one order
+that all its products have, so the packings have decode steps of their own there, on the GPU (`nemo_kernels/products.rs`) and on the CPU (`lanes/`), with one result on both.
 
 ## Not checked
 

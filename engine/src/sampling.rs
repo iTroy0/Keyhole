@@ -1,5 +1,5 @@
-//! The next token from the logits: the most likely one, or a draw with temperature, top-k and
-//! top-p from a generator of our own, so that one seed gives one conversation.
+//! The next token from the logits: the most likely one, or a draw with temperature, top-k, top-p
+//! and min-p from a generator of our own, so that one seed gives one conversation.
 
 /// The most likely token and its logit; of equal logits the last, as the fold this replaces
 /// gave it (`max_by` over the enumerated logits by `total_cmp`, one float at a time).
@@ -214,7 +214,7 @@ impl Draws {
     /// draw, `k` - 1 draws on.
     pub fn pick_logits(&self, k: usize, logits: &[f32]) -> u32 {
         let state = self.state.wrapping_add((k as u64 - 1).wrapping_mul(GAMMA));
-        Sampler { temperature: self.temperature, top_p: self.top_p, top_k: self.top_k, state }.pick(logits)
+        Sampler { temperature: self.temperature, top_p: self.top_p, top_k: self.top_k, min_p: 0.0, state }.pick(logits)
     }
 
     /// The token the `k`-th next draw (from 1) takes among `candidates` (token, logit), done as
@@ -336,10 +336,26 @@ pub fn rejected(p: &[(u32, f64)], q: &[(u32, f64)], x: u32, a: f64, r: f64) -> u
     }
 }
 
+/// The settings a reply is drawn at, as a model file gives them or a request asks for them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sampling {
+    pub temperature: f64,
+    pub top_p: f64,
+    pub top_k: Option<usize>,
+    pub min_p: f64, // 0: none
+}
+
+impl Sampling {
+    pub fn sampler(self, seed: u64) -> Sampler {
+        Sampler::new(Some(self.temperature), Some(self.top_p), self.top_k, seed).with_min_p(self.min_p)
+    }
+}
+
 pub struct Sampler {
     temperature: f64,
     top_p: f64,
     top_k: usize, // 0: no limit
+    min_p: f64,   // 0: none
     state: u64,   // splitmix64
 }
 
@@ -349,7 +365,19 @@ impl Sampler {
     /// most likely token too.
     pub fn new(temperature: Option<f64>, top_p: Option<f64>, top_k: Option<usize>, seed: u64) -> Sampler {
         let greedy = (temperature.is_none() && top_p.is_none() && top_k.is_none()) || temperature == Some(0.0);
-        Sampler { temperature: if greedy { 0.0 } else { temperature.unwrap_or(1.0) }, top_p: top_p.unwrap_or(1.0), top_k: top_k.unwrap_or(0), state: seed }
+        Sampler { temperature: if greedy { 0.0 } else { temperature.unwrap_or(1.0) }, top_p: top_p.unwrap_or(1.0), top_k: top_k.unwrap_or(0), min_p: 0.0, state: seed }
+    }
+
+    /// With min-p `p` (0: none; at most 1): before the temperature, only the tokens stay that are at least `p` times as
+    /// likely as the most likely one, those whose logit is at least the greatest + ln(`p`), as llama.cpp has it. Top-k and
+    /// top-p choose among them: top-p's share is of what stays.
+    pub fn with_min_p(self, p: f64) -> Sampler {
+        Sampler { min_p: p.min(1.0), ..self }
+    }
+
+    /// The least logit that min-p leaves in a draw where the greatest is `top`.
+    fn min_logit(&self, top: f32) -> f64 {
+        if self.min_p > 0.0 { top as f64 + self.min_p.ln() } else { f64::NEG_INFINITY }
     }
 
     /// Whether it always takes the most likely token.
@@ -364,9 +392,15 @@ impl Sampler {
     }
 
     /// What its next draws will be (`Draws`), where it draws. It takes one number a token
-    /// (`pick_and_best`), so the k-th next token is drawn with the k-th next number.
+    /// (`pick_and_best`), so the k-th next token is drawn with the k-th next number. None with a min-p,
+    /// which `Draws` has not: no draft is judged by a rule that is not the sampler's, and the GPU sends every
+    /// logit (qwen4/few.rs).
     pub fn draws(&self) -> Option<Draws> {
-        (!self.greedy()).then_some(Draws { temperature: self.temperature, top_p: self.top_p, top_k: self.top_k, state: self.state })
+        (!self.greedy() && self.min_p <= 0.0).then_some(self.ahead())
+    }
+
+    fn ahead(&self) -> Draws {
+        Draws { temperature: self.temperature, top_p: self.top_p, top_k: self.top_k, state: self.state }
     }
 
     pub fn pick(&mut self, logits: &[f32]) -> u32 {
@@ -378,15 +412,23 @@ impl Sampler {
     pub fn pick_row(&mut self, row: Row) -> (u32, u32) {
         let Some(few) = row.few else { return self.pick_and_best(row.logits) };
         let best = most_likely_of(few);
-        let Some(draws) = self.draws() else { return (best, best) };
+        if self.greedy() {
+            return (best, best);
+        }
+        let draws = self.ahead();
         self.uniform(); // the number `Draws::pick` takes
+        if self.min_p > 0.0 {
+            let least = least(self.min_logit(few.iter().map(|c| c.1).fold(f32::NEG_INFINITY, f32::max)));
+            let stay: Vec<(u32, f32)> = few.iter().copied().filter(|c| c.1 >= least).collect();
+            return (draws.pick(1, &stay).0, best);
+        }
         (draws.pick(1, few).0, best)
     }
 
     /// `pick`, and the most likely token, which it finds on the way: a caller that counts how often the
     /// draw was the most likely token need not go through the logits again (a vocabulary of 248,320).
     pub fn pick_and_best(&mut self, logits: &[f32]) -> (u32, u32) {
-        if self.temperature != 0.0 && self.top_k > 0 && one_pass() {
+        if self.temperature != 0.0 && self.top_k > 0 && self.min_p <= 0.0 && one_pass() {
             if let Some((best, top, places)) = drawn_in_one_pass(logits, self.temperature, self.top_k, 1e-4 * self.temperature) {
                 return (self.draw(logits, top, places), best);
             }
@@ -398,7 +440,7 @@ impl Sampler {
         // shortcut: tokens more than 25 temperatures below the best (weight under 1e-10) are left
         // out. That is not enough on its own: Qwen3.8-Flash-Next has 2,400 to 245,000 of its
         // 248,320 tokens within 25 of the best (results/writing.md).
-        let mut floor = top as f64 - 25.0 * self.temperature;
+        let mut floor = (top as f64 - 25.0 * self.temperature).max(self.min_logit(top));
         // With top-k only the k heaviest can be drawn, so only the tokens near the k-th largest
         // logit are weighed and sorted. A token more than 1e-4 temperatures below it weighs less
         // than each of the k at or above it however the weights round (a logit's difference from
@@ -438,6 +480,44 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Min-p on known logits: what stays is what is at least p times as likely as the best, by the logits before the
+    /// temperature, with top-k and top-p choosing among that; the same from a row's few; and nothing at temperature 0.
+    #[test]
+    fn min_p_leaves_what_is_likely_enough() {
+        // Beside the best, weights of 0.5, 0.25, 0.1, 0.01 and nearly nothing, in no order.
+        let logits: Vec<f32> = [0.1f32, 1.0, 0.01, 0.5, 1e-18, 0.25].iter().map(|w| w.ln() + 7.0).collect();
+        let few: Vec<(u32, f32)> = logits.iter().enumerate().rev().map(|(i, &l)| (i as u32, l)).collect();
+        let drawn = |t: f64, top_p: f64, top_k: Option<usize>, min_p: f64| {
+            let settings = Sampling { temperature: t, top_p, top_k, min_p };
+            let (mut whole, mut row) = (settings.sampler(3), settings.sampler(3));
+            let mut picks: Vec<u32> = (0..3000).map(|_| {
+                let pick = whole.pick_and_best(&logits);
+                assert_eq!(row.pick_row(Row { logits: &[], few: Some(&few) }), pick, "{settings:?}");
+                pick.0
+            }).collect();
+            (picks.sort(), picks.dedup());
+            picks
+        };
+        for (min_p, stays) in [(0.0, &[0, 1, 2, 3, 5][..]), (0.005, &[0, 1, 2, 3, 5]), (0.09, &[0, 1, 3, 5]), (0.2, &[1, 3, 5]), (0.3, &[1, 3]), (0.6, &[1]), (1.0, &[1]), (7.0, &[1])] {
+            assert_eq!(drawn(1.0, 1.0, None, min_p), stays, "min_p {min_p}");
+            // A temperature of 2 makes the rest likelier in the draw, and what stays is the same.
+            assert_eq!(drawn(2.0, 1.0, None, min_p), if min_p > 0.0 { stays } else { &[0, 1, 2, 3, 5] }, "min_p {min_p} at temperature 2");
+            assert_eq!(drawn(0.0, 1.0, None, min_p), [1], "min_p {min_p} at temperature 0");
+        }
+        // The tighter of top-k and min-p holds.
+        assert_eq!((drawn(1.0, 1.0, Some(2), 0.09), drawn(1.0, 1.0, Some(5), 0.2)), (vec![1, 3], vec![1, 3, 5]));
+        // Top-p's share is of what min-p leaves: 0.9 of 1.75 takes the third too, 0.6 of 1.5 no second, 0.98 of 1.85 the fourth.
+        assert_eq!((drawn(1.0, 0.9, None, 0.2), drawn(1.0, 0.6, None, 0.3), drawn(1.0, 0.98, None, 0.09)), (vec![1, 3, 5], vec![1], vec![0, 1, 3, 5]));
+        assert_eq!(drawn(1.0, 0.9, Some(3), 0.3), [1, 3]);
+        // The best of equal ones, with a min-p of 1: all of them.
+        let mut ties = Sampling { temperature: 1.0, top_p: 1.0, top_k: None, min_p: 1.0 }.sampler(1);
+        assert!((0..200).map(|_| ties.pick(&[2.0, 1.9, 2.0])).fold([0; 3], |mut n, t| { n[t as usize] += 1; n }).iter().zip([true, false, true]).all(|(&n, some)| (n > 0) == some));
+        // Without one the draws are those of a sampler that never heard of it, and only then are they known ahead.
+        let (mut with, mut without) = (Sampler::new(Some(1.0), Some(0.95), Some(4), 8).with_min_p(0.0), Sampler::new(Some(1.0), Some(0.95), Some(4), 8));
+        assert!((0..100).all(|_| with.pick(&logits) == without.pick(&logits)));
+        assert!(with.draws().is_some() && with.with_min_p(0.005).draws().is_none());
+    }
 
     /// `most_likely` against the fold it replaced, on logits with ties, zeros of both signs,
     /// infinities and a NaN, wherever the greatest is.

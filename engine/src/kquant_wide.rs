@@ -882,7 +882,7 @@ mod tests {
             crate::kernels::routed(&picks, &weights).to_vec()
         };
         let mut other: Vec<String> = vec![];
-        for (gk, down) in [(Iq4xs, Q4k), (Q4k, Q5k), (Q5k, Q6k), (Q6k, Iq4xs)] {
+        for (gk, down) in [(Iq4xs, Q4k), (Q4k, Q5k), (Q5k, Q6k), (Q6k, Iq4xs), (Mxfp4, Mxfp4)] {
             let more = gk == Iq4xs;
             let layout = kk::Layout::new(cols, ff, [gk, gk, down]);
             let mut layer = vec![0u8; n_experts as usize * layout.bytes()];
@@ -925,7 +925,7 @@ mod tests {
         let Some(gpu) = Gpu::of_a_test() else { return };
         let (rows, count) = (1037usize, 3usize);
         let mut other: Vec<String> = vec![];
-        for (kq, cols) in [(Q5k, 2048usize), (Q6k, 1024), (Iq4xs, 2048), (Q4k, 512)] {
+        for (kq, cols) in [(Q5k, 2048usize), (Q6k, 1024), (Iq4xs, 2048), (Q4k, 512), (Mxfp4, 1024), (Mxfp4, 768), (Mxfp4, 3072)] {
             let mut packed = vec![0; kk::vram_bytes(kq, rows, cols)];
             kk::pack(kq, &random_blocks(kq, rows * cols / 256, 30), &mut packed);
             let x: Vec<f32> = (0..count as u64).flat_map(|t| input(cols, 31 + t)).collect();
@@ -960,7 +960,7 @@ mod tests {
         let Some(gpu) = Gpu::of_a_test() else { return };
         let rows = 1037usize;
         let mut other: Vec<String> = vec![];
-        for (kq, cols) in [(Q5k, 2048usize), (Q6k, 256), (Iq4xs, 1024), (Q4k, 512)] {
+        for (kq, cols) in [(Q5k, 2048usize), (Q6k, 256), (Iq4xs, 1024), (Q4k, 512), (Mxfp4, 512)] {
             let mut packed = vec![0; kk::vram_bytes(kq, rows, cols)];
             kk::pack(kq, &random_blocks(kq, rows * cols / 256, 40), &mut packed);
             let w_b = gpu.weights(&packed);

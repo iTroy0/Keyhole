@@ -94,7 +94,7 @@ fn table_file(ple: &Path) -> io::Result<Gguf> {
 }
 
 /// The packings the engine reads the table's rows in (qwen4/rows.rs `Ngram`).
-const TABLE_TYPES: [u32; 4] = [gguf::Q4_0, gguf::Q8_0, gguf::IQ4_NL, gguf::Q5_1];
+pub const TABLE_TYPES: [u32; 6] = [gguf::Q4_0, gguf::Q8_0, gguf::IQ4_NL, gguf::Q5_1, gguf::Q4_1, gguf::Q5_0];
 
 /// The table from `ple` against the model's settings: its rows a head's width, as many rows as the heads' offsets
 /// and sizes reach, a packing the engine reads.
@@ -157,10 +157,15 @@ fn invalid(what: String) -> io::Error {
 pub(crate) mod testfile {
     use std::path::{Path, PathBuf};
 
+    #[derive(Clone, Copy)]
     pub enum V<'a> {
         U32(u32),
+        F32(f32),
+        F32s(&'a [f32]),
+        Bool(bool),
         Str(&'a str),
         U64s(&'a [u64]),
+        I32s(&'a [i32]),
     }
 
     fn text(t: &str) -> Vec<u8> {
@@ -185,13 +190,27 @@ pub(crate) mod testfile {
             b.extend(text(key));
             match v {
                 V::U32(n) => [4u32.to_le_bytes().as_slice(), &n.to_le_bytes()].iter().for_each(|p| b.extend(*p)),
+                V::F32(n) => [6u32.to_le_bytes().as_slice(), &n.to_le_bytes()].iter().for_each(|p| b.extend(*p)),
+                V::Bool(on) => [7u32.to_le_bytes().as_slice(), &[*on as u8]].iter().for_each(|p| b.extend(*p)),
                 V::Str(s) => {
                     b.extend(8u32.to_le_bytes());
                     b.extend(text(s));
                 }
+                V::F32s(a) => {
+                    b.extend(9u32.to_le_bytes());
+                    b.extend(6u32.to_le_bytes());
+                    b.extend((a.len() as u64).to_le_bytes());
+                    a.iter().for_each(|n| b.extend(n.to_le_bytes()));
+                }
                 V::U64s(a) => {
                     b.extend(9u32.to_le_bytes());
                     b.extend(10u32.to_le_bytes());
+                    b.extend((a.len() as u64).to_le_bytes());
+                    a.iter().for_each(|n| b.extend(n.to_le_bytes()));
+                }
+                V::I32s(a) => {
+                    b.extend(9u32.to_le_bytes());
+                    b.extend(5u32.to_le_bytes());
                     b.extend((a.len() as u64).to_le_bytes());
                     a.iter().for_each(|n| b.extend(n.to_le_bytes()));
                 }

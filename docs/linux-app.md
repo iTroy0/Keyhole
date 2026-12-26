@@ -102,7 +102,7 @@ With `--lan` the programs of the network's other devices reach it too, with a ke
 
 `GET /health` returns `503 {"status":"loading"}` until the model loads, then `200 {"status":"ok","busy":false}`; `busy` becomes true while a request is being handled. The health route runs on its own connection/request threads, so it should remain responsive during streaming generation. Stop the foreground server with Ctrl+C when done.
 
-The app also has **Measure this PC** on its Engine screen: it benchmarks a downloaded Qwen4-35B-A3B file. The standalone equivalent is `node app/bench.mjs [WORD] [--models DIR]`; it writes a Markdown report to stdout. This uses real model inference and takes about a minute on the reference PC.
+The app also has **Measure this PC** on its Engine screen: it benchmarks a downloaded file of Qwen4-35B-A3B or NemoChonk-Nano. The standalone equivalent is `node app/bench.mjs [WORD] [--models DIR]`; it writes a Markdown report to stdout. This uses real model inference and takes about a minute on the reference PC.
 
 ## What differs from Windows
 

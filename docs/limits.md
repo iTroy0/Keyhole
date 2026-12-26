@@ -73,15 +73,15 @@ of this page.
 - **Vulkan on AMD cards.** The hand-off between the GPU and the CPU uses Vulkan events that the CPU sets while the GPU
   waits inside work already submitted: tested on the two AMD cards above only.
 
-## Two models of one architecture
+## Three models of two architectures
 
 - **The engine runs Qwen3.8-Flash-Next and Qwen4-35B-A3B** (with its uncensored copy and its fine-tune Swift), which share one architecture and
-  one forward pass (`engine/src/qwen4.rs`). Another model, even another mixture of experts, needs its own. gpt-oss,
+  one forward pass (`engine/src/qwen4.rs`), **and NemoChonk-Nano**, which has its own (`engine/src/nemo.rs`). Another model, even another mixture of experts, needs its own. gpt-oss,
   Ornith-1.5 and Qwen3.8-27B ran on earlier versions; their code is gone, and their records are in
   [results/archive/](../results/archive/README.md).
 - **The weight types it reads** are those of these files (`engine/src/gguf.rs`, `engine/src/kquants.rs`): F32, F16,
-  BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, IQ4_XS, Q4_K, Q5_K and Q6_K, and under 4 bits Q2_0, Q2_K, Q3_K and the IQ packings
-  from IQ1_S to IQ3_S ([quants.md](quants.md)). A file of another quantization is refused at the load, with its first
+  BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, IQ4_NL, IQ4_XS, Q4_K, Q5_K and Q6_K, under 4 bits Q2_0, Q2_K, Q3_K and the IQ packings
+  from IQ1_S to IQ3_S, and MXFP4 for NemoChonk-Nano's experts ([quants.md](quants.md)). A file of another quantization is refused at the load, with its first
   such tensor and type named; UD-Q8_K_XL was not tried.
 - **Qwen4-35B-A3B's answers were measured as distances, not as tasks.** Every file was held to the lab's 32-bit
   reference and measured against the model's 8-bit file on two kept replies; no task was answered with any of its
@@ -92,7 +92,7 @@ of this page.
   bits they would take 10.7 GB of VRAM. At 120,000 positions the same most likely token as with 32-bit keys came at
   237 of 249 positions (95.2%), KL 8.31e-3, the only length the two were compared at (`results/long-context.md`, "16-bit
   keys and values at 120,000 positions"). Keeping the old positions' keys in RAM (`KEYHOLE_KVRAM`) moves no bit.
-- **A reply's last bits depend on the experts VRAM holds.** Where an expert is computed (GPU or CPU) depends on what
+- **On the Qwen models a reply's last bits depend on the experts VRAM holds.** Where an expert is computed (GPU or CPU) depends on what
   VRAM holds, so two exact runs agree to the bit only with the hot set pinned, and where two experts of a layer stand
   within those last bits the other one can be picked: on a 49-token text, 1 pick of 2,352 with 36 experts fewer in
   VRAM (`results/drafting.md`, "A hot set of another size moves a pick"). A prompt's piece of 512 positions or more adds
@@ -102,7 +102,7 @@ of this page.
   before where it differs: a short question asked twice is read again whole, and a long one from the last checkpoint
   before its end. A prompt that differs in its first tokens (the system prompt changed) is read from zero
   (`engine/src/qwen4.rs`, `rewind`; `results/long-context.md`, "The context goes back").
-- **One LoRA adapter, merged at the load** (`KEYHOLE_LORA`, for either model, each with an adapter made for its own
+- **One LoRA adapter, merged at the load** (`KEYHOLE_LORA`, for either Qwen model, each with an adapter made for its own
   tensors): no second adapter, no switch between requests, no scale but the file's alpha / rank. It is merged into the
   tensors the GPU holds in Q8_0, F32, F16 or BF16; one the file holds in a K-quant (UD-IQ4_XS's and UD-Q5_K_M's 30
   `attn_qkv_gate`) is taken in Q8_0 to merge it into, 183 to 283 MB more of VRAM there. Refused at the load: the routed experts; the two tables the CPU reads
@@ -112,6 +112,26 @@ of this page.
   4-bit-experts file) and one of ranks 32 to 64 for 250 tensors (UD-IQ4_XS and UD-Q5_K_M, 64 tokens written) ran; the other packings, higher ranks and an alpha other than the rank are
   tested on small adapters only, and the drafting head with an adapter not at all (`results/files.md`;
   `results/files.md`, "A LoRA adapter on the 4-bit-experts file").
+
+## NemoChonk-Nano
+
+- **Exact mode alone.** A token waits for every expert it picked, on the drive too. A pass writes up to four tokens where its drafts are
+  right, but nearly every one of them picks experts of its own, so a further token costs a third of a pass or more and not the little that it does on
+  the Qwen models. With 21 GB of RAM a 16 GB card and RAM together hold some 63% of the 14,336 experts of the 53 GB file, 94% of IQ3_XXS's and all of
+  IQ2_XXS's ([nemochonk.md](nemochonk.md#9-where-everything-lies)).
+- **Six files**: unsloth's UD-Q4_K_XL and ISTA-DASLab's five GSQ-RCO files, of which IQ3_S, IQ2_S and IQ2_XS have not been run. A file with a
+  tensor in another packing (unsloth's files under 4 bits have some in Q2_K, Q3_K, Q5_K and Q6_K) is refused at the load. The licence has a condition by revenue
+  ([nemochonk.md](nemochonk.md#1-the-model-and-its-licence)).
+- **A long context costs as it fills**: its keys and values are in 32 bits, 20,480 bytes a position, and each 163 positions (102 with IQ3_XXS, 75 with
+  IQ2_XXS) take the place of an expert in VRAM ([nemochonk.md](nemochonk.md#9-where-everything-lies)). 262,144 positions are the most.
+- **No LoRA adapter, no shed.**
+- **Pictures cost a reading of their file.** The vision part's 3.4 GB stay on the drive and are read for every new picture, or for
+  several that fit the cap together. A photo's orientation mark is ignored. A JPEG's pixels are its decoder's, Windows' or
+  another's on Linux, so its rows may differ there; a PNG's do not ([nemochonk.md](nemochonk.md#13-pictures)).
+- **Run on one PC**, with an RX 7900 GRE under Windows. A card that takes no SPIR-V from the engine has its driver's
+  last bits, and the promise of one text does not hold there.
+- **Checked against the reference to 4,096 tokens.** On one of two such texts 10 of 114,688 choices of experts differ
+  from the reference's in 64-bit floats ([nemochonk.md](nemochonk.md#12-how-it-is-checked)). No task was answered with it for a measurement.
 
 ## The server
 
@@ -215,7 +235,7 @@ switched on (`docs/app.md`, "MCP servers"). Within limits:
   (`engine/src/qwen4.rs`, `make_room` and `come_back`). A second conversation between two requests of the first
   overwrites the first's positions (`results/drafting.md`), unless `KEYHOLE_PARK=N` parks them in RAM (the launchers set 2 for the exact modes, since 2026-12-16;
   [results/long-context.md](../results/long-context.md#conversations-parked-in-ram-keyhole_parkn-off-in-the-engine-alone): the same bits, a switch in 0.3 to 1.4 s, 50 KB of RAM a position, 30 with
-  `KEYHOLE_KV16`; it parks only where 1.5 GB of RAM stays free, which on a 32 GB PC took `--ram-gb 12`; not with
+  `KEYHOLE_KV16`, NemoChonk-Nano's 20.5 KB; it parks only where 1.5 GB of RAM stays free, which on a 32 GB PC took `--ram-gb 12` (NemoChonk-Nano at `--ram-gb 21` parked one chat of 63,767 tokens, 1.69 GB, with nothing else open, and has no room for a second); not with
   `--shed`; with `KEYHOLE_KVRAM`, the cache's slots and the pools' blocks are parked too), or `KEYHOLE_SAVED` keeps them on
   the drive, as the app's **Keep long chats ready** does, for a start after this one too
   ([results/long-context.md](../results/long-context.md#chats-kept-on-the-drive-keyhole_saveddir-off-unless-set)).
@@ -254,7 +274,7 @@ recorded there.
   default in 3, `qwen-lean` in 4; twelve modules tell two modes apart only by a gap like 0 against 5
   (`results/quality.md`). Against Qwen3.8-27B, a dense sibling the engine no longer runs, both solved every
   small task put to both (`results/archive/quality-history.md`).
-- **Pictures**: PNG and JPEG were tested (the decoder also takes GIF, BMP and TIFF), at most 1,024 tokens each; each
+- **Pictures**: PNG and JPEG were tested (the decoder also takes GIF, BMP and TIFF), at most 1,024 tokens each, or 1,536 for NemoChonk-Nano; each
   screenshot stays in the context until a compaction (14 screenshots were 11% of a 127,000-token context). Not tested:
   video, a photograph, a scanned PDF or one of many pages (`results/archive/clients-history.md`, "A picture reaches the model"). A
   message with two text parts and a picture differs from llama.cpp's rendering by one newline

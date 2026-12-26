@@ -88,8 +88,32 @@ pub(super) fn draft_counts(args: &[String]) -> io::Result<(usize, usize)> {
         None => DRAFT,
         Some(k) => k.parse().map_err(|_| wrong(format!("--draft is {k}: it takes a whole number of drafts, such as 8")))?,
     };
-    let copied = if draft > 0 { lookup::room(args.iter().any(|a| a == "--no-wait")) } else { 0 };
+    let copied = if draft > 0 { copies(args.iter().any(|a| a == "--no-wait")) } else { 0 };
     Ok((draft, copied))
+}
+
+/// A copied draft whose chance is at least this is drafted without the head's step for it: a
+/// step costs 0.8 to 1.0 ms, and a copy that the head would not have confirmed loses the head's
+/// own drafts of the pass, worth some 7 ms (0.8 tokens of 9 ms) on Qwen4-35B-A3B's 4-bit file.
+const TRUST: f64 = 0.9;
+
+/// The most drafts a pass copies, for the load's copies of the recurrent state (open.rs): a written run's room less its
+/// token (SHORT) where KEYHOLE_LOOKUP leaves copying on for the mode (`never`: never waiting, where copying is on only if
+/// KEYHOLE_LOOKUP sets it), else 0.
+fn copies(never: bool) -> usize {
+    match lookup::setting() {
+        Some((everywhere, _)) if everywhere || !never => SHORT - 1,
+        _ => 0,
+    }
+}
+
+/// The copies out of the context as this model makes them (lookup.rs); None where KEYHOLE_LOOKUP turns them off. Their floor is
+/// what a further position costs against a written token. On Qwen4-35B-A3B a further position of a pass cost 2 to 3.5 ms where
+/// a token cost 8.2 to 9.7 with the experts in 4 bits (VRAM served 86 to 93% of the picks), and 6 to 9 ms for 13 to 15 with
+/// them in 8 bits (62 to 77%): a draft pays if it is the text 0.3 and 0.55 of the time. The line through those two, by the
+/// share of the passes' picks that VRAM did not serve, held to 0.3 to 0.9 (results/drafting.md, "Drafts copied from the context").
+pub(super) fn lookup() -> Option<lookup::Lookup> {
+    lookup::Lookup::new(COPIED - 1, |missed| (0.15 + 1.5 * missed).clamp(0.3, 0.9))
 }
 
 /// `head_flags`, with the head chosen by --mtp default|off|FILE or --no-mtp too (mtp.rs) for the model at `model`.
@@ -923,7 +947,7 @@ impl Qwen4 {
     /// entries of the further steps are overwritten before anything reads them (`take_back`).
     ///
     /// With a copy out of the context (`copy_found`, lookup.rs), the head and the copy combine.
-    /// Where the copy's first draft is trusted (`lookup::TRUST`), the copy alone, and the head's
+    /// Where the copy's first draft is trusted (TRUST), the copy alone, and the head's
     /// step is its entry only. Else the head drafts as above, and while each of its drafts is the
     /// copy's next, the copy carries on: past the head's last step, or from a draft on that it
     /// trusts, with no step of the head's. A draft both make stays where the head's confidence
@@ -946,7 +970,7 @@ impl Qwen4 {
         self.rejecting.clear();
         let (mut drafts, mut sure, mut token) = (vec![], 1.0, token);
         // The copy trusted from its first draft: the entry alone, then the copy.
-        if let Some(c) = copy.as_ref().filter(|c| c.room > 0 && self.chance(c.len) >= lookup::TRUST.max(c.floor)) {
+        if let Some(c) = copy.as_ref().filter(|c| c.room > 0 && self.chance(c.len) >= TRUST.max(c.floor)) {
             self.head_run(self.pos, &[token], 1, false, None, 0);
             self.moves_made()?;
             self.copy_on(c, first, &mut drafts, 1.0);
@@ -1077,7 +1101,7 @@ impl Qwen4 {
                     // draft costs nothing, a step of the head 0.45 ms. With eight drafts and the copy
                     // carrying on only past the seventh, the 4-bit-experts file's code reply was
                     // written 3.5% slower than with three.
-                    if drafts.len() == most.min(DEEP_FROM) || self.chance(c.len + made + 1) >= lookup::TRUST {
+                    if drafts.len() == most.min(DEEP_FROM) || self.chance(c.len + made + 1) >= TRUST {
                         self.copy_on(c, first, &mut drafts, likely);
                         break;
                     }
@@ -1226,7 +1250,7 @@ impl Qwen4 {
     fn copy_found(&self, token: u32) -> Option<Copy> {
         let lookup = self.lookup.as_ref().filter(|lookup| (!self.no_wait || lookup.everywhere) && pack_beside())?;
         let (end, len) = lookup.find(self.pos, token)?;
-        let room = lookup::MOST.min(self.short - 1).min(self.copies - 1).min(self.ctx - self.pos - 1);
+        let room = (SHORT - 1).min(self.short - 1).min(self.copies - 1).min(self.ctx - self.pos - 1);
         Some(Copy { end, len, room, floor: lookup.floor() })
     }
 

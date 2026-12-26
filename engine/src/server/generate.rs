@@ -3,16 +3,15 @@
 use super::conversation::{Call, Event};
 use super::http::{gone, now, Outbox, PING};
 use super::repeats::{markup, Repeats, Turn, LOOP_REPLY, LOOP_THINKING};
-use super::request::{asked_at, closing, ending, feed, judged, left_out, opening, prompt, system_end, think_cap, Refused, Request};
+use super::request::{closing, ending, feed, judged, left_out, prompt, think_cap, Refused, Request};
 use super::shed::{mark, noted, Made, HELD, HELD_LINE};
 use super::stops::Stops;
 use super::wire::{Client, Refusal};
 use super::{call_id, request_id, Api, Server};
 use crate::gguf;
 use crate::json::{object, Json};
-use crate::qwen;
-use crate::qwen4::Stay;
-use crate::sampling::Row;
+use crate::model::Stay;
+use crate::sampling::{Row, Sampling};
 use std::io;
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
@@ -114,14 +113,14 @@ impl Server {
         // refused for its pictures, or whose client went before its stream began, would else leave a shed remembered
         // that no reply reported (`keyhole_shed`), and the same request sent again would be rendered short without it.
         self.edge = shed_edge;
-        let ctx = self.m.ctx;
+        let ctx = self.m.ctx();
         // Thinking up to half of the reply's room (`think_cap`): a client that leaves little (Claude Code asks for less
         // as the context fills, down to 3,000 tokens) would else get a reply that thinks to its end and has no room
         // left to act. For measuring (the module's documentation): another cap, another close.
         let think = think_cap(limit, ctx.saturating_sub(prompt.len()), std::env::var("KEYHOLE_THINK").ok().and_then(|v| v.parse().ok()));
-        let close = std::env::var("KEYHOLE_THINK_CLOSE").unwrap_or_else(|_| qwen::CLOSE.into());
+        let close = std::env::var("KEYHOLE_THINK_CLOSE").unwrap_or_else(|_| self.format.close_thinking().into());
         let t0 = Instant::now();
-        let restarted = if restart && self.m.no_wait {
+        let restarted = if restart && self.m.no_wait() {
             (self.held.clear(), self.pictured.clear());
             format!("; restarted first, {} experts read back in {:.2} s", self.m.restart()?, t0.elapsed().as_secs_f64())
         } else {
@@ -162,8 +161,17 @@ impl Server {
         // The pictures that start before where the context now ends are the prompt's own (`kept`), and one
         // that the end cuts goes on from there with its own rows: the model files everything by place.
         self.pictured.retain(|p| p.0 < same);
-        self.rows_from(id, &mut pictures, &marks, same).map_err(io::Error::other)?; // they are there but where the read begins earlier than was reckoned (`see`)
-        self.m.see(pictures);
+        // Their rows are there but where the read begins earlier than was reckoned (`see`).
+        if let Err(why) = self.rows_from(id, &|| gone(s), &mut pictures, &marks, same) {
+            let Some(why) = why else {
+                // The client has gone. What the context keeps are the pictures' places, and from the first of them on it is read again.
+                self.m.see(vec![]);
+                self.pictured.clear();
+                return Ok(Reply { answer: Answer::default(), finish: "gone", stopped: None, kept: same, written: 0, thought: 0 });
+            };
+            return Err(io::Error::other(why));
+        }
+        self.m.see(pictures.clone());
         let (mut answer, mut written, mut alive) = (Answer::default(), 0, true);
         let t0 = Instant::now();
         self.moments.read = Some(t0);
@@ -171,15 +179,16 @@ impl Server {
         // app (app/host/status.mjs): counts and seconds only. A request's one line of record follows at its end.
         let fresh = prompt.len() - same;
         eprintln!("now {id}: reading {fresh} of {} prompt tokens", prompt.len());
-        if let Some((t, p, k)) = asked {
-            eprintln!("  {id}: it asked for temperature {t}, top_p {p}, top_k {k:?}: drawn at the model's own (KEYHOLE_SAMPLING=model)");
+        if let Some(Sampling { temperature: t, top_p: p, top_k: k, min_p }) = asked {
+            let min_p = if min_p != self.sampling.min_p { format!(", min_p {min_p}") } else { String::new() };
+            eprintln!("  {id}: it asked for temperature {t}, top_p {p}, top_k {k:?}{min_p}: drawn at the model's own (KEYHOLE_SAMPLING=model)");
         }
         // Where the first step left whole begins, if what is read passes it: a piece ends there and the engine
         // keeps the place, from which the next shed is read (the module's documentation).
         let edge = if std::env::var("KEYHOLE_SHED_PIN").is_ok_and(|v| v == "0") { 0 } else { at.saturating_sub(same) };
         // Where the system text and the tools end, if what is read passes it: a piece ends there too, and the
         // place is kept for every later prompt that starts so (the module's documentation).
-        let start = system_end(&prompt, &self.vocab, self.tok.special("<|im_start|>"));
+        let start = self.format.first_question(&prompt, &self.vocab, &self.tok);
         let start = if start < START_LEAST { 0 } else { start };
         if start > same {
             eprintln!("{id}: the system text and the tools end at token {start}, where a checkpoint stays for the conversations that start so");
@@ -193,19 +202,24 @@ impl Server {
         }
         // Where the person's last message begins, if what is read holds it: a checkpoint stays there, from which the same
         // message sent again, or another in its place, is read.
-        let said = asked_at(&prompt, &self.vocab, self.tok.special("<|im_start|>")).filter(|&at| at >= same);
+        let said = self.format.last_question(&prompt, &self.vocab, &self.tok).filter(|&at| at >= same);
         if said == Some(same) {
             self.m.pin(Stay::Asked);
         }
-        // A client that has gone while the prompt is read (a stop, or its end) ends the read after the piece that runs:
+        // A client that has gone while the prompt is read (a stop, or its end) ends the read with the piece that runs, or in its midst where that takes seconds:
         // the next request waited for the rest before (a stopped conversation's 170,832 tokens held a new one's first
         // reply for 3 minutes), and a later request of the same conversation goes on from what the context keeps.
-        let (run, logits) = feed(&mut self.m, &prompt[same..], [(start.saturating_sub(same), Stay::Start), (edge, Stay::Edge), (branch, Stay::Branch), (said.map_or(0, |at| at - same), Stay::Asked)], &mut |done| {
-            eprintln!("now {id}: read {done} of {fresh} in {:.1} s", t0.elapsed().as_secs_f64());
+        let mut told = t0;
+        let (run, logits) = feed(&mut *self.m, &prompt[same..], [(start.saturating_sub(same), Stay::Start), (edge, Stay::Edge), (branch, Stay::Branch), (said.map_or(0, |at| at - same), Stay::Asked)], &mut |done, read| {
+            if read || told.elapsed().as_secs_f64() >= 0.5 {
+                eprintln!("now {id}: read {done} of {fresh} in {:.1} s", t0.elapsed().as_secs_f64());
+                told = Instant::now();
+            }
             say(None, 0) && !gone(s) && !(saving && crate::gpu::stop::begun())
         })?;
         if run < fresh {
             self.held.extend(&prompt[same..same + run]);
+            self.let_go(pictures, &marks);
             self.pictured = marks.into_iter().filter(|p| p.0 < same + run).collect(); // one the end cuts goes on from there, as above
             let read_s = t0.elapsed().as_secs_f64();
             eprintln!(
@@ -224,7 +238,7 @@ impl Server {
         let most_likely = |logits: &[f32]| crate::sampling::most_likely(logits).0;
         // And where a token picked would begin a call, the most likely other one of its row is written. That one does not end a
         // reply that has given no answer yet: a program asks so for a text, such as a chat's summary, and got none.
-        let (call, stops) = (self.tok.special("<tool_call>"), self.format.stops(&self.tok));
+        let (call, stops) = (self.format.call_token(&self.tok), self.format.stops(&self.tok));
         let uncalled = |next: u32, row: Row, answer: &Answer| match never && next == call {
             true => row.most_likely_but(&[&[call][..], if answer.content.is_empty() { &stops[..] } else { &[] }].concat()).unwrap_or(stops[0]),
             false => next,
@@ -232,13 +246,14 @@ impl Server {
         let mut next = uncalled(sampler.pick(&logits), Row { logits: &logits, few: None }, &answer);
         // Tokens the server writes in the model's place, the next first.
         let mut forced: Vec<u32> = vec![];
-        let mut reader = qwen::Reader::new(&self.tok, &tools, &prompt);
-        if let Some(name) = calls.must.take_if(|_| reader.answers()) {
-            forced = opening(&self.tok, self.format.template(), name.as_deref(), false); // it does not think first
+        let mut reader = self.format.reader(&self.tok, &tools, &prompt);
+        if let Some(name) = calls.must.take_if(|_| reader.answers() || self.format.answers_with(next)) {
+            forced = self.format.begin_call(&self.tok, name.as_deref(), false); // it does not think first
             next = forced.remove(0);
         }
         let (mut first, mut kind, mut likely) = (most_likely(&logits) == next, 0, [[0usize; 2]; 3]); // kinds: thinking, answers, calls
         self.held.extend(&prompt[same..]);
+        self.let_go(pictures, &marks);
         self.pictured = marks;
         let prompt_s = t0.elapsed().as_secs_f64();
         self.moments.first = Some(Instant::now());
@@ -246,7 +261,7 @@ impl Server {
             shelf.read_in(fresh, prompt_s);
         }
 
-        // The reply, token by token, until the model ends its turn (<|im_end|>), the limit, the end of the
+        // The reply, token by token, until the model ends its turn, the limit, the end of the
         // context, or the client's leaving.
         let mut room = limit.min(ctx - self.held.len());
         // The guard against a reply that only repeats itself (the module's documentation), unless turned off.
@@ -267,7 +282,7 @@ impl Server {
         let greedy = sampler.greedy();
         // Whether the reply ends inside what the model wrote: the client has less of the turn than the context.
         let mut cut = false;
-        let (mut ends, mut stopped, template) = (Stops::new(texts), None, self.format.template());
+        let (mut ends, mut stopped, format) = (Stops::new(texts), None, self.format);
         // The turns the model writes: one, or more if the guard held back a call (`TRIES`). `tries`: the turns
         // written on so far; `begun`: the answer's calls when this turn began; `text_at`: its text at the turn's
         // first call, from which on nothing went out while the call was held.
@@ -287,7 +302,7 @@ impl Server {
                     eprintln!("{id}: the reply repeats itself, {n} tokens each the token {period} before, and the server ends it at {written} tokens as at its limit");
                 }
                 // At the limit no token comes to tell what the reader holds back: it goes out as text, and a call that
-                // is open stays as it is, unclosed (`qwen::Reader::rest`).
+                // is open stays as it is, unclosed (`Reader::rest`).
                 let length = !stop && (written == room || looped.is_some());
                 let pieces = if length { reader.rest() } else { reader.push(next, &gguf::bytes(vocab, &[next]), stop) };
                 let (pieces, ended) = ends.sift(pieces, length || stop);
@@ -330,14 +345,14 @@ impl Server {
                     r.push(next); // it is written
                 }
                 if forced.is_empty() {
-                    *forced = closing(tok, vocab, &reader, written + 1, think, next, &close);
+                    *forced = closing(tok, vocab, &*reader, written + 1, think, next, &close);
                     if !forced.is_empty() {
                         eprintln!("{id}: the thinking reached its cap at {} tokens, and the server closes it", written + 1);
                     }
                 }
                 // Thinking that only repeats itself is closed as at its cap (a cap of 0: wherever the reader is in it).
                 if let (true, Some((period, n))) = (forced.is_empty(), repeats.as_ref().and_then(|r| r.looped(LOOP_THINKING))) {
-                    *forced = closing(tok, vocab, &reader, written + 1, 0, next, &close);
+                    *forced = closing(tok, vocab, &*reader, written + 1, 0, next, &close);
                     if !forced.is_empty() {
                         eprintln!("{id}: the thinking repeats itself, {n} tokens each the token {period} before, and the server closes it at {} tokens as at its cap", written + 1);
                     }
@@ -347,7 +362,7 @@ impl Server {
                 if let Some(name) = calls.must.take_if(|_| reader.answers() || !answer.calls.is_empty()) {
                     if answer.calls.is_empty() {
                         let apart = forced.is_empty();
-                        forced.extend(opening(tok, template, name.as_deref(), apart));
+                        forced.extend(format.begin_call(tok, name.as_deref(), apart));
                     }
                 }
                 // One call at most, and it is whole: the turn ends behind it, as the template ends one.
@@ -355,7 +370,7 @@ impl Server {
                     forced.push(stops[0]);
                 }
                 if forced.is_empty() {
-                    *forced = ending(tok, &reader, written + 1, room);
+                    *forced = ending(tok, &*reader, written + 1, room);
                     if !forced.is_empty() {
                         eprintln!("{id}: the limit would cut a call after {} tokens, and the server ends the call as one cut short", written + 1);
                     }
@@ -371,11 +386,10 @@ impl Server {
                     break;
                 }
                 let (began, before, at, mut these) = (kind, written, Instant::now(), [0usize; 3]);
-                self.m.sampled = (!greedy).then_some(began == 2); // how sure the head must be follows what is drawn
-                // The draws ahead, where every token of the pass is drawn (none is forced): the
-                // pass's guess of the next one is then the draw itself (`Qwen4::draws`). Not where a call's
-                // beginning gives way to another token (`uncalled`), which may be none of the few a draw weighs.
-                self.m.draws = if forced.is_empty() && !never { sampler.draws() } else { None };
+                // How sure the head must be follows what is drawn. The draws ahead, where every token of the pass is drawn
+                // (none is forced): the pass's guess of the next one is then the draw itself (`Model::drawing`). Not where
+                // a call's beginning gives way to another token (`uncalled`), which may be none of the few a draw weighs.
+                self.m.drawing((!greedy).then_some(began == 2), if forced.is_empty() && !never { sampler.draws() } else { None });
                 let mut followed = false; // a forced token written in this pass
                 self.m.write(next, &mut |row, decided| {
                     self.held.push(next);
@@ -420,6 +434,7 @@ impl Server {
             (guard.held, guard.flowing) = (vec![], false);
             answer.calls.truncate(begun);
             answer.content.truncate(text_at.unwrap_or(answer.content.len()));
+            // (In Qwen's words: only a server that sheds comes here, and no other format's does.)
             let inject = tok.encode(&format!("<|im_end|>\n<|im_start|>user\n<tool_response>\n{HELD}\n</tool_response><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"));
             let again = finish == "tool_calls" && tries < TRIES && self.held.len() + inject.len() + 256 < ctx && written + 256 < limit;
             eprintln!(
@@ -436,11 +451,11 @@ impl Server {
             // The model's turn ends where it ended it, the server's answer follows, and a new turn begins after it,
             // its thinking closed: the call the model meant is the next thing it writes.
             tries += 1;
-            let (_, logits) = feed(&mut self.m, &inject, [(0, Stay::Start), (0, Stay::Edge), (0, Stay::Branch), (0, Stay::Asked)], &mut |_| true)?;
+            let (_, logits) = feed(&mut *self.m, &inject, [(0, Stay::Start), (0, Stay::Edge), (0, Stay::Branch), (0, Stay::Asked)], &mut |_, _| true)?;
             self.held.extend(&inject);
             next = sampler.pick(&logits);
             first = most_likely(&logits) == next;
-            reader = qwen::Reader::new(tok, &tools, &self.held);
+            reader = format.reader(tok, &tools, &self.held);
             repeats = looping();
             forced.clear();
             room = written + (limit - written).min(ctx - self.held.len());
@@ -448,14 +463,13 @@ impl Server {
         };
         let reply_s = t1.elapsed().as_secs_f64();
         self.moments.last = Some(Instant::now());
-        let marked = markup(&answer, &tools, &reader.markup());
+        let marked = markup(&answer, &tools, &reader.markup(), self.format.tags());
         // A turn the model wrote on after a call held back is not remembered: the context holds the server's answer
         // and the call held back, which the client's next request has not, and from there it is read again. Nor is one that
         // ended inside what the model wrote (`cut`): sent back, it was rendered as the model's own tokens, with the opening of
         // a call that nobody had seen.
         if tries == 0 && !cut {
-            let from = prompt.iter().rposition(|&t| t == self.tok.special("<|im_start|>")).expect("the prompt ends with the assistant's turn");
-            self.turns.push(Turn { from, to: self.held.len(), said: answer.clone(), tools });
+            self.turns.push(Turn { from: self.format.turn_begins(&prompt, &self.tok), to: self.held.len(), said: answer.clone(), tools });
         }
         eprintln!(
             "{id}: {} prompt tokens, {same} kept, {} run in {prompt_s:.2} s = {:.1} tok/s; {written} written in {reply_s:.2} s = {:.1} tok/s; {}{restarted}",
@@ -475,10 +489,11 @@ impl Server {
         if let Some(line) = self.m.kvram_report() {
             eprintln!("  {id}: {}", line.trim_start());
         }
-        // With Qwen's head: the passes by the kind of token each began with, and the tokens they wrote.
+        // Where passes wrote several tokens: the passes by the kind of token each began with, and the tokens they wrote.
         if passes.iter().map(|p| p[0]).sum::<usize>() < written {
             let [thinking, answers, calls] = passes.map(|[passes, tokens]| format!("{tokens} in {passes} passes"));
-            eprintln!("  {id}: with the head, tokens written by the passes that began in thinking {thinking}, in answers {answers}, in calls {calls}");
+            let by = if self.m.has_head() { "with the head" } else { "with drafts from the context" };
+            eprintln!("  {id}: {by}, tokens written by the passes that began in thinking {thinking}, in answers {answers}, in calls {calls}");
         }
         if let Some(marked) = marked {
             eprintln!("  {id}: call markup: {marked}");
@@ -487,7 +502,7 @@ impl Server {
     }
 
     pub(super) fn chat(&mut self, client: &Client, body: &[u8]) -> io::Result<()> {
-        let (s, ctx) = (client.s, self.m.ctx);
+        let (s, ctx) = (client.s, self.m.ctx());
         // The log says why a request was refused, as for the Messages API: the refusal's kind and its counts (`Refused`),
         // never text from the request; the client's reply has the message. Before, no refusal of this API was in the log.
         let refuse = |kind: Refused, why: Refusal| {
@@ -511,9 +526,10 @@ impl Server {
         }
         let looks = self.accept(&r, looks);
         let pictures = looks.len();
-        match self.see(&id, looks, &r.prompt) {
+        match self.see(&id, &|| gone(s), looks, &r.prompt) {
             Ok(seen) => (r.pictures, r.marks) = seen,
-            Err(message) => return refuse(Refused::Pictures { pictures }, message.into()),
+            Err(Some(message)) => return refuse(Refused::Pictures { pictures }, message.into()),
+            Err(None) => return Ok(()), // the client has gone
         }
         // A chunk of the stream with these choices; where the usage comes in a chunk of its own, each other has it as null.
         let count = r.count;

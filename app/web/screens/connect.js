@@ -7,6 +7,7 @@
 // they change, and those left closed to them, a VPN's or a virtual machine's (app/engine/lan.mjs).
 // Another program's settings are written only for OpenCode, at the person's word, and taken out again by
 // Undo (app/opencode.mjs); everything else is pasted by the person.
+import * as F from "../figures.js";
 import { coloured } from "../ui/blocks.js";
 import { copyButton } from "../ui/copy.js";
 import { el, number } from "../ui/dom.js";
@@ -152,7 +153,7 @@ export function connectCard(status, again, app, restart) {
         el("p", { class: "small connect-where" }, tool.where),
         tool.key === "opencode" && open ? opencodeRow(served, again) : tool.texts.map(block),
         el("p", { class: "small muted" }, "The engine holds one conversation: it keeps the last request's context and reads only what is new. A program's side "
-            + "requests (titles, summaries, helpers of its own) or two programs at once make it read a conversation again, except where the other "
-            + "one is parked in RAM, which the exact modes do (KEYHOLE_PARK). Only OpenCode's button changes another program's settings; "
+            + "requests (titles, summaries, helpers of its own) or two programs at once make it read a conversation again"
+            + ", except where the other one is parked in RAM, which the exact modes do (KEYHOLE_PARK). " + "Only OpenCode's button changes another program's settings; "
             + "docs/other-tools.md in Keyhole's folder says more."));
 }

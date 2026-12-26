@@ -19,12 +19,13 @@ const SUMMARISE = (words, kept = 0) => `The context is nearly full, and this con
 
 /** Where the model wrote no summary (it called a tool, or wrote nothing): the person's own messages of the part that is
  *  replaced, word for word, the first and then the latest within about `chars` characters, so that what was asked for
- *  is not lost with the rest. */
-const theirs = (messages, chars) => {
+ *  is not lost with the rest. `why`: the line they stand under. */
+const NONE = "(No summary was written: the model's answer held none. The person's messages of the part replaced follow, word for word, the first and the latest.)";
+const theirs = (messages, chars, why = NONE) => {
     const said = messages.filter(m => m.role === "user").map(m => m.content.filter(b => b.type === "text").map(b => b.text).join("\n").trim()).filter(Boolean);
     const first = (said[0] ?? "").slice(0, chars >> 1), later = [];
     for (let i = said.length - 1, left = chars - first.length; i > 0 && left > 0; i--) { const s = said[i].slice(0, left); later.unshift(s); left -= s.length; }
-    return ["(No summary was written: the model's answer held none. The person's messages of the part replaced follow, word for word, the first and the latest.)",
+    return [why,
         ...[first, ...later].filter(Boolean).map(s => "The person wrote:\n" + s)].join("\n\n");
 };
 
@@ -163,12 +164,31 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         }
     }
 
+    /** The messages `m` up to `cut` as a request for their summary, the oldest left out where they are longer than the context
+     *  is: a conversation held at a longer context, gone on with after a start at a shorter one, whose request the engine
+     *  refused. The person's own messages of what is left out stand in for it. `cuts`: where a request may begin (no call is
+     *  parted from its result). By the engine's own count of each; null where not even the last of them fits. */
+    async function fitting(m, cut, cuts, most, signal) {
+        const from = i => {
+            if (!i) return m.slice(0, cut);
+            const rest = m.slice(i, cut), before = { type: "text", text: theirs(m.slice(0, i), most >> 2, "[The conversation's first part is longer than the context holds now. The person's messages of it follow, word for word, the first and the latest.]") };
+            return rest[0].role === "user" ? [{ role: "user", content: [before, ...rest[0].content] }, ...rest.slice(1)] : [{ role: "user", content: [before] }, ...rest];
+        };
+        const fits = async i => (await link.count(signal, from(i))).held <= most;
+        if (await fits(0)) return from(0);
+        const starts = cuts.filter(i => i < cut);
+        let low = 0, high = starts.length; // the first start from which it fits, or none
+        while (low < high) { const mid = (low + high) >> 1; if (await fits(starts[mid])) high = mid; else low = mid + 1; }
+        return low < starts.length ? from(starts[low]) : null;
+    }
+
     /** Replaces the conversation's older part by the model's summary of it. The request is the whole conversation as
      *  the next request would send it, with the same system text and tools and the ask for the summary at its end: it
      *  extends what the engine holds, so the engine reads only its new tail. (A request that ends before what the engine
      *  holds is read again from its start: the model's linear attention keeps a state that cannot go back to an earlier
      *  position. A session's summary at 248,165 tokens was read so for 405 s before its first word.) Only where the
-     *  whole conversation leaves the summary too little room is the request the conversation up to the cut, read again.
+     *  whole conversation leaves the summary too little room is the request the conversation up to the cut, read again, or as
+     *  much of its end as the context holds (`fitting`).
      *  The summary's reply has the room that no reply before was given, and, where the whole conversation is sent and
      *  the context has it, as much again for the thinking, whose cap is half of a reply's room. It keeps the
      *  conversation's own effort, thinking and all: turning the thinking off changes the prompt's start where the
@@ -190,11 +210,15 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         const whole = held + 256 + SUMMARY <= h.ctx; // the whole conversation, the ask and the summary fit
         const room = whole ? Math.min(2 * SUMMARY, h.ctx - held - 256) : SUMMARY;
         const n = tell.add({ t: "note", kind: "compact", state: "summarising", text: "", from: held, room, keep }), t0 = Date.now();
-        const asked = whole ? m.slice() : m.slice(0, cut), ask = { type: "text", text: SUMMARISE(Math.round(SUMMARY / 2.5 / 50) * 50, whole ? m.length - cut : 0) };
-        if (asked.at(-1).role === "user") asked[asked.length - 1] = { role: "user", content: [...asked.at(-1).content, ask] };
-        else asked.push({ role: "user", content: [ask] });
+        const asked = whole ? m.slice() : await fitting(m, cut, cuts, h.ctx - SUMMARY - 512, signal).catch(e => { tell.patch(n, { state: "done", failed: true }); throw e; }), ask = { type: "text", text: SUMMARISE(Math.round(SUMMARY / 2.5 / 50) * 50, whole ? m.length - cut : 0) };
+        if (asked?.at(-1).role === "user") asked[asked.length - 1] = { role: "user", content: [...asked.at(-1).content, ask] };
+        else asked?.push({ role: "user", content: [ask] });
         const content = [];
-        await stream({ ...link.base(), messages: asked, max_tokens: room }, signal, content, n);
+        // Stopped or refused, no summary takes the conversation's place, and its note ends with the turn: left as it was, it
+        // said "Making room" from then on, and so did the engine's state on every screen.
+        try {
+            if (asked) await stream({ ...link.base(), messages: asked, max_tokens: room }, signal, content, n);
+        } catch (e) { tell.patch(n, { state: "done", failed: true }); throw e; }
         const written = content.filter(b => b?.type === "text").map(b => b.text).join("\n").trim(), summary = written || theirs(m.slice(0, cut), SUMMARY * 3);
         const head = { type: "text", text: "[The conversation up to here was replaced by this summary of it, to make room.]\n\n" + summary }, tail = m.slice(cut);
         h.chat.messages = tail[0].role === "user" ? [{ role: "user", content: [head, ...tail[0].content] }, ...tail.slice(1)] : [{ role: "user", content: [head] }, ...tail];

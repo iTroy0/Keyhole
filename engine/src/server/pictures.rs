@@ -2,68 +2,83 @@
 //! documentation of `server.rs`).
 
 use super::http::gone;
+use super::park::available;
 use super::request::{parse, Refused};
 use super::Server;
 use crate::json::Json;
-use crate::qwen4::Picture;
-use crate::qwen4_vision::{self as vision, Vision};
+use crate::model::Picture;
+use crate::vision::{fnv, Kind, Marks, Vision};
 use std::io;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
-/// The most tokens a picture is in the prompt unless `serve --picture-tokens` says otherwise: a larger one is
-/// resized to as many (docs/qwen4-vision.md section 2; a 1920 x 1080 screenshot to 1344 x 768, 42 x 24 = 1,008
-/// tokens, where llama.cpp's own cap of 4,096 leaves it 2,040). By what a picture costs here (section 10): the
-/// encoder works in 0.24 MB of VRAM a token beside 0.15 GB of its own, and the experts' hot set leaves 0.5 GB
-/// of VRAM free, which 1,024 tokens fit (0.40 GB) and 2,040 do not (0.64 GB); a token is then a position of the
-/// prompt like any other, read at some 100 a second, and 1,024 are 3% of a context of 32,768.
-pub const PICTURE_TOKENS: usize = 1024;
-
-/// What the server sees pictures with (`Server::sees`): the model's vision part, read when the first
-/// picture comes that the server has no rows of and kept from then on (834 MB of RAM, and 224 MB of VRAM for
+/// What the server sees pictures with (`Server::sees`): the model's vision part, opened when the first
+/// picture comes that the server has no rows of and kept from then on (Qwen4's: 834 MB of RAM, and 224 MB of VRAM for
 /// pictures of 1,024 tokens, where the launchers and the app leave 0.6 GB free; when it was let go after each
 /// request, reading it again took 0.33 to 0.61 s a new picture); and the last request's pictures (`Seen`).
 /// A client sends the whole conversation every time, so a picture is encoded once for as long as the
 /// conversation holds it.
 pub(super) struct Eyes {
     pub(super) file: PathBuf,
+    pub(super) kind: Kind, // of the file
     pub(super) cap: usize, // tokens a picture is at most
     pub(super) seen: Vec<Seen>,
     pub(super) vision: Option<Vision>, // once a picture has needed it
+    pub(super) most: usize, // bytes of rows kept from one request to the next (`Server::let_go`)
+    /// The RAM that stays free beside a request's new rows while they are encoded: with less than the first the experts lend some of theirs
+    /// (`Model::lend`), with less than the second even so the request is refused.
+    pub(super) free: [u64; 2],
 }
 
-/// A picture of the last request: the hash of its bytes, its grid of tokens (nx, ny), and its rows, 10 KB a token:
-/// 10 MB for a picture at the cap. One that no read has come to yet, since the context held it already when the server
-/// first saw it (a chat taken back from the drive, saved.rs), has no rows, and its pixels (`Look::pixels`, 3 MB at the cap)
-/// in case one does.
+/// Bytes of rows that stay from one request to the next, of the pictures that can be encoded again: a picture of NemoChonk-Nano's
+/// has 12 MB of them at 1,024 tokens, and thirty screenshots in a conversation 0.4 GB, on a PC whose RAM the experts fill.
+const ROWS: usize = 256_000_000;
+
+/// `Eyes::free`. On a PC of 32 GB whose experts have 21, 0.1 to 1 GB are free beside the usual programs.
+const FREE: [u64; 2] = if cfg!(test) { [0; 2] } else { [600_000_000, crate::pixtral::LEAST_RAM] };
+
+/// How often the experts are asked to lend more: other programs may take what they lend at once.
+const ASKED: usize = 4;
+
+/// Why the rows of `pictures` new pictures, of `need` bytes, are not made where `free` bytes of RAM are left; None: they are.
+fn short(pictures: usize, need: u64, free: Option<u64>, spare: u64) -> Option<String> {
+    let gb = |bytes: u64| bytes as f64 / 1e9;
+    let free = free.filter(|&free| free < need.saturating_add(spare))?;
+    Some(format!("the request's {pictures} new pictures take {:.2} GB of RAM and {:.1} GB have to stay free beside them, and the PC has {:.2} GB: send fewer at once, or close other programs", gb(need), gb(spare), gb(free)))
+}
+
+/// A picture of the last request: the hash of its bytes, its grid of tokens (nx, ny), and its rows, 4 bytes a number: 10 MB for a
+/// picture of Qwen4's at the cap. One that no read has come to yet, since the context held it already when the server
+/// first saw it (a chat taken back from the drive, saved.rs), has no rows, and what was kept of it (`Kind::hold`) in case one does.
+/// Of NemoChonk-Nano's pictures that stays beside the rows too, since those may be let go of (`Server::let_go`).
 pub(super) struct Seen {
     hash: u64,
     grid: [usize; 2],
     rows: Rc<Vec<f32>>,
-    pixels: Option<Rc<(usize, usize, Vec<u8>)>>,
+    held: Option<Rc<Vec<u8>>>,
 }
 
 impl Seen {
     /// A picture by its hash and grid alone, as the checks and `picture_costs` have it: `look` asks for no more.
     pub(super) fn known(look: &Look) -> Seen {
-        Seen { hash: look.hash, grid: look.grid, rows: Default::default(), pixels: None }
+        Seen { hash: look.hash, grid: look.grid, rows: Default::default(), held: None }
     }
 }
 
 impl Eyes {
-    pub(super) fn new(file: PathBuf, cap: usize) -> Eyes {
-        Eyes { file, cap, seen: vec![], vision: None }
+    pub(super) fn new(file: PathBuf, kind: Kind, cap: usize) -> Eyes {
+        Eyes { file, kind, cap, seen: vec![], vision: None, most: ROWS, free: FREE }
     }
 }
 
-/// A picture of a request, looked at (`look`): the hash of its bytes, its grid of tokens (nx, ny), and its
-/// pixels (width, height, RGB) at the size the encoder takes, if it is new to the server.
+/// A picture of a request, looked at (`look`): the hash of its bytes, its grid of tokens (nx, ny), and what is kept of it until it
+/// is encoded (`Kind::hold`), if it is new to the server.
 pub(super) struct Look {
     pub(super) hash: u64,
     pub(super) grid: [usize; 2],
-    pub(super) pixels: Option<(usize, usize, Vec<u8>)>,
+    pub(super) held: Option<Vec<u8>>,
 }
 
 /// The member `look` writes into a picture's part of a request: its grid of tokens, [nx, ny], or [0, 0] for
@@ -71,9 +86,9 @@ pub(super) struct Look {
 pub(super) const GRID: &str = "keyhole_grid";
 
 /// The most pictures a request may hold where the server sees them. Each one new to the server is decoded (a
-/// second or two for one of 100 megapixels) and held at its size for the encoder (3 MB at 1,024 tokens) until the
+/// second or two for one of 100 megapixels) and held for the encoder (3 MB at 1,024 tokens at most) until the
 /// prompt's pictures are encoded, and a body of 512 MB holds hundreds of thousands of small ones. 256 is a
-/// context of 262,144 tokens full of pictures at their 1,024 tokens (`PICTURE_TOKENS`), with no room for text.
+/// context of 262,144 tokens full of pictures at their 1,024 tokens (`Kind::cap`), with no room for text.
 pub(super) const MOST_PICTURES: usize = 256;
 
 /// The refusal of a request with `count` pictures, more than `MOST_PICTURES`.
@@ -199,17 +214,16 @@ fn pictures_in(content: &mut Json, each: &mut dyn FnMut(&mut Json)) {
 /// user's message or a tool's result its grid of tokens (`GRID`), from which the prompt has the picture's
 /// tokens there (`content`, `qwen::render`), and returns them in the prompt's order. A picture the server
 /// holds (`Eyes::seen`, by the hash of its bytes) is not decoded again; another is decoded from the
-/// request's bytes, by Windows' decoder, and resized at once to the size the encoder takes
-/// (`vision::target_size`, at most `Eyes::cap` tokens; `vision::resize`, which the encoder would have done),
-/// so that a request's pictures are held at that size, never all at their own. One that cannot be read (not
-/// base64, no format Windows decodes, a strip so long that the size rule's smallest side takes it past the
-/// cap) gets the grid [0, 0] and is a line of text, as every picture is without `eyes`: a request is not
+/// request's bytes, by Windows' decoder, and held as its encoder wants it, at most `Eyes::cap` tokens (`Kind::hold`: Qwen4's
+/// resized at once to the size the encoder takes, so that a request's pictures are held at that size, never all at their own).
+/// One that cannot be read (not base64, no format Windows decodes, for Qwen4 a strip so long that the size rule's smallest side
+/// takes it past the cap) gets the grid [0, 0] and is a line of text, as every picture is without `eyes`: a request is not
 /// refused for what a tool returned. A request with more than `MOST_PICTURES` pictures for `eyes` is: the
 /// count, before any picture is decoded.
 ///
 /// A picture is decoded once a request, by the hash of its bytes: its other copies in the request (a client that
-/// sends one screenshot several times, or a conversation that holds it twice) take the first's grid and carry no
-/// pixels, and `Server::see` encodes it once. Each copy was decoded, resized and encoded before. One that could not be
+/// sends one screenshot several times, or a conversation that holds it twice) take the first's grid and carry nothing
+/// else, and `Server::see` encodes it once. Each copy was decoded, resized and encoded before. One that could not be
 /// read is tried once too. Before each decode `gone` is asked whether the client has gone; if it has, no other picture
 /// is decoded (`Unlooked::Gone`): a new picture of 100 megapixels took 0.21 s to decode with Windows' decoder, and its
 /// resize is reckoned at 0.3 s more, so 256 of them would hold the model's thread for about two minutes.
@@ -241,25 +255,22 @@ pub(super) fn look(eyes: Option<&Eyes>, body: &mut Json, gone: &dyn Fn() -> bool
                 };
                 // By its text where the server has decoded that text before (`TEXTS`).
                 if let Some((hash, grid)) = known(text).and_then(|hash| Some((hash, had(hash)?))) {
-                    return Some(Look { hash, grid: grid?, pixels: None });
+                    return Some(Look { hash, grid: grid?, held: None });
                 }
                 let bytes = base64(text)?;
-                let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)); // FNV-1a
+                let hash = bytes.iter().copied().fold(0xcbf2_9ce4_8422_2325u64, fnv);
                 remember(text, hash);
                 if let Some(grid) = had(hash) {
-                    return Some(Look { hash, grid: grid?, pixels: None });
+                    return Some(Look { hash, grid: grid?, held: None });
                 }
                 left = left || gone();
                 if left {
                     return None;
                 }
-                let sized = vision::decode(&bytes).ok().and_then(|(w, h, rgb)| {
-                    let (w2, h2) = vision::target_size(w, h, vision::MIN_TOKENS, eyes.cap);
-                    (w2 / 32 * (h2 / 32) <= eyes.cap).then(|| (w2, h2, if (w2, h2) == (w, h) { rgb } else { vision::resize(&rgb, w, h, w2, h2) }))
-                });
-                decoded.push((hash, sized.as_ref().map(|&(w2, h2, _)| [w2 / 32, h2 / 32])));
-                let (w2, h2, rgb) = sized?;
-                Some(Look { hash, grid: [w2 / 32, h2 / 32], pixels: Some((w2, h2, rgb)) })
+                let held = eyes.kind.hold(&bytes, eyes.cap);
+                decoded.push((hash, held.as_ref().map(|h| h.0)));
+                let (grid, held) = held?;
+                Some(Look { hash, grid, held: Some(held) })
             });
             let Json::Object(members) = part else { return };
             members.retain(|(k, _)| k != GRID);
@@ -276,15 +287,26 @@ pub(super) fn look(eyes: Option<&Eyes>, body: &mut Json, gone: &dyn Fn() -> bool
     Ok(looks)
 }
 
-/// Where each picture of a request stands in its prompt: the places of the runs of the picture's token
-/// (`pad`), which nothing but a picture puts there, one run a picture in order, each as long as its grid.
+/// Where each picture of a request stands in its prompt: at the next of the picture's tokens (`Marks::token`), which nothing but a
+/// picture puts there, the picture's own tokens stand by its grid (`Marks::tokens`), one picture behind another in order.
 /// Anything else is refused: a prompt whose pictures are not the request's is not run.
-pub(super) fn places(prompt: &[u32], pad: u32, looks: &[Look]) -> Result<Vec<usize>, String> {
-    let starts: Vec<usize> = (0..prompt.len()).filter(|&i| prompt[i] == pad && (i == 0 || prompt[i - 1] != pad)).collect();
-    let fit = |(&at, l): (&usize, &Look)| prompt[at..].iter().take_while(|&&t| t == pad).count() == l.grid[0] * l.grid[1];
-    match starts.len() == looks.len() && starts.iter().zip(looks).all(fit) {
-        true => Ok(starts),
-        false => Err(format!("the prompt holds {} pictures and the request {}, or not of the same sizes", starts.len(), looks.len())),
+pub(super) fn places(prompt: &[u32], marks: Marks, looks: &[Look]) -> Result<Vec<usize>, String> {
+    let (mut at, mut starts) = (0, vec![]);
+    let next = |at: usize| prompt[at..].iter().position(|&t| t == marks.token).map(|n| at + n);
+    let refused = || format!("the prompt does not hold the request's pictures, {} of them, each of its size", looks.len());
+    for l in looks {
+        let from = next(at).ok_or_else(refused)?;
+        at = from + marks.places(l.grid);
+        // Without a mark behind it a picture ends where its token does.
+        let ends = marks.end.is_some() || prompt.get(at) != Some(&marks.token);
+        if !ends || !prompt.get(from..at).is_some_and(|there| marks.tokens(l.grid).eq(there.iter().copied())) {
+            return Err(refused());
+        }
+        starts.push(from);
+    }
+    match next(at) {
+        Some(_) => Err(refused()),
+        None => Ok(starts),
     }
 }
 
@@ -297,94 +319,175 @@ pub(super) fn until(same: usize, pictures: &[(usize, u64)], held: &[(usize, u64)
 
 impl Server {
     /// From now on the model sees the pictures of a request (`serve --vision FILE`): `file` is its vision
-    /// part (the projector file), and a picture is `cap` tokens at most. Nothing of the file is read until
-    /// a picture comes but its header, here, so that another file fails at the start.
-    pub fn sees(&mut self, file: &Path, cap: usize) -> io::Result<()> {
-        let m = &self.m;
-        // Rows as wide as the model's: a vision part of another model (Flash-Next's are 2560 wide, Qwen4-35B-A3B's 2048) is refused here.
-        let width = vision::width(&vision::header(file)?);
-        if width != m.d {
-            return Err(io::Error::other(format!("{}: its rows are {width} wide and the model's are {}: the vision part of another model", file.display(), m.d)));
-        }
-        if self.tok.id("<|image_pad|>") != Some(m.image_token) {
+    /// part (the projector file), and a picture is `cap` tokens at most, or as many as the file's kind has it (`Kind::cap`); how
+    /// many that are. Nothing of the file is read until a picture comes but its header, here, so that another file fails at the start.
+    pub fn sees(&mut self, file: &Path, cap: Option<usize>) -> io::Result<usize> {
+        let Some((d, token)) = self.m.pictures() else {
+            return Err(io::Error::other(format!("{}: the model takes no pictures", file.display())));
+        };
+        let kind = self.format.sees_by(file, d)?;
+        if self.format.marks(&self.tok).is_none_or(|marks| marks.token != token) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "the model's picture token is not its vocabulary's <|image_pad|>: the model file does not take pictures as the engine gives them"));
         }
-        self.eyes = Some(Eyes::new(file.to_path_buf(), cap));
-        Ok(())
+        let cap = cap.unwrap_or(kind.cap());
+        self.eyes = Some(Eyes::new(file.to_path_buf(), kind, cap));
+        Ok(cap)
     }
 
-    /// The pictures of a request as the model takes them (`Qwen4::see`), each at its place in `prompt`, and
-    /// their places and hashes. Those that the read will come to have their rows (`rows_from`); one that lies in what the
-    /// server holds of the prompt has none until a read needs them. The pictures kept from then on are this request's. The
-    /// log says how many the prompt holds and how many of its tokens they are.
-    pub(super) fn see(&mut self, id: &str, looks: Vec<Look>, prompt: &[u32]) -> Result<(Vec<Picture>, Vec<(usize, u64)>), String> {
-        let Some(eyes) = &mut self.eyes else { return Ok(Default::default()) };
-        let at = places(prompt, self.m.image_token, &looks)?;
-        let marks: Vec<(usize, u64)> = looks.iter().zip(at).map(|(l, at)| (at, l.hash)).collect();
-        // Each picture once, with what the server had of it (`look`: of several copies the first carries the pixels).
+    /// The pictures of a request as the model takes them (`Model::see`), each at its place in `prompt`, and
+    /// their places and the numbers they are known by (`Kind::identity`). Those that the read will come to have their rows
+    /// (`rows_from`); one that lies in what the server holds of the prompt has none until a read needs them. The pictures kept
+    /// from then on are this request's. The log says how many the prompt holds and how many of its tokens they are. An error of
+    /// None: the client went away while they were encoded, for which `gone` is asked.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn see(&mut self, id: &str, gone: &dyn Fn() -> bool, looks: Vec<Look>, prompt: &[u32]) -> Result<(Vec<Picture>, Vec<(usize, u64)>), Option<String>> {
+        let shape = self.format.marks(&self.tok);
+        let (Some(eyes), Some(shape)) = (&mut self.eyes, shape) else { return Ok(Default::default()) };
+        let kind = eyes.kind;
+        let at = places(prompt, shape, &looks).map_err(Some)?;
+        let marks: Vec<(usize, u64)> = looks.iter().zip(at).map(|(l, at)| (at, kind.identity(l.hash, l.grid))).collect();
+        // Each picture once, with what the server had of it (`look`: of several copies the first carries what is held).
         let mut seen: Vec<Seen> = vec![];
         for l in looks {
             if !seen.iter().any(|s| s.hash == l.hash) {
-                let (rows, pixels) = eyes.seen.iter().find(|s| s.hash == l.hash).map_or(Default::default(), |s| (s.rows.clone(), s.pixels.clone()));
-                seen.push(Seen { hash: l.hash, grid: l.grid, rows, pixels: l.pixels.map(Rc::new).or(pixels) });
+                let (rows, held) = eyes.seen.iter().find(|s| s.hash == l.hash).map_or(Default::default(), |s| (s.rows.clone(), s.held.clone()));
+                seen.push(Seen { hash: l.hash, grid: l.grid, rows, held: l.held.map(Rc::new).or(held) });
             }
         }
-        let mut pictures: Vec<Picture> = marks.iter().map(|&(at, hash)| {
-            let s = seen.iter().find(|s| s.hash == hash).expect("each is there once");
+        let mut pictures: Vec<Picture> = marks.iter().map(|&(at, known)| {
+            let s = seen.iter().find(|s| kind.identity(s.hash, s.grid) == known).expect("each is there once");
             Picture { at, nx: s.grid[0], ny: s.grid[1], rows: s.rows.clone() }
         }).collect();
         eyes.seen = seen;
         let from = self.begins(prompt, &marks);
-        self.rows_from(id, &mut pictures, &marks, from)?;
+        self.rows_from(id, gone, &mut pictures, &marks, from)?;
         if !pictures.is_empty() {
             let held = pictures.iter().filter(|p| p.rows.is_empty()).count();
             let held = if held > 0 { format!("; {held} of them lie in what is held of it and are not encoded") } else { String::new() };
-            eprintln!("{id}: pictures in the prompt: {}, {} of its {} tokens{held}", pictures.len(), pictures.iter().map(|p| p.nx * p.ny).sum::<usize>(), prompt.len());
+            eprintln!("{id}: pictures in the prompt: {}, {} of its {} tokens{held}", pictures.len(), pictures.iter().map(|p| shape.places([p.nx, p.ny])).sum::<usize>(), prompt.len());
         }
         Ok((pictures, marks))
     }
 
-    /// The rows of those of a request's `pictures` (each with its hash in `marks`) that a read from place `from` on needs and
-    /// that have none: encoded now, by the vision part (read the first time, 834 MB of RAM and its VRAM, 224 MB for pictures
-    /// of 1,024 tokens, and kept), on the model's GPU between two of its runs; no picture after the first makes any VRAM.
-    /// Where VRAM has no room for the part when it is read, that is said, the request is refused, and the engine and
-    /// its context go on: the next request with a picture tries again. The log says what the new ones cost: counts and
-    /// seconds.
-    pub(super) fn rows_from(&mut self, id: &str, pictures: &mut [Picture], marks: &[(usize, u64)], from: usize) -> Result<(), String> {
-        let Server { eyes: Some(eyes), m, .. } = self else { return Ok(()) };
-        let (gpu, t0, mut new, mut read_s, mut peak, mut before) = (m.gpu(), Instant::now(), 0, None, None, None);
-        for (p, &(_, hash)) in pictures.iter_mut().zip(marks).filter(|(p, _)| p.rows.is_empty() && p.at + p.nx * p.ny > from) {
-            let s = eyes.seen.iter_mut().find(|s| s.hash == hash).expect("a picture of the request");
-            if s.rows.is_empty() {
-                before = before.or_else(|| gpu.vram());
-                if eyes.vision.is_none() {
-                    let vision = Vision::open(&eyes.file, gpu, eyes.cap).map_err(|e| format!("the vision part could not be read: {e}"));
-                    if let Err(e) = &vision {
-                        eprintln!("{id}: {e}; the request is refused, and the engine goes on");
-                    }
-                    eyes.vision = Some(vision?);
-                    read_s = Some(t0.elapsed().as_secs_f64());
-                }
-                let pixels = s.pixels.take().expect("a picture has its rows or its pixels");
-                let (w, h, rgb) = &*pixels;
-                let (rows, report) = eyes.vision.as_ref().expect("read above").encode_sized(gpu, rgb, *w, *h);
-                assert!([rows.nx, rows.ny] == s.grid, "the encoder sized a picture otherwise than the prompt has it");
-                peak = peak.max(report.peak_vram);
-                s.rows = Rc::new(rows.rows);
-                new += 1;
+    /// The rows of those of a request's `pictures` (each with the number it is known by in `marks`) that a read from place `from`
+    /// on needs and that have none: encoded now, by the vision part (opened the first time: of Qwen4's 834 MB of RAM and its VRAM,
+    /// 224 MB for pictures of 1,024 tokens, and kept), on the model's GPU between two of its runs; no picture after the first makes
+    /// any VRAM. As many go at once as the vision part takes, and before each such pass `gone` is asked whether the client is: an
+    /// error of None says so. Where VRAM has no room for the part, RAM none for the rows, or the part's file cannot be read, that is
+    /// said, the request is refused, and the engine and its context go on: the next request with a picture tries again. The log
+    /// says what the new ones cost: counts and seconds. RAM that the experts lent for it is theirs again behind this.
+    pub(super) fn rows_from(&mut self, id: &str, gone: &dyn Fn() -> bool, pictures: &mut [Picture], marks: &[(usize, u64)], from: usize) -> Result<(), Option<String>> {
+        let made = self.rows_made(id, gone, pictures, marks, from);
+        self.m.take_back();
+        made
+    }
+
+    fn rows_made(&mut self, id: &str, gone: &dyn Fn() -> bool, pictures: &mut [Picture], marks: &[(usize, u64)], from: usize) -> Result<(), Option<String>> {
+        let shape = self.format.marks(&self.tok);
+        let (Server { eyes: Some(eyes), m, .. }, Some(shape)) = (self, shape) else { return Ok(()) };
+        let kind = eyes.kind;
+        let known = |s: &Seen, by: u64| kind.identity(s.hash, s.grid) == by;
+        let needed = |p: &Picture| p.rows.is_empty() && p.at + shape.rows([p.nx, p.ny]) > from;
+        let mut new: Vec<usize> = vec![]; // which of `eyes.seen`, in the prompt's order
+        for (_, &(_, by)) in pictures.iter().zip(marks).filter(|(p, _)| needed(p)) {
+            let k = eyes.seen.iter().position(|s| known(s, by)).expect("a picture of the request");
+            if eyes.seen[k].rows.is_empty() && !new.contains(&k) {
+                new.push(k);
             }
-            p.rows = s.rows.clone();
         }
-        if new > 0 {
-            gpu.wait(); // the encoder's working VRAM is the experts' again before the prompt runs
+        if !new.is_empty() {
+            // Qwen4's encoder holds its weights and works in RAM that the experts leave anyway, so nothing is asked for it.
+            if let (Kind::Pixtral, Some((width, _))) = (kind, m.pictures()) {
+                let need = new.iter().map(|&k| 4 * width * shape.rows(eyes.seen[k].grid)).sum::<usize>() as u64;
+                let mut lent = 0;
+                for _ in 0..ASKED {
+                    let lacks = available().map_or(0, |free| (need + eyes.free[0]).saturating_sub(free));
+                    if lacks > 0 {
+                        lent += m.lend(lacks).map_err(|e| Some(format!("the experts could not lend RAM for the pictures: {e}")))?;
+                    }
+                }
+                if lent > 0 {
+                    eprintln!("{id}: {:.2} GB of the experts' RAM lent while its pictures are encoded", lent as f64 / 1e9);
+                }
+                if let Some(why) = short(new.len(), need, available(), eyes.free[1]) {
+                    eprintln!("{id}: {why}; the request is refused, and the engine goes on");
+                    return Err(Some(why));
+                }
+            }
+            let gpu = m.gpu();
+            eprintln!("now {id}: looking at {} new pictures", new.len());
+            let (t0, before, mut read_s, mut peak) = (Instant::now(), gpu.and_then(|g| g.vram()), None, None);
+            let refused = |what: &str, e: io::Error| {
+                let why = format!("the vision part could not {what}: {e}");
+                eprintln!("{id}: {why}; the request is refused, and the engine goes on");
+                Some(why)
+            };
+            let mut vision = match eyes.vision.take() {
+                Some(vision) => vision,
+                None => {
+                    let vision = Vision::open(&eyes.file, gpu, eyes.cap).map_err(|e| refused("be read", e))?;
+                    read_s = Some(t0.elapsed().as_secs_f64());
+                    vision
+                }
+            };
+            let mut rest = &new[..];
+            while !rest.is_empty() {
+                if gone() {
+                    eprintln!("{id}: the client went away while its pictures were encoded, {} of {} done", new.len() - rest.len(), new.len());
+                    eyes.vision = Some(vision);
+                    return Err(None);
+                }
+                let grids: Vec<[usize; 2]> = rest.iter().map(|&k| eyes.seen[k].grid).collect();
+                let (now, later) = rest.split_at(vision.together(&grids));
+                let list: Vec<([usize; 2], Rc<Vec<u8>>)> = now.iter().map(|&k| (eyes.seen[k].grid, eyes.seen[k].held.clone().expect("a picture has its rows or what is held of it"))).collect();
+                // On an error the vision part is let go of: the next picture has it opened anew.
+                let (rows, report) = vision.encode(gpu, &list.iter().map(|(grid, held)| (*grid, &held[..])).collect::<Vec<_>>()).map_err(|e| refused("encode a picture", e))?;
+                peak = peak.max(report.peak_vram);
+                for (&k, rows) in now.iter().zip(rows) {
+                    eyes.seen[k].rows = Rc::new(rows);
+                    if kind == Kind::Qwen {
+                        eyes.seen[k].held = None; // its rows stay for as long as the conversation sends it
+                    }
+                }
+                rest = later;
+            }
+            eyes.vision = Some(vision);
+            gpu.into_iter().for_each(|g| g.wait()); // the encoder's working VRAM is the experts' again before the prompt runs
             let vram = match (peak, before) {
                 (Some(peak), Some((budget, before))) => format!("; VRAM in use {:.2} GB before, {:.2} at the most, of a budget of {:.2}", before as f64 / 1e9, peak as f64 / 1e9, budget as f64 / 1e9),
                 _ => String::new(),
             };
             let read = read_s.map_or("kept from before".to_string(), |s| format!("read in {s:.2} s"));
-            eprintln!("{id}: pictures new to the server: {new}; the vision part {read}, they were encoded in {:.2} s{vram}", t0.elapsed().as_secs_f64() - read_s.unwrap_or(0.0));
+            eprintln!("{id}: pictures new to the server: {}; the vision part {read}, they were encoded in {:.2} s{vram}", new.len(), t0.elapsed().as_secs_f64() - read_s.unwrap_or(0.0));
+        }
+        for (p, &(_, by)) in pictures.iter_mut().zip(marks).filter(|(p, _)| needed(p)) {
+            p.rows = eyes.seen.iter().find(|s| known(s, by)).expect("a picture of the request").rows.clone();
         }
         Ok(())
+    }
+
+    /// Once a prompt is read: where the rows of all its pictures are more than stay (`Eyes::most`), those lose theirs whose places the
+    /// context holds whole, the earliest first, if what is held of them can be encoded again. The model has its `pictures` anew
+    /// then, or it would keep the rows.
+    pub(super) fn let_go(&mut self, mut pictures: Vec<Picture>, marks: &[(usize, u64)]) {
+        let shape = self.format.marks(&self.tok);
+        let (Server { eyes: Some(eyes), m, held, .. }, Some(shape)) = (self, shape) else { return };
+        let kind = eyes.kind;
+        let mut kept: usize = eyes.seen.iter().map(|s| 4 * s.rows.len()).sum();
+        let before = kept;
+        for s in eyes.seen.iter_mut().filter(|s| s.held.is_some()) {
+            let its = kind.identity(s.hash, s.grid);
+            let mut copies = pictures.iter_mut().zip(marks).filter(|(_, mark)| mark.1 == its).map(|(p, _)| p);
+            if kept <= eyes.most || s.rows.is_empty() || !copies.all(|p| p.at + shape.rows([p.nx, p.ny]) <= held.len()) {
+                continue;
+            }
+            kept -= 4 * s.rows.len();
+            s.rows = Default::default();
+            pictures.iter_mut().zip(marks).filter(|(_, mark)| mark.1 == its).for_each(|(p, _)| p.rows = Default::default());
+        }
+        if kept < before {
+            m.see(pictures);
+        }
     }
 
     /// Where the read of `prompt` would begin by what the server holds of it: the context, a parked conversation or a chat
@@ -399,7 +502,7 @@ impl Server {
     /// A request's body, its pictures looked at (`look`); or why not: the refusal's kind for the log and its message for
     /// the client, or None where the client went away while its pictures were decoded (the log says so).
     pub(super) fn looked(&self, s: &TcpStream, body: &[u8]) -> Result<(Json, Vec<Look>), Option<(Refused, String)>> {
-        let mut body = parse(body, self.m.ctx).map_err(Some)?;
+        let mut body = parse(body, self.m.ctx()).map_err(Some)?;
         match look(self.eyes.as_ref(), &mut body, &|| gone(s)) {
             Ok(looks) => Ok((body, looks)),
             Err(Unlooked::Many(pictures)) => Err(Some((Refused::Pictures { pictures }, too_many(pictures)))),
@@ -424,7 +527,7 @@ pub fn picture_costs(body: &[u8]) -> [f64; 3] {
         1e3 * t.elapsed().as_secs_f64()
     }).fold(f64::INFINITY, f64::min);
     let parsed = best(&mut |_| drop(std::hint::black_box(parse(body, usize::MAX).expect("the body"))));
-    let mut eyes = Eyes::new(PathBuf::new(), PICTURE_TOKENS);
+    let mut eyes = Eyes::new(PathBuf::new(), Kind::Qwen, Kind::Qwen.cap());
     let first = look(Some(&eyes), &mut json.clone(), &|| false).expect("pictures the server takes");
     eyes.seen = first.iter().map(Seen::known).collect();
     let bytes = best(&mut |mut copy| {
@@ -438,12 +541,13 @@ pub fn picture_costs(body: &[u8]) -> [f64; 3] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use crate::qwen4_vision::tests::png;
+    use crate::qwen4_vision as qwen;
+    use crate::vision::{decode, tests::png};
 
     /// Base64 text of `bytes`, without padding (`base64` reads it either way).
-    fn base64_of(bytes: &[u8]) -> String {
+    pub(in crate::server) fn base64_of(bytes: &[u8]) -> String {
         const SIXES: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         bytes.chunks(3).flat_map(|c| {
             let n = c.iter().fold(0u32, |n, &b| n << 8 | b as u32) << (8 * (3 - c.len()));
@@ -457,27 +561,35 @@ mod tests {
         Json::parse(&format!(r#"{{"messages": [{{"role": "{role}", "content": [{}]}}]}}"#, vec![part; n].join(", "))).unwrap()
     }
 
-    /// A picture is held at the size the encoder takes from the moment it is decoded, and those pixels are what
-    /// the encoder made of the whole picture before (`Vision::encode`: `resize` to `target_size`), so a picture the
+    /// A picture of Qwen4's is held at the size the encoder takes from the moment it is decoded, and those pixels are what
+    /// the encoder made of the whole picture before (`resize` to `target_size`), so a picture the
     /// server took before is the same rows. Twenty of 10,000 x 10,000 in one request were held whole, 6 GB at once.
     #[test]
     fn a_picture_is_held_at_the_size_the_encoder_takes() {
-        let eyes = Eyes::new(PathBuf::new(), 64);
+        let eyes = Eyes::new(PathBuf::new(), Kind::Qwen, 64);
         for (w, h, sized) in [(400, 300, (288, 192)), (288, 192, (288, 192)), (50, 20, (160, 64))] {
             let rgb: Vec<u8> = (0..w * h * 3).map(|i| ((i * 7 + i / (w * 3) * 13) % 251) as u8).collect();
             let file = png(w, h, 3, &rgb);
-            assert_eq!(vision::decode(&file).as_ref(), Ok(&(w, h, rgb.clone())));
-            let (w2, h2) = vision::target_size(w, h, vision::MIN_TOKENS, 64);
+            assert_eq!(decode(&file).as_ref(), Ok(&(w, h, rgb.clone())));
+            let (w2, h2) = qwen::target_size(w, h, qwen::MIN_TOKENS, 64);
             assert_eq!((w2, h2), sized);
-            let encoders = if (w2, h2) == (w, h) { rgb.clone() } else { vision::resize(&rgb, w, h, w2, h2) };
+            let encoders = if (w2, h2) == (w, h) { rgb.clone() } else { qwen::resize(&rgb, w, h, w2, h2) };
             let looks = look(Some(&eyes), &mut request("user", &base64_of(&file), 2), &|| false).unwrap();
             assert_eq!(looks.len(), 2);
             for l in &looks {
                 assert_eq!(l.grid, [w2 / 32, h2 / 32]);
             }
-            assert!(looks[0].pixels == Some((w2, h2, encoders.clone())), "{w} x {h}: the pixels the encoder took before");
-            assert!(looks[1].pixels.is_none(), "{w} x {h}: the second copy is not decoded again");
+            assert!(looks[0].held == Some(encoders.clone()), "{w} x {h}: the pixels the encoder took before");
+            assert!(looks[1].held.is_none(), "{w} x {h}: the second copy is not decoded again");
         }
+    }
+
+    /// The RAM that new pictures' rows need, and why not.
+    #[test]
+    fn rows_that_ram_has_no_room_for() {
+        let gb = 1_000_000_000;
+        assert_eq!((short(9, gb, None, gb), short(9, gb, Some(2 * gb), gb)), (None, None));
+        assert!(short(9, gb, Some(2 * gb - 1), gb).unwrap().starts_with("the request's 9 new pictures take 1.00 GB of RAM and 1.0 GB have to stay free beside them, and the PC has 2.00 GB:"));
     }
 
     /// A request's pictures for the vision part are counted before any is decoded, and more than `MOST_PICTURES` are
@@ -485,7 +597,7 @@ mod tests {
     #[test]
     fn a_requests_pictures_have_a_cap() {
         const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-        let eyes = Eyes::new(PathBuf::new(), 1024);
+        let eyes = Eyes::new(PathBuf::new(), Kind::Qwen, 1024);
         let count = |eyes: Option<&Eyes>, role: &str, n: usize| look(eyes, &mut request(role, DOT, n), &|| false).map(|l| l.len());
         assert_eq!(count(Some(&eyes), "user", MOST_PICTURES), Ok(MOST_PICTURES));
         assert_eq!(count(Some(&eyes), "user", MOST_PICTURES + 1), Err(Unlooked::Many(MOST_PICTURES + 1)));

@@ -78,7 +78,7 @@ try {
     assert.deepEqual(Object.keys(state.app.tune.files), [IQ4]);
 
     // 2. Refused: a file a tune does not cover, a re-check with no tune saved, the battery, a stop with nothing under way.
-    assert.deepEqual(await post("/api/app/tune", { word: "qwen" }), { status: 400, error: "qwen is not a file a tune covers: one of Qwen4-35B-A3B's" });
+    assert.deepEqual(await post("/api/app/tune", { word: "qwen" }), { status: 400, error: "qwen is not a file a tune covers: one of Qwen4-35B-A3B's or NemoChonk-Nano's" });
     assert.deepEqual(await post("/api/app/tune", { word: WORD, check: true }), { status: 409, error: "this card has no tune of this file to check: Tune makes one" });
     process.env.KEYHOLE_TEST_BATTERY = "1";
     assert.deepEqual(await post("/api/app/tune", { word: WORD }), { status: 409, error: PLUG_IN });
@@ -179,7 +179,7 @@ try {
     const forgot = await post("/api/app/tune-forget", { word: WORD });
     assert.deepEqual([forgot.status, forgot.said, kept().entry], [200, `this card's tune of ${IQ4} is forgotten: the defaults run`, null]);
     await until(s => s.app.tune.files[IQ4]?.state === "none", "the account after Forget");
-    assert.deepEqual(await post("/api/app/tune-forget", { word: "qwen" }), { status: 400, error: "qwen is not a file a tune covers: one of Qwen4-35B-A3B's" });
+    assert.deepEqual(await post("/api/app/tune-forget", { word: "qwen" }), { status: 400, error: "qwen is not a file a tune covers: one of Qwen4-35B-A3B's or NemoChonk-Nano's" });
 
     // 8. After a driver update the account says unverified, with the load's line.
     fs.writeFileSync(tunes, JSON.stringify({ ...JSON.parse(before), driver: "D3" }));

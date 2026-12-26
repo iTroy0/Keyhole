@@ -20,13 +20,16 @@ export function reader(log, effort, take = null) {
     const n = { requests: 0, run: 0, kept: 0, read: 0, written: 0, wrote: 0, caps: 0, told: 0, tiers: [0, 0, 0, 0], stands: false, lean: false, lora: "", prompt: 0, mtp: null, ple: null, repacked: 0,
         passes: 0, drafted: 0, made: 0, held: 0, bands: {}, speeds: [], last: null, peakWrite: 0, peakRead: 0, lastWrite: null,
         kinds: [[0, 0], [0, 0], [0, 0]], kindLast: [null, null, null], kindBest: [0, 0, 0] };
-    let live = { id: "", reading: 0, written: 0 }, pace = { id: "", points: [] };
+    let live = { id: "", reading: 0, left: null, written: 0 }, pace = { id: "", points: [] };
     const num = x => Math.round(+x).toLocaleString("en-US"), rate = (count, seconds, digits = 0) => (count / Math.max(+seconds, 0.01)).toFixed(digits);
     // What the load says the engine runs without, each said once, in the order the engine said them.
     const note = text => { if (!s.note.includes(text)) s.note = s.note ? `${s.note}; ${text}` : text; };
     const rules = [
-        [rx`^now (${ID}): (?:reading (\d+) of \d+ prompt tokens|read \d+ of (\d+) in|written (\d+) in)`, m => { live = { id: m[1], reading: +(m[2] ?? m[3] ?? 0), written: +(m[4] ?? 0) }; }],
-        [rx`^(${ID}): \d+ prompt tokens`, m => { if (live.id === m[1]) live = { id: "", reading: 0, written: 0 }; }],
+        // `left`: the seconds the rest of the prompt takes at the pace so far, once a piece of it is read.
+        [rx`^now (${ID}): (?:reading (\d+) of \d+ prompt tokens|read (\d+) of (\d+) in ([\d.]+) s|written (\d+) in)`, m => {
+            live = { id: m[1], reading: +(m[2] ?? m[4] ?? 0), left: m[3] >= 512 ? ((m[4] - m[3]) * m[5]) / m[3] : null, written: +(m[6] ?? 0) };
+        }],
+        [rx`^(${ID}): \d+ prompt tokens`, m => { if (live.id === m[1]) live = { id: "", reading: 0, left: null, written: 0 }; }],
         [/^loaded in [\d.]+ s: \d+ experts in VRAM/, (m, line) => {
             Object.assign(s, { state: "Starting", mode: line.includes("never waits") ? "Never waits for the SSD" : "Exact", head: "off" });
             if (line.includes("NOT locked")) note("RAM is not locked: Windows may page experts out, and replies slow down");
@@ -36,7 +39,7 @@ export function reader(log, effort, take = null) {
             if (m[2] - m[1] >= 0.5) note(`RAM is locked short of what was asked, ${m[1]} of ${m[2]} GB: fewer experts fit in RAM, and more are read from the SSD`);
         }],
         [/^the GPU is opened as wgpu opens it/, () => { note("The GPU is opened without the copy engine, RAM it reads in place, uncached memory and its matrix units"); }],
-        [/writing with the head: at most (\d+) drafts a pass/, m => { s.head = `on, up to ${m[1]} drafts a pass`; }],
+        [/writing with the head: at most (\d+) drafts a pass|^\s*drafting head: at most (\d+) tokens a pass/, m => { s.head = `on, up to ${m[1] ?? m[2]} drafts a pass`; }],
         [/^\s*KEYHOLE_IQ4:/, () => { n.lean = true; }],
         [/^KEYHOLE_LORA: \d+ tensors merged from (.+?): ranks? /, m => { n.lora = m[1].split(/[\\/]/).pop().replace(/\.gguf$/i, ""); }],
         // The drafting head a start chose with --mtp or --no-mtp (engine/src/qwen4/mtp.rs): its mode, its file and packing;
@@ -52,6 +55,10 @@ export function reader(log, effort, take = null) {
         [rx`^${ID}: the thinking reached its cap`, () => { n.caps++; }],
         [rx`^now ${ID}: reading (\d+) of (\d+) prompt tokens`, m => { Object.assign(s, { state: "Reading", used: (n.prompt = +m[2]), now: `${num(m[1])} new tokens of a prompt of ${num(m[2])}`, speed: "" }); }],
         [rx`^now ${ID}: read (\d+) of (\d+) in ([\d.]+) s`, m => { Object.assign(s, { state: "Reading", now: `${num(m[1])} of ${num(m[2])} tokens`, speed: `${rate(m[1], m[3])} tok/s` }); }],
+        // Before the prompt is read, where the pictures new in it take the model's vision part some seconds.
+        [rx`^now ${ID}: looking at (\d+) new pictures?`, m => { Object.assign(s, { state: "Looking at pictures", now: `${num(m[1])} new`, speed: "" }); }],
+        // Refused there, or its client gone, the request has no line of record.
+        [rx`^${ID}: (?:the client went away while its pictures were encoded|.*; the request is refused, and the engine goes on)`, () => { Object.assign(s, { state: "Idle", now: "", speed: "" }); }],
         // While a reply is written: its pace over the last 3 seconds of the engine's counts (two a second), so
         // that a slower start does not weigh on the figure until the reply ends. The line of record gives its average.
         [rx`^now (${ID}): written (\d+) in ([\d.]+) s`, m => {

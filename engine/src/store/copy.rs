@@ -21,18 +21,20 @@ pub(super) fn smaller(asked: usize, now: usize) -> Option<usize> {
     (less > 0 && less >= asked / 4 * 3).then_some(less)
 }
 
-/// One unbuffered read of a matrix: `len` bytes at `offset`, both whole pages, of which the
+/// One unbuffered read of a matrix: `len` bytes at `offset` of file `file`, both whole pages, of which the
 /// matrix is bytes `skew..need` (a read that crosses the end of the file comes back short, but
 /// never shorter than `need`). It goes to address `to`, as `form` says, for RAM slot `slot`. `queued`: when it
 /// was pushed, for the log. `kind`: FRONT or HURRIED if something waits for it, 0 if it was read
 /// ahead and nothing has asked since.
 pub(super) struct Read {
+    pub(super) file: usize,
     pub(super) offset: u64,
     pub(super) len: usize,
     pub(super) skew: usize,
     pub(super) need: usize,
     pub(super) to: usize,
     pub(super) slot: u32,
+    pub(super) part: usize, // of the expert: 0 gate, 1 up, 2 down
     pub(super) form: Form,
     pub(super) queued: u64,
     pub(super) kind: u64,
@@ -100,8 +102,8 @@ impl Mix {
 }
 
 /// An expert whose bytes come from memory the caller had the GPU copy them into, not from the
-/// file (`Store::prefetch_from`): its slot, where its three matrices are, each split as VRAM
-/// holds them (kernels::pack_expert), and how many of their blocks are in place, the gate's first.
+/// file (`Store::prefetch_from`): its slot, where its matrices are, each split as VRAM
+/// holds them (kernels::pack_expert), and how many of their blocks are in place, the first matrix's first.
 pub(super) struct Copy {
     pub(super) slot: u32,
     pub(super) from: *const u8,
@@ -122,7 +124,7 @@ pub(super) enum Form {
     Small([u8; 16]),
 }
 
-/// Carries out one read in a reader thread: into place, or into `own` and from there in its form.
+/// Carries out one read in a reader thread, `file` being the read's: into place, or into `own` and from there in its form.
 pub(super) fn carry_out(file: &File, other: Option<&File>, format: Format, job: &Read, own: &mut Vec<Page>, narrow: &mut Vec<Page>) -> io::Result<()> {
     let direct = matches!(job.form, Form::File);
     if !direct && own.len() * PAGE < job.len {

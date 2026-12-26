@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.join(import.meta.dirname, '..');
-const { keyhole, llamacpp } = JSON.parse(fs.readFileSync(path.join(root, 'app', 'numbers.json'), 'utf8'));
+const { keyhole, nemochonk, llamacpp } = JSON.parse(fs.readFileSync(path.join(root, 'app', 'numbers.json'), 'utf8'));
 const { version, date } = keyhole;
 
 const places = (n) => (x) => x.toLocaleString('en-US', { minimumFractionDigits: n, maximumFractionDigits: n });
@@ -47,6 +47,10 @@ const PAGES = {
     ...all.map((f) => ({
       find: new RegExp(`\\| ${f.k.name} \\| \\*\\*[\\d.,]+\\*\\* \\| [\\d,]+ \\| [\\d.,]+ / [\\d.,]+ \\| \\**[\\d.,]+\\** \\|`, 'g'),
       now: `| ${f.k.name} | **${two(f.k.writing)}** | ${whole(f.k.vram)} | ${two(f.k.p150)} / ${two(f.k.tool)} | ${f === xs ? `**${two(f.k.deep)}**` : two(f.k.deep)} |`,
+    })),
+    ...Object.values(nemochonk.files).map((f) => ({
+      find: new RegExp(`\\| ${f.name.replace('GSQ-RCO-', '')} \\| \\*\\*[\\d.,]+\\*\\* \\| [\\d.]+ \\| [\\d,]+ \\| [\\d,]+ \\| [\\d,]+ \\| [\\d,]+ \\|\\n`, 'g'),
+      now: `| ${f.name.replace('GSQ-RCO-', '')} | **${one(f.writing)}** | ${two(f.pass)} | ${whole(f.prompt)} | ${whole(f.tool)} | ${whole(f.long)} | ${whole(f.vram)} |\n`,
     })),
     at`(on which Keyhole ${version}
 ran)`,

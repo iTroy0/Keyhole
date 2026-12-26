@@ -406,6 +406,39 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | The scratch from RAM at the default load | measured | lost | 759.71 and 772.05 tok/s for 781.97 and 768.56 | — |
 | The scratch's own room in VRAM (a switch, built and taken out) | measured | lost | 1,054.6 tok/s for 1,409.4; the code reply 58.0 for 118.3 | 2026-12-13 |
 
+### NemoChonk-Nano
+
+| Idea | How judged | Verdict | The number that decided it | When |
+|---|---|---|---|---|
+| Reading ahead from the drive what the same token picked where it stood before | replayed | no gain | 1 to 5% of the misses foreseen | 2026-12-25 |
+| RAM's experts read into the processor's cache while the GPU works, by what was picked lately | replayed | not built | 17 to 19% of the CPU's experts among the eight foreseen a stage | 2026-12-25 |
+| An expert's two reads in other pieces and orders | measured | no gain | 800 to 824 us for some 820 | 2026-12-25 |
+| The CPU told of a stage's picks without a barrier, a product running beside them | measured | lost | 0.8 to 0.9 ms a token more once the CPU has work, 0.3 less where it has none | 2026-12-25 |
+| The copies of experts that trade places left to the next pass's submission | measured | lost | 1.46 ms to the first stage for 0.90 | 2026-12-25 |
+| Products for 2, 3 and 4 positions side by side in one thread | measured | lost | 8.83, 9.41 and 11.06 ms a pass for 8.56, 8.90 and 10.10 | 2026-12-25 |
+| Sixteen trades behind a pass of four tokens in place of eight | measured | no gain | VRAM served 70.0% of the picks for 68.7%, the pass took 33.6 ms for 33.2 | 2026-12-25 |
+| Weights read ahead beside small kernels in passes of 2 to 4 tokens | measured | no gain | 34.24 ms a pass of four for 33.48 and 33.72 | 2026-12-25 |
+| A long run's products over a tile of rows for all positions before the next tile | measured | no gain | 9.6 T multiply-adds a second on rows of 3,072 as before, less on short rows | 2026-12-25 |
+| Experts trading places between a prompt's short pieces (as built first) | measured | taken out | 117 tok/s in pieces of 160 for 147 without | 2026-12-25 |
+| Eight experts laid out at a time in a long prompt in place of four, and 64 or 96 places for them in place of 48 | measured | no gain | 456 to 466 tok/s for 458 to 467; 462 and 463 for 449, one run each | 2026-12-25 |
+| A prompt's end ranked by its last run alone | measured | no gain | 0.2 to 0.3 s more read time for 0.2 s less over 300 written tokens | 2026-12-25 |
+| Experts of a long prompt's next stage laid out before its picks are known, by the run before | measured | no gain | 484.2 tok/s for 484.9 | 2026-12-25 |
+| The same with those that the drive has to give | measured | lost | 452.2 tok/s for 482.6 | 2026-12-25 |
+| Passes of up to six tokens in place of four, with the drafting head, on IQ3_XXS | measured | no gain | 127.8 tok/s for 127.0 over three replies, for 63 MB of VRAM | 2026-12-26 |
+| More trades a written token, and uses remembered for longer, on IQ3_XXS | measured | no gain | 128.7 and 129.6 tok/s for 129.1 | 2026-12-26 |
+| Joint products of a block's packings in runs longer than a written pass | measured | taken out | the driver took 40 s for a file's kernels at its first load, 30 of them 1 to 9 s each | 2026-12-26 |
+| The IQ packings' grids in workgroup memory for every product on the card | measured | kept in part | 17.3 us for 14.6 on 4,096 rows in IQ3_S; pays from 256 threads on, for the 2-bit packings and the experts' first matrix | 2026-12-26 |
+| IQ4_XS decoded through a table of pairs of half floats | measured | lost | 16.5 us for 15.3, and 1,134 for 826 on the output matrix at two positions | 2026-12-26 |
+| An expert's last matrix on the CPU begun between the other experts' first ones | measured | no gain | 45.2 us an expert for 44.9 (IQ3_XXS, three a call) | 2026-12-26 |
+| A prompt's piece of 180 to 1,023 tokens read by the faster of two pure ways, all of VRAM's missing experts on the CPU or all over the link, as a load learns it from its own runs | measured | replaced | 605 tokens in 1.14 and 1.17 s; in 0.76 with those that few positions picked on the CPU and the others over the link ([nemochonk.md](nemochonk.md#10-how-a-run-is-carried-out)) | 2026-12-26 |
+| 96 places for experts of a long run in VRAM in place of 48, a helping waiting for all of them | measured | no gain | 687 tokens in 1.01 s for 0.97 with 48 places and helpings of a third of them | 2026-12-26 |
+| The commands behind a stage of a long run made while its picks are waited for, not at the stage's end | measured | no gain | 981 tok/s for 1,014 and 1,024 on 1,060 tokens, though the card stood still for 1.3 ms a stage there | 2026-12-26 |
+| Experts that leave VRAM before a prompt put back in place in RAM by all threads in place of one | measured | no gain | 127 of them in 50.5 ms for 52 to 53.6 | 2026-12-26 |
+| The same attention kernels for rounds of few rows as for rounds of 64 | measured | not taken | 61.7 us for 33.1 at one row, 106.8 for 121.1 at 32 | 2026-12-26 |
+| Two or more rows of the attention's scores a thread, or two keys | measured | no gain | 60.7 to 78 us a round for 65.4; 70 with two keys | 2026-12-26 |
+| All four units of a sum asked for at once in products of rows of 4,096 weights | measured | lost | 2,981 us for 1,377 with two at a time (3,072 rows in Q8_0, 1,024 positions) | 2026-12-26 |
+| IQ3's grids on AVX2 stored once for each pattern of signs | measured | no gain | 75.3 us for 79.1 at one position, slower by columns, for 48 KB of tables | 2026-12-26 |
+
 ## Index by area
 
 One line an area; every entry is below, in the order listed. Overturned ones are marked.
@@ -427,6 +460,7 @@ One line an area; every entry is below, in the order listed. Overturned ones are
 - [A picture's encoder](#a-pictures-encoder): the attention through workgroup memory without its rescale, with four keys' sums side by side, with more queries a tile; eight numbers a scalar load; a product's next block asked for early
 - [Tuning a card's kernel shapes](#tuning-a-cards-kernel-shapes): Q5_K's batch product as built on the RX 7900 GRE; the verdict's runs timed as they come after a change of set; the bits compared from the first run after the timed session; the verdict's pieces read once each, at their own depths; every piece read by the three arms.
 - [On an RX 9070 XT and a Ryzen 9 5900X](#on-an-rx-9070-xt-and-a-ryzen-9-5900x): the CPU's pool on fewer threads; UD-IQ4_XS's experts by expert on RDNA4's matrix units; the scratch from RAM at the default load; the scratch's own room in VRAM.
+- [NemoChonk-Nano](#nemochonk-nano): passes of six tokens; joint products in longer runs; the IQ packings' grids in workgroup memory; reading ahead by what a token picked before; the processor's cache filled ahead; an expert's reads in other pieces; the picks handed over without a barrier; products for a few positions at once; more trades a pass; trades between a prompt's short pieces; the drafting head's experts in VRAM and lower floors for its drafts; a picture's attention laid out otherwise; experts laid out, or read, before their stage's picks are known.
 
 ## Reading from the drive
 
@@ -2826,3 +2860,59 @@ settings; the commands and every number are in [results/cards.md](../results/car
   392.59, 400.16, 333.53 for 610.77, 629.31, 585.93 and wrote 43.27, 67.14, 63.65 for 94.15, 133.93, 126.88.
   The packed scratch already has room in the batch's rows, and the path's taking of the store's RAM (6.3 to
   15.0 GB host-visible) is the cost. [results/reading.md](../results/reading.md#a-long-read-on-the-rx-9070-xt-the-balances-prices-and-the-scratchs-room-2026-12-13).
+
+## NemoChonk-Nano
+
+Measured on the reference PC on 2026-12-25 while the model's path was built, on unsloth's UD-Q4_K_XL. The speeds are of single runs with the machine
+to itself unless an entry says otherwise, and of the engine as it was that hour: they compare with their partner in the same line, not with the speeds in
+[benchmarks.md](benchmarks.md). How the path works now: [nemochonk.md](nemochonk.md#10-how-a-run-is-carried-out).
+
+- **Reading ahead from the drive what the same token picked before.** Counted on recorded picks: of the experts that a written token had to read, 1 to 5% were
+  picked where the same token stood before, 0 to 3% where the same two tokens did. What a token misses in RAM is by its nature what was not picked lately.
+- **RAM's experts into the processor's cache ahead of time.** Of the experts that the CPU computes, 8 to 9% are among the three of their stage in RAM that were
+  used last, 17 to 19% among eight, and 9 to 14% were picked by the token before. Eight experts are 27 MB a stage for one hit in five.
+- **An expert's reads in other pieces.** Its two reads take some 820 us. In 2 to 8 pieces: 800 to 824. The first matrix first with fewer reads at once: 866 to
+  1,700. Small reads or a spinning thread to keep the drive awake: 902 to 954 for 908 asleep. (Other jobs ran beside two of the three probes.)
+- **The picks handed over without a barrier.** The CPU hears of a stage's picks by an event behind a barrier; set by the kernel's stage alone, the mixer's input
+  product ran beside the picks. With no work for the CPU that spared 0.3 ms a token, with 200 us a stage it cost 0.8 to 0.9, for the picks then took some
+  50 us instead of 10 to arrive.
+- **The trades' copies in the next submission.** The wait for stage 0 grew from 0.90 to 1.46 ms, more than the submission had cost.
+- **Products for a few positions at once.** One matrix row's sums for 2, 3 or 4 positions side by side in a thread: 8.83, 9.41 and 11.06 ms of products a pass.
+  A workgroup a position, each reading the row from the card's cache, takes 8.56, 8.90 and 10.10.
+- **More trades behind a pass of four tokens.** Sixteen: 70.1 and 69.9% of the picks from VRAM for 68.7 and 68.6%, and 33.72 and 33.48 ms a pass for 33.50 and 32.84.
+- **Weights read ahead in passes of 2 to 4 tokens.** 0.1 to 0.2 ms less in a benchmark of the kernels alone and nothing in the engine (34.24 ms for 33.72 and
+  33.48), where the CPU and the drive are what a pass waits for. A single token keeps it.
+- **Products in tiles.** A tile of rows for all positions of a long run before the next tile: as fast as the way taken on rows of 3,072 and 4,096 weights, slower on
+  rows of 768 and 1,536. Groups of 12, 20, 24 or 32 positions were slower than 16 nearly everywhere.
+- **Trades between a prompt's short pieces.** The experts that a piece picked most came into VRAM for the next one. A conversation read in pieces of 160 tokens
+  went at 117 tokens a second with them and at 147 without: a trade's two trips over the link cost more than the CPU's work they spared.
+- **Settings of a long prompt.** Eight experts laid out at a time for four, helpings from 8 or 48 experts on, 64 or 96 places for travelling experts for 48: all
+  within the runs' spread.
+- **A prompt's end ranked by its last run.** 1,463 trades for some 400, 0.2 to 0.3 s more reading, 0.2 s less over the 300 tokens written behind 6,579, nothing
+  behind 12,177.
+- **The drafting head's experts in VRAM at the start.** Those that a table of counts names, in the place of the model's last ones: 60.6 tokens a second over five ordinary
+  replies of 420 tokens, for 61.2 and 60.5 with all of the head's experts in RAM at the start, which was taken.
+- **A lower floor for the head's drafts.** The product of the drafts' shares at 0.8 or more and copies from 0.5 on: 58.6 tokens a second on the same replies, for 59.5 and
+  59.1 with 0.85 and 0.7, which were taken (54.9 and 53.8 without the head).
+- **A picture's attention laid out otherwise.** On 1920 x 1080 pixels at 1,024 tokens, by the card's clock, one run each and noisy: with the scores of 64 rows side by side
+  the softmax took 558 ms for 180 and the values' sums 587 for 541; those sums with 8 or 32 of a head's numbers a workgroup for 16, 851 and 1,117 ms. Rounds of 256
+  queries for 64 took 432 ms for 541 there and 50 MB more VRAM, which would have been experts': not taken.
+- **The next stage's experts read from the drive before its picks are known.** A run that picks four of five experts of a stage picks nearly all of the next
+  one's, so those that neither VRAM nor RAM held were asked of the drive while the card was at the mixer. On a prompt of 12,177 tokens in one run the wait
+  for the drive went from 1,416 and 1,446 ms to 49 and 52, but the card, which had worked meanwhile, was waited for longer: 1,221 and 1,220 tokens a second for 1,191 and 1,187,
+  with 990 experts read for nothing. On one of 6,579 it was slower: 1,078 and 1,078 for 1,111 and 1,113 (1,095 for nothing). The card sets the pace of such runs.
+- **Experts of the next stage laid out ahead.** By the picks of the run before, 1,218 experts a run were laid out before their stage's picks were known, 29 of
+  them for nothing, and the prompt was read as fast: the CPU lays them out in any case, only earlier. Reading ahead from the drive the same way lost 6%, for the
+  reads of what was needed at once stood behind it.
+- **Passes of up to six tokens.** With room for two more copies of the states, and the head going on behind drafts it is surest of (0.95, 0.98, 0.97 and 0.97 together), IQ3_XXS wrote
+  1,260 tokens of three ordinary replies at 127.8 tokens a second for 127.0: 1.82 tokens a pass for 1.78, 1.64 steps of the head for 1.52. A program 0.6% faster, a tool's call 0.9% slower,
+  a review 1.9% faster. The copies take 63 MB of VRAM.
+- **More trades on a file that VRAM and RAM hold.** Up to eight experts a written token and sixteen a pass, for four and eight: 128.7 tokens a second for 129.1 on those replies; uses with a half-life
+  of 64 tokens for 32: 129.6.
+- **Joint products for longer runs.** The six packings of a mixer's input go in one dispatch in a written pass (`products::joint`). In longer runs they did too, at first: 3.43 ms for 5.36 on eight
+  positions, 14.2 for 17.7 on 64. But a joint kernel is one block's own, and a file of 31 different lists of packings then has 365 kernels for 85: 40 s of the driver's compiler at the first load,
+  30 kernels for runs of 64 and more taking 1 to 9 s each. A prompt has one such short run, so the parts go one after another there.
+- **The packings' grids on the card.** In workgroup memory, written by each workgroup first, a grid pays only where 256 threads share it: IQ3_S 17.3 us for 14.6 on 4,096 rows of 3,072 with 32 threads, IQ2_S 31.1
+  for 14.9. Written by literals in place of copies of a constant array, 1,210 us for 481 on a matrix of the output's size.
+- **Hidden values that the CPU could look at sooner.** Finer tasks for an expert's first matrix (two to four times as many): 1 to 3 us less for a call of one expert, 1 to 3 more for two and three. Asking for memory further
+  ahead, by 768 to 6,144 bytes: within 0.6 us.

@@ -63,7 +63,7 @@ const meta = (item, at) => [at.auto[item.key] != null ? `auto on this PC: ${at.a
 /** What a setting does, then the starts that take it, its default and its range: the row's title and the line under it. */
 export function about(item, at) {
     const plain = WIDE.includes(item.kind) || item.kind === "choice" || item.kind === "bool";
-    return [item.says, item.only?.says, !plain && meta(item, at).replace(/^./, c => c.toUpperCase()) + "."].filter(Boolean).join(" ");
+    return [(F.exactAlone(at.word) && item.saysAlone) || item.says, item.only?.says, !plain && meta(item, at).replace(/^./, c => c.toUpperCase()) + "."].filter(Boolean).join(" ");
 }
 
 function control(item, at) {
@@ -80,7 +80,7 @@ function control(item, at) {
                 if (answer[item.kind]) set({ [item.key]: answer[item.kind] });
                 else if (answer.status !== 200) { wrong[item.key] = answer.error; again(); } // a dialog that could not open; one closed without a choice says nothing
             } }, "Change…"), unitOf(item)];
-    if (item.kind === "switches") return switches(value ?? [], at.app.switches ?? []);
+    if (item.kind === "switches") return switches(value ?? [], (at.app.switches ?? []).filter(sw => !F.exactAlone(at.word) || takes(sw, at.word)));
     // The field always says its value: one not set shows the value it has then (this PC's, the server's reckoning, the
     // effort's cap, the default), dimmer, and words only where no number says it.
     const fallback = value == null ? defaultOf(item, at) : null;
@@ -102,15 +102,17 @@ function ramShort(at) {
         el("button", { type: "button", class: "link", "data-name": "ram-use", onclick: () => set({ ramGb: best }) }, `Use ${best} GB`));
 }
 /** Under the switch that keeps long chats ready: what a chat takes on the drive (the engine's own figures,
- *  results/long-context.md: Flash-Next's, and Qwen4-35B-A3B's by the bits of its context's keys and values, 16 past 131,072
- *  positions and 32 up to there), and what the ones kept take now. */
+ *  results/long-context.md: Flash-Next's, NemoChonk-Nano's, and Qwen4-35B-A3B's by the bits of its context's keys and values,
+ *  16 past 131,072 positions and 32 up to there), and what the ones kept take now. */
 function savedNote(at) {
     const { chats = 0, bytes = 0 } = at.app.saved ?? {}, own = at.word === "own" && at.s.own?.find(p => p.id === at.s.ownId)?.family;
-    const flash = own ? own === "Qwen3.8-Flash-Next" : (at.app.catalog ?? []).some(m => m.id === "flash-next" && m.files.some(f => f.modes.some(x => x.word === at.word)));
-    return el("p", { class: "setting-note plain", "data-name": "saved-note" }, `100,000 tokens ≈ ${flash ? "6" : at.ctxNow > 131072 ? "2.7" : "5"} GB on the drive.`,
+    const of = id => (at.app.catalog ?? []).some(m => m.id === id && m.files.some(f => f.modes.some(x => x.word === at.word)));
+    const size = (own ? own === "Qwen3.8-Flash-Next" : of("flash-next")) ? "6" : of("nemochonk") ? "2.5" : at.ctxNow > 131072 ? "2.7" : "5";
+    return el("p", { class: "setting-note plain", "data-name": "saved-note" }, `100,000 tokens ≈ ${size} GB on the drive.`,
         at.s.saved && ` Kept now: ${chats} chat${chats === 1 ? "" : "s"}, ${(bytes / 1e9).toFixed(1)} GB.`);
 }
-/** The further switches: a variable of the engine's process by its name, from the list the engine knows, and a value. */
+/** The further switches: a variable of the engine's process by its name, from the list the engine knows (for a model of exact
+ *  mode alone, those it takes), and a value. */
 function switches(list, known) {
     const rows = list.map((sw, i) => el("span", { class: "switch-line" }, el("code", {}, `${sw.name}=${sw.value}`),
         el("button", { type: "button", class: "link small", onclick: () => set({ switches: list.filter((x, k) => k !== i) }) }, "Remove")));

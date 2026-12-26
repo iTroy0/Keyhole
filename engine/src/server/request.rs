@@ -2,17 +2,17 @@
 //! prompt goes through the model and what the server writes into a reply of its own.
 
 use super::conversation::{Call, Message, Role, Tool};
-use super::format::Format;
+use super::format::{Format, Reader};
 use super::pictures::{look, member, too_many, Eyes, Unlooked, GRID};
 use super::shed::{after, rendered, shorten, Edge, Made, Rendered, Shed};
 use super::stops::Stops;
 use super::wire::Refusal;
-use super::{messages, Api, Model};
+use super::{messages, Api};
 use crate::gguf::{self, Gguf};
 use crate::json::Json;
-use crate::qwen;
-use crate::qwen4::{pieces, Picture, Stay};
-use crate::sampling::Sampler;
+use crate::model::{pieces, Model, Picture, Stay};
+use crate::{mistral, qwen};
+use crate::sampling::{Sampler, Sampling};
 use crate::tokenizer::Tokenizer;
 use std::io;
 use std::path::PathBuf;
@@ -99,18 +99,25 @@ pub(super) fn text(v: Option<&Json>, sep: &str) -> Result<String, String> {
     content(v, sep).map(|(text, _)| text)
 }
 
-/// A request that wants its answer as JSON (`response_format`; `output_config.format` in Anthropic's API, `output_format`
-/// before it) says so to the model at the end of the system text of `messages`, for either API: with the schema, where it
-/// gives one, and what its name and description say of it. The model is asked and not held to it, `strict` or not: its
-/// picks are not looked at. Nothing is said for `{"type": "text"}`.
-pub(super) fn ask_for_json(body: &Json, messages: &mut Vec<Message>) -> Result<(), String> {
+/// What a request asks its answer to be: `response_format`; `output_config.format` in Anthropic's API, `output_format`
+/// before it.
+pub(super) fn answer_format(body: &Json) -> Option<&Json> {
     let anthropic = || body.get("output_config").and_then(|c| c.get("format")).or_else(|| body.get("output_format"));
-    let Some(format) = body.get("response_format").or_else(anthropic).filter(|f| **f != Json::Null) else { return Ok(()) };
+    body.get("response_format").or_else(anthropic).filter(|f| **f != Json::Null)
+}
+
+/// A request that wants its answer as JSON (`answer_format`) says so to the model at the end of the system text of
+/// `messages`, for either API: with the schema, where it gives one, and what its name and description say of it. The model
+/// is asked and not held to it, `strict` or not: its picks are not looked at. Nothing is said for `{"type": "text"}`, nor where the template of `chat` has a place of its own
+/// for the schema (`Format::render`).
+pub(super) fn ask_for_json(body: &Json, chat: Format, messages: &mut Vec<Message>) -> Result<(), String> {
+    let Some(format) = answer_format(body) else { return Ok(()) };
     let asked = "Your answer to the user is JSON and nothing else: no words before or after it, and no code fence around it.";
     let own = format.get("json_schema").unwrap_or(format); // OpenAI's puts the schema a level down
     let schema = own.get("schema").filter(|s| s.truthy());
     let asked = match (format.get("type").and_then(Json::str), schema) {
         (Some("text"), _) => return Ok(()),
+        _ if chat == Format::Mistral && mistral::schema(format).is_some() => return Ok(()),
         (Some("json_object"), None) => format!("{asked} It is one JSON object."),
         (Some("json_object" | "json_schema"), schema) => {
             let of = own.get("description").and_then(Json::str).map_or(String::new(), |d| format!(" ({d})"));
@@ -154,15 +161,15 @@ pub(super) fn left_out(body: &Json) -> Vec<&'static str> {
     }
     let number = |key: &str| body.get(key).and_then(Json::number).is_some_and(|n| n != 0.0);
     out.extend(["thread", "mcp_servers", "logit_bias"].into_iter().filter(|key| body.get(key).is_some_and(Json::truthy)));
-    out.extend(["frequency_penalty", "presence_penalty", "min_p"].into_iter().filter(|key| number(key)));
+    out.extend(["frequency_penalty", "presence_penalty"].into_iter().filter(|key| number(key)));
     out.extend(body.get("thinking").and_then(|t| t.get("budget_tokens")).map(|_| "thinking.budget_tokens"));
     out.dedup();
     out
 }
 
-/// The request's messages and tools, as `qwen` takes them; text parts joined by nothing, as the template
-/// writes them.
-fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), String> {
+/// The request's messages and tools, as `format` renders them; text parts joined by nothing, as the templates
+/// write them.
+fn conversation(body: &Json, format: Format) -> Result<(Vec<Message>, Vec<Tool>), String> {
     let sep = "";
     let Some(Json::Array(list)) = body.get("messages").filter(|m| m.truthy()) else { return Err("\"messages\" must be a list of at least one message".into()) };
     let mut messages = vec![];
@@ -196,7 +203,7 @@ fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), String> {
         let (content, pictures) = content(m.get("content"), sep)?;
         messages.push(Message { role, content, reasoning, calls, pictures });
     }
-    ask_for_json(body, &mut messages)?;
+    ask_for_json(body, format, &mut messages)?;
     let mut tools = vec![];
     match body.get("tools") {
         None | Some(Json::Null) => {}
@@ -217,27 +224,26 @@ fn conversation(body: &Json) -> Result<(Vec<Message>, Vec<Tool>), String> {
     Ok((messages, tools))
 }
 
-/// The model's own tokens for an assistant's message, given the prompt's tokens before it (`own`, `qwen::render`).
+/// The model's own tokens for an assistant's message, given the prompt's tokens before it (`own`, `Format::render`).
 pub type Own<'a> = &'a mut dyn FnMut(&[u32], &Message) -> Option<Vec<u32>>;
 
 /// The prompt of a chat-completions request in tokens, with the turns `own` gives, and the tools it
 /// declares. Its first `short` steps are in the short form (`shorten`; 0: the conversation as it was sent),
 /// and `Cut` says what that made of it.
 pub fn prompt(tok: &Tokenizer, format: Format, body: &Json, own: Own, short: usize) -> Result<Rendered, String> {
-    let (mut messages, tools) = conversation(body)?;
+    let (mut messages, tools) = conversation(body, format)?;
     let effort = body.get("reasoning_effort").and_then(Json::str);
     let mut cut = shorten(&mut messages, short);
-    let template = format.template();
-    let prompt = qwen::render(tok, template, &messages, &tools, qwen::effort_in(template, effort)?, &mut after(own, short, &mut cut.at))?;
+    let prompt = format.render(tok, &messages, &tools, effort, answer_format(body), &mut after(own, short, &mut cut.at))?;
     Ok((prompt, tools, cut))
 }
 
 /// The prompt of a chat-completions request as `serve --vision` renders it before any picture is encoded:
 /// each picture of a user's message or a tool's result looked at as `look` looks at it (decoded, sized at
-/// most `cap` tokens), and its tokens where the template writes it. For `engine servecheck`, whose fixtures
-/// of pictures llama.cpp's server renders with the model's vision part (lab/qwenfixture.py `pictures`).
-pub fn prompt_seen(tok: &Tokenizer, format: Format, body: &Json, cap: usize) -> Result<Vec<u32>, String> {
-    let (mut body, eyes) = (body.clone(), Eyes::new(PathBuf::new(), cap));
+/// most as many tokens as `serve` has it unless told otherwise), and its tokens where the template writes it. For `engine
+/// servecheck`, whose fixtures of pictures llama.cpp's server renders with the model's vision part (lab/qwenfixture.py `pictures`).
+pub fn prompt_seen(tok: &Tokenizer, format: Format, body: &Json) -> Result<Vec<u32>, String> {
+    let (mut body, eyes) = (body.clone(), Eyes::new(PathBuf::new(), format.kind(), format.kind().cap()));
     look(Some(&eyes), &mut body, &|| false).map_err(|e| match e {
         Unlooked::Many(count) => too_many(count),
         Unlooked::Gone => unreachable!("no client to go away"),
@@ -267,7 +273,7 @@ pub(super) struct Request {
     pub(super) at: usize,            // the prompt's tokens before the first step left whole, where a checkpoint is to stay (0: nowhere)
     pub(super) made: Option<Made>,   // what this request shed
     pub(super) unseen: Vec<usize>,   // the request's pictures that the short form no longer shows (`Cut::unseen`)
-    pub(super) asked: Option<(f64, f64, Option<usize>)>, // with KEYHOLE_SAMPLING=model, the temperature, top_p and top_k the request asked for where they differ from the model's
+    pub(super) asked: Option<Sampling>, // with KEYHOLE_SAMPLING=model, what the request asked for where it differs from the model's
 }
 
 /// The calls a reply is to make: `tool_choice`, and `parallel_tool_calls` (`disable_parallel_tool_use` in Anthropic's API).
@@ -276,7 +282,7 @@ pub(super) struct Calls {
     pub(super) none: bool, // none, the request declaring no tools: the reply ends where one would begin
     pub(super) never: bool, // none of the tools it declares (tool_choice none): none begins, and the reply is text to its end
     pub(super) one: bool,  // one at most: the reply ends with it
-    pub(super) must: Option<Option<String>>, // the answer is a call: of any tool, or of this one (`opening`)
+    pub(super) must: Option<Option<String>>, // the answer is a call: of any tool, or of this one (`Format::begin_call`)
 }
 
 impl Calls {
@@ -306,19 +312,7 @@ impl Calls {
     }
 }
 
-/// The tokens with which the server begins the answer of a reply that must be a call (`Calls::must`), once the thinking is
-/// over: the call's opening as the template writes it, up to where the model has something to choose. Of any tool that is
-/// the `<tool_call>` alone, behind which the model writes the opening's rest and its tool's name; of `name` all of it.
-/// `apart`: with the blank line the template writes before a call, where the text before does not end in one.
-pub(super) fn opening(tok: &Tokenizer, template: qwen::Template, name: Option<&str>, apart: bool) -> Vec<u32> {
-    let gap = if apart && template == qwen::Template::FlashNext { "\n\n" } else { "" };
-    let mut tokens = tok.encode_text(gap);
-    tokens.push(tok.special("<tool_call>"));
-    tokens.extend(name.map_or(vec![], |name| tok.encode_text(&format!("\n<function={name}>\n"))));
-    tokens
-}
-
-/// KEYHOLE_SAMPLING=model: every request is drawn at the model file's temperature, top_p and top_k, whatever it asks.
+/// KEYHOLE_SAMPLING=model: every request is drawn at the model file's temperature, top_p, top_k and min_p, whatever it asks.
 /// A client may ask for nearly the most likely token at every step (VS Code's Copilot sends a temperature of its own,
 /// 0.1 or 0, and no setting changes it), which makes a thinking model repeat itself without end, as its makers warn: a
 /// session of VS Code on Qwen4-35B-A3B wrote the same call 42 times. Unset, or "request", a request's own values win, as
@@ -327,9 +321,11 @@ pub fn model_sampling() -> bool {
     std::env::var("KEYHOLE_SAMPLING").is_ok_and(|v| v == "model")
 }
 
-/// Temperature, top_p and top_k as the model file sets them (`general.sampling.*`), or 1, 1 and none.
-pub fn sampling(g: &Gguf) -> (f64, f64, Option<usize>) {
-    (g.floats.get("general.sampling.temp").copied().unwrap_or(1.0), g.floats.get("general.sampling.top_p").copied().unwrap_or(1.0), g.ints.get("general.sampling.top_k").map(|&k| k as usize))
+/// The draw's settings as the model file has them (`general.sampling.*`); where it has none, temperature 1, top_p 1, no
+/// top_k and no min_p.
+pub fn sampling(g: &Gguf) -> Sampling {
+    let float = |name: &str, none: f64| g.floats.get(&format!("general.sampling.{name}")).copied().unwrap_or(none);
+    Sampling { temperature: float("temp", 1.0), top_p: float("top_p", 1.0), top_k: g.ints.get("general.sampling.top_k").map(|&k| k as usize), min_p: float("min_p", 0.0) }
 }
 
 /// The JSON values a request's body may hold for each token of a context (`most_values`). A value of a conversation
@@ -496,11 +492,11 @@ pub(super) fn parse(body: &[u8], ctx: usize) -> Result<Json, (Refused, String)> 
 
 /// The request in `body`, its prompt rendered by `prompt` (the API's) with the model's turns `own` gives
 /// (none with keyhole_restart), or what to refuse it with (an invalid_request_error). `sampling`:
-/// temperature, top_p and top_k where the request gives none, and with `model_sampling` (KEYHOLE_SAMPLING=model)
+/// the draw's settings where the request gives none, and with `model_sampling` (KEYHOLE_SAMPLING=model)
 /// whatever it gives (what it gives is checked all the same). Whether the prompt fits the context is the
 /// caller's to check. `shed`: when stale parts of the history leave and how far the conversation the server
 /// holds is shed (`rendered`); None: never. `vocab`: the tokens the model's logits are of.
-pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Option<usize>), model_sampling: bool, vocab: usize, body: &Json, prompt: Render, own: Own, shed: (Option<Shed>, Edge)) -> Result<Request, Refusal> {
+pub(super) fn request(tok: &Tokenizer, format: Format, sampling: Sampling, model_sampling: bool, vocab: usize, body: &Json, prompt: Render, own: Own, shed: (Option<Shed>, Edge)) -> Result<Request, Refusal> {
     cannot(body)?;
     let restart = body.get("keyhole_restart") == Some(&Json::Bool(true));
     let chat = body.get("keyhole_chat").and_then(Json::str).filter(|id| super::saved::named(id)).map(str::to_string);
@@ -519,15 +515,16 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
     };
     // Temperature at most 2, as OpenAI's API has it (Anthropic's has 1): above, a draw is all but even over the
     // tokens it weighs, and an infinite one (1e999) drew each of them as likely as the next.
-    let temperature = within("temperature", number("temperature")?, |t| (0.0..=2.0).contains(&t), "at least 0 and at most 2")?.unwrap_or(sampling.0);
-    let top_p = within("top_p", number("top_p")?, |p| p > 0.0 && p <= 1.0, "above 0 and at most 1")?.unwrap_or(sampling.1);
+    let temperature = within("temperature", number("temperature")?, |t| (0.0..=2.0).contains(&t), "at least 0 and at most 2")?.unwrap_or(sampling.temperature);
+    let top_p = within("top_p", number("top_p")?, |p| p > 0.0 && p <= 1.0, "above 0 and at most 1")?.unwrap_or(sampling.top_p);
+    let min_p = within("min_p", number("min_p")?, |p| (0.0..=1.0).contains(&p), "at least 0 and at most 1")?.unwrap_or(sampling.min_p);
     // A top_k past the vocabulary is the whole vocabulary, which draws what no top_k draws: taken as that, as
     // llama.cpp's sampler cuts it to the tokens it has, and not refused (a client may send any count).
-    let top_k = number("top_k")?.map_or(sampling.2, |k| (k >= 1.0).then_some(k.min(vocab as f64) as usize));
+    let top_k = number("top_k")?.map_or(sampling.top_k, |k| (k >= 1.0).then_some(k.min(vocab as f64) as usize));
     // KEYHOLE_SAMPLING=model: the model's own, whatever the request gave (`model_sampling`); what it asked for, where
     // that differs, is said in the log (`asked`).
-    let asked = (model_sampling && (temperature, top_p, top_k) != sampling).then_some((temperature, top_p, top_k));
-    let (temperature, top_p, top_k) = if model_sampling { sampling } else { (temperature, top_p, top_k) };
+    let wanted = Sampling { temperature, top_p, top_k, min_p };
+    let asked = (model_sampling && wanted != sampling).then_some(wanted);
     // The reply's limit, by the first of its two names that is given. One past the context is taken, and the reply
     // ends at the context's end; the Messages API refuses it instead (`messages::fits`).
     let limit = match (number("max_completion_tokens")?, number("max_tokens")?) {
@@ -542,7 +539,7 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
         pictures: vec![],
         marks: vec![],
         tools,
-        sampler: Sampler::new(Some(temperature), Some(top_p), top_k, seed),
+        sampler: if model_sampling { sampling } else { wanted }.sampler(seed),
         limit: limit.map_or(usize::MAX, |l| (l as usize).min(usize::MAX - 1)), // a limit given, however large, is not "none given"
         stream: body.get("stream") == Some(&Json::Bool(true)),
         count: body.get("stream_options").and_then(|o| o.get("include_usage")) == Some(&Json::Bool(true)),
@@ -559,14 +556,15 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
 }
 
 /// Runs `tokens` through the model in pieces of up to `batch_max` (qwen4/batch.rs, `pieces`), and gives how many ran with the logits after the last, calling `moment` after each call with
-/// the tokens run so far. The one place a prompt goes through the model. The pieces go one call each (two where
-/// they go in pairs, `Qwen4::call_pieces`), cut as its `batch` cuts them, so the engine computes the same. At each place of `stays` (not
+/// the tokens run so far, and in the midst of a call that takes long with those it is reckoned to have done (its second argument says
+/// whether they are run). The one place a prompt goes through the model. The pieces go one call each (two where
+/// they go in pairs, `Model::call_pieces`), cut as its `batch` cuts them, so the engine computes the same. At each place of `stays` (not
 /// 0, and fewer than the tokens) a piece ends after so many of them and the engine keeps that place
-/// (`Qwen4::pin`): where the system text and the tools end, from which a new conversation is read, and the edge of
+/// (`Model::pin`): where the system text and the tools end, from which a new conversation is read, and the edge of
 /// what the server has shed, where its next shed will leave the context. Where `moment` says to stop (the client
-/// has gone), no piece runs after that one: the count is of the tokens run, and the logits are none, unless the
+/// has gone), no piece runs after that one, and one in its midst ends as if it had not begun: the count is of the tokens run, and the logits are none, unless the
 /// last piece was the tokens' last; a place of `stays` that the pieces run reached is kept all the same.
-pub(super) fn feed(m: &mut Model, tokens: &[u32], stays: [(usize, Stay); 4], moment: &mut dyn FnMut(usize) -> bool) -> io::Result<(usize, Vec<f32>)> {
+pub(super) fn feed(m: &mut dyn Model, tokens: &[u32], stays: [(usize, Stay); 4], moment: &mut dyn FnMut(usize, bool) -> bool) -> io::Result<(usize, Vec<f32>)> {
     assert!(!tokens.is_empty(), "at least the prompt's last token is run");
     let (per, most, pairs) = m.call_pieces(); // two pieces a call where they go in pairs (KEYHOLE_PAIRS)
     let mut cuts: Vec<(usize, Option<Stay>)> = stays.into_iter().filter(|&(at, _)| 0 < at && at < tokens.len()).map(|(at, stay)| (at, Some(stay))).collect();
@@ -574,7 +572,7 @@ pub(super) fn feed(m: &mut Model, tokens: &[u32], stays: [(usize, Stay); 4], mom
     cuts.push((tokens.len(), None));
     // The calls: the tokens between two cuts in pieces as `batch` cuts them (`pieces`), `per` pieces a
     // call, so that a call's two go as a pair and `batch` keeps them as they are. The engine reads the next call's n-gram rows while it runs one
-    // (`Qwen4::batch_next`).
+    // (`Model::batch_next`).
     let (mut calls, mut from) = (vec![], 0);
     for &(to, _) in &cuts {
         let mut at = from;
@@ -589,16 +587,17 @@ pub(super) fn feed(m: &mut Model, tokens: &[u32], stays: [(usize, Stay); 4], mom
     for (to, stay) in cuts {
         let mut on = true;
         while done < to {
-            let piece = calls[next];
-            match calls.get(next + 1) {
-                Some(after) => {
-                    m.batch_next(after);
-                    m.batch_on(piece)?; // the last call's logits are the prompt's
-                }
-                None => logits = m.batch(piece, false)?,
+            let (piece, after) = (calls[next], calls.get(next + 1));
+            if let Some(after) = after {
+                m.batch_next(after);
+            }
+            // The last call's logits are the prompt's.
+            match m.batch_while(piece, after.is_none(), &mut |share| moment(done + (share * piece.len() as f64) as usize, false))? {
+                Some(rows) => logits = rows,
+                None => return Ok((done, vec![])),
             }
             (done, next) = (done + piece.len(), next + 1);
-            on = moment(done); // with the tokens run so far
+            on = moment(done, true);
             if !on {
                 break;
             }
@@ -635,7 +634,7 @@ pub(super) fn asked_at(prompt: &[u32], vocab: &[String], im_start: u32) -> Optio
     })
 }
 
-/// How many tokens a Qwen reply may think before the server closes its thinking: half of the reply's room (`limit`,
+/// How many tokens a reply may think before the server closes its thinking: half of the reply's room (`limit`,
 /// or the context `left` where that is less), so that the other half is left to act. The models' makers set no cap of
 /// their own (Qwen4-35B-A3B's card: up to 262,144 tokens of reasoning), so the effort's word is only the template's
 /// instruction (`qwen::effort_in`). `set`: KEYHOLE_THINK, a cap in its place (0: none).
@@ -647,10 +646,10 @@ pub(super) fn think_cap(limit: usize, left: usize, set: Option<usize>) -> usize 
     }
 }
 
-/// The tokens with which the server closes a reply's thinking (`close`: `qwen::CLOSE`) if `reader` is in it after the
+/// The tokens with which the server closes a reply's thinking (`close`: `Format::close_thinking`) if `reader` is in it after the
 /// reply's first `written` tokens, the last of them `last`, and they reach the cap `think`; else none. The close's
 /// first newline is left out after a token that ends in one.
-pub(super) fn closing(tok: &Tokenizer, vocab: &[String], reader: &qwen::Reader, written: usize, think: usize, last: u32, close: &str) -> Vec<u32> {
+pub(super) fn closing(tok: &Tokenizer, vocab: &[String], reader: &dyn Reader, written: usize, think: usize, last: u32, close: &str) -> Vec<u32> {
     // A reply begins in its reasoning: while it is in it, every token written so far is of it.
     if written >= think && reader.thinking() {
         let newline = gguf::bytes(vocab, &[last]).ends_with(b"\n");
@@ -661,10 +660,10 @@ pub(super) fn closing(tok: &Tokenizer, vocab: &[String], reader: &qwen::Reader, 
 }
 
 /// The tokens with which the server ends a call that the reply's limit is about to cut, if `reader` is where one can be
-/// ended (`qwen::Reader::cut`) after the reply's first `written` tokens and this is the place for it: with them the
+/// ended (`Reader::cut`) after the reply's first `written` tokens and this is the place for it: with them the
 /// reply is `room` tokens at most, the one that ends the turn counted, and a token later they might no longer fit
 /// (the end may then be a token longer). Else none.
-pub(super) fn ending(tok: &Tokenizer, reader: &qwen::Reader, written: usize, room: usize) -> Vec<u32> {
+pub(super) fn ending(tok: &Tokenizer, reader: &dyn Reader, written: usize, room: usize) -> Vec<u32> {
     // A token is a byte at least: while the end's bytes leave room, so do its tokens, and nothing is encoded.
     let Some(end) = reader.cut().filter(|end| written + end.len() + 2 > room) else { return vec![] };
     let end = tok.encode(&end);

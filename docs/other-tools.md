@@ -18,7 +18,7 @@ written by Keyhole, at your word, and taken out again the same way (below); ever
 | Whether it is up | `GET /health` (since 0.1.17): 503 with `{"status":"loading"}` while the model loads, then 200 with `{"status":"ok","busy":false}`, `busy` true while a request is with the model. It and `GET /v1/models` are answered while a reply is written |
 | A reply's length | a quarter of the context, as the launchers give Claude Code (`code.sh`): the rest is the prompt's |
 | The API key | none on this PC; where a program asks for one, any text. On another device, the key ("From another device on the network") |
-| Sampling | the model's own (temperature 1, top_p 0.95, top_k 20 for both models), whatever a program asks: the app and `chat.sh` set `KEYHOLE_SAMPLING=model` (below, VS Code) |
+| Sampling | the model's own (temperature 1, top_p 0.95, top_k 20 for the Qwen models; temperature 1, min_p 0.005 for NemoChonk-Nano), whatever a program asks: the app and `chat.sh` set `KEYHOLE_SAMPLING=model` (below, VS Code) |
 
 Below, `PORT`, `MODEL`, `CONTEXT` and `REPLY` stand for those values (on port 8080 at a context of 262,144 with
 UD-IQ4_XS: `8080`, `Qwen4-35B-A3B-UD-IQ4_XS`, `262144`, `65536`).
@@ -49,12 +49,13 @@ field that is not here is passed over.
 | `reasoning_effort` | `output_config.effort`, `thinking` `{"type": "disabled"}` | taken | The model's own efforts, or no thinking (`none`, `disabled`) |
 | `seed` | | taken | |
 | `temperature`, `top_p`, `top_k` | the same | taken, or not | Where `KEYHOLE_SAMPLING=model` is set, as the app and the launchers set it, the model's own hold whatever a request asks (above) |
+| `min_p` | the same | taken, or not | The same. A number from 0 (none) to 1: only the tokens that are at least this share as likely as the most likely one can be drawn, before the temperature. The drafting head then drafts without knowing the draws ahead, which can make writing slower (not measured) |
 | `response_format` `json_object`, `json_schema` | `output_config.format` | asked of the model | The model is asked for JSON at the end of the system text, with the schema. **It is not held to it**, `strict` or not: a program that needs valid JSON has to check what it gets |
 | `n` above 1 | | refused | One answer a request |
 | `max_tokens` 0 | the same | refused | At least 1: the engine reads no prompt ahead of its question |
 | `logprobs`, `top_logprobs` | | refused | |
 | `functions`, `function_call` | | refused | Send `tools` and `tool_choice` |
-| `frequency_penalty`, `presence_penalty`, `logit_bias`, `min_p` | | left out | |
+| `frequency_penalty`, `presence_penalty`, `logit_bias` | | left out | |
 | | `thinking.budget_tokens` | left out | The thinking may take half of the reply's room |
 | | tools of Anthropic's own (`web_search_...`, `bash_...`) | left out | The engine runs no tools, and the model is told such a tool's name alone |
 | | `thread`, `mcp_servers` | left out | The engine keeps no thread: a request holds its whole conversation |
@@ -316,7 +317,8 @@ app/cli.mjs`), so that the process it holds is the one that serves.
 
 NAME is a file's name as `list` gives it, or its short name, the word that starts it ([modes.md](modes.md)), which says
 its mode too: `Qwen4-35B-A3B-UD-IQ4_XS` and `qwen4-35b-iq4xs` are one. For a person at a terminal the start that most of
-them share may be left out (`UD-IQ4_XS`, `iq4xs`); a program does best to give the whole name.
+them share may be left out (`UD-IQ4_XS`, `iq4xs`); a program does best to give the whole name. `nemochonk` alone is the file of NemoChonk-Nano that suits this PC's VRAM and RAM
+([app.md](app.md#defaults-from-this-pc)), for `pull`, and for `serve` and `tune` the one of the model's files here that suits it best.
 
 `serve` and `tune` take **a model file of your own** too, by the name it has in the app under **Use own model**
 ([app.md](app.md)), where it is added and taken out. Its start is the app's: the engine looks at its files first, and what
@@ -368,6 +370,7 @@ work, and elsewhere a watcher stops the engine about a second later.
 | `url`, `made_from` | its repository on Hugging Face; or no `url` and the name of the file it is made from on this PC, which `pull` makes |
 | `context`, `context_max` | the tokens of context a `serve` of it takes unless told, and the most it takes |
 | `ram_gb`, `fits` | the RAM it locks for experts at most, in GB (less where the load finds that VRAM holds every expert), as the app reckons it: from the app's last load of the file at that context on this PC, where there was one, else from this PC's parts; whether VRAM and RAM hold all of them at that context, so that no token waits for the drive |
+| `nearly`, `loads`, `about` | only where there is something to say: `nearly` is true where a file of NemoChonk-Nano does not fit and VRAM and RAM hold all but the experts used least, so that a token seldom waits for the drive; `loads` is false where this PC has not the VRAM or the RAM to load one at that context, and `why` says what is missing or the longest context at which it does (a `pull` of it says so too, and brings it all the same); `about` says which PC a file is for, and what it says of a file's quality is by its makers' own tests |
 | `modes` | the word that starts it in each of its modes ([modes.md](modes.md)); its name alone starts the first |
 
 `own` lists the files of your own, apart from the others: each with `name` (what `serve` takes, and the served model's id),

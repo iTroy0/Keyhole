@@ -42,8 +42,8 @@ export function link(h) {
     // where the setting says so (engine/src/server/saved.rs).
     const base = () => ({ model: "keyhole", system: h.mcp?.offer ? told(h.system, h.mcp.offer.instructions) : h.system,
         tools: h.mcp?.offer ? [...tools(), ...h.mcp.offer.declared] : tools(), messages: h.chat.messages, output_config: { effort: h.opts.effort }, keyhole_chat: h.chat.id });
-    async function count(signal) {
-        const res = await post("/v1/messages/count_tokens", base(), signal);
+    async function count(signal, messages = h.chat.messages) {
+        const res = await post("/v1/messages/count_tokens", { ...base(), messages }, signal);
         if (!res.ok) throw new Error(await refusal(res));
         const said = await res.json();
         return { held: said.input_tokens, made: shed(said) }; // the prompt as the engine will hold it: after its shed, if this request is one that sheds
