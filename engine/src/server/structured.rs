@@ -32,10 +32,12 @@ pub(super) struct Grammar {
     matcher: llguidance::Matcher,
     phase: Phase,
     size: usize,
+    #[cfg(feature = "structured-json")]
     masked: Vec<f32>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(not(feature = "structured-json"), allow(dead_code))]
 enum Phase { Start, Thinking, Content, End }
 
 /// Keep GPU/logit failure distinct from an otherwise valid row with no grammar-compatible token.
@@ -136,8 +138,10 @@ impl Grammar {
         if row.few.is_some() || row.logits.len() != self.size {
             return Err(io::Error::other("native JSON requires full logits"));
         }
-        #[cfg(not(feature = "structured-json"))]
-        return Err(io::Error::other("native JSON unavailable"));
+        #[cfg(not(feature = "structured-json"))] {
+            let _ = sampler;
+            return Err(io::Error::other("native JSON unavailable"));
+        }
         #[cfg(feature = "structured-json")] {
             let thinking = self.phase == Phase::Thinking;
             let start = self.phase == Phase::Start;
