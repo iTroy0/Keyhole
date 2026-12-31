@@ -1911,6 +1911,7 @@ impl Qwen4 {
         // copy engine they are made where its copies reach them, as the shared buffers are (`Gpu::vram_raw`).
         let head_room_asked = std::env::var_os("KEYHOLE_HEAD_ROOM").is_some_and(|v| v == "1");
         let mut head_raw: Option<[vk::Buffer; 2]> = None;
+        let mut head_kv_host = false;
         let mut head = match (head, head_kernels) {
             (Some((path, _, _)), Some((products, [input, experts_in, experts_out], (top10, look), fused, best, next, head_glu))) => {
                 let [eh, down, up, out_down, attn_in, attn_out, shared_in, shared_out, logits] = products;
@@ -1966,25 +1967,51 @@ impl Qwen4 {
                     kernels::split(&rows, &mut packed, 2, body);
                     gpu.weights(&packed)
                 });
-                let (cache_k, cache_v) = match head_room_asked && gpu.dma.is_some() {
-                    true => {
-                        let made = || gpu.vram_raw(kv_floats as u64 * 4).expect("VRAM for the head's keys and values");
-                        let ((k, k_raw, _), (v, v_raw, _)) = (made(), made());
-                        head_raw = Some([k_raw, v_raw]);
-                        (k, v)
+                let head_host = std::env::var("KEYHOLE_HEAD_HOST").unwrap_or_default();
+                let host_experts = matches!(head_host.as_str(), "1" | "cached" | "all" | "all-cached");
+                let host_kv = matches!(head_host.as_str(), "all" | "all-cached");
+                let host_cached = matches!(head_host.as_str(), "cached" | "all-cached");
+                let mut host_mem = vec![];
+                let (cache_k, cache_v) = if host_kv {
+                    let kv_bytes = kv_floats as u64 * 4;
+                    match (gpu.host_storage_owned(kv_bytes, host_cached), gpu.host_storage_owned(kv_bytes, host_cached)) {
+                        (Some((k, kat, kmem)), Some((v, vat, vmem))) => {
+                            // Safety: mapped host buffers of `kv_bytes`, no GPU work reads them yet.
+                            unsafe {
+                                std::ptr::write_bytes(kat, 0, kv_bytes as usize);
+                                std::ptr::write_bytes(vat, 0, kv_bytes as usize);
+                            }
+                            crate::gpu::wrote_host();
+                            host_mem.extend([kmem, vmem]);
+                            head_kv_host = true;
+                            println!("  the head's keys and values in RAM (KEYHOLE_HEAD_HOST={head_host}): {:.1} MB kept out of VRAM", (2 * kv_bytes) as f64 / 1e6);
+                            (k, v)
+                        }
+                        (k_opt, v_opt) => {
+                            if let Some((k, _, kmem)) = k_opt { drop(k); gpu.free(kmem); }
+                            if let Some((v, _, vmem)) = v_opt { drop(v); gpu.free(vmem); }
+                            (floats(kv_floats), floats(kv_floats))
+                        }
                     }
-                    false => (floats(kv_floats), floats(kv_floats)),
+                } else {
+                    match head_room_asked && gpu.dma.is_some() {
+                        true => {
+                            let made = || gpu.vram_raw(kv_floats as u64 * 4).expect("VRAM for the head's keys and values");
+                            let ((k, k_raw, _), (v, v_raw, _)) = (made(), made());
+                            head_raw = Some([k_raw, v_raw]);
+                            (k, v)
+                        }
+                        false => (floats(kv_floats), floats(kv_floats)),
+                    }
                 };
                 let (raw, pooled) = (floats(head_ring * 128), floats(ctx.div_ceil(4) * 128));
                 // Its experts, in VRAM by default or in host RAM over PCIe when KEYHOLE_HEAD_HOST is set
                 // (reclaiming the head's 512 experts of VRAM for the main model's layers).
-                let head_host = std::env::var("KEYHOLE_HEAD_HOST").unwrap_or_default();
-                let mut host_mem = vec![];
                 let matrix = hg.stored(&name("ffn_gate_exps.weight"), head_typ)?.bytes() / experts; // its own (Q4_0 or Q8_0), whatever the model's experts are
                 let hot_bytes = (experts * 3 * matrix) as u64;
                 assert!(hot_bytes <= gpu.device.limits().max_storage_buffer_binding_size as u64, "the head's experts do not fit one binding");
-                let (hot, hot_at) = match head_host.as_str() {
-                    "1" | "cached" => match gpu.host_storage_owned(hot_bytes, head_host == "cached") {
+                let (hot, hot_at) = match host_experts {
+                    true => match gpu.host_storage_owned(hot_bytes, host_cached) {
                         Some((buf, at, mem)) => {
                             host_mem.push(mem);
                             println!("  the head's experts in RAM (KEYHOLE_HEAD_HOST={head_host}): {:.1} MB kept out of VRAM", hot_bytes as f64 / 1e6);
@@ -1992,7 +2019,7 @@ impl Qwen4 {
                         }
                         None => (gpu.storage(hot_bytes), None),
                     },
-                    _ => (gpu.storage(hot_bytes), None),
+                    false => (gpu.storage(hot_bytes), None),
                 };
                 let mut parts = [0u64; 3];
                 for (at, part) in parts.iter_mut().zip(["gate", "up", "down"]) {
@@ -2239,6 +2266,7 @@ impl Qwen4 {
         let head_room: Result<[Buffer; 2], &str> = match (&head, head_room_asked) {
             (_, false) => Err(""),
             (None, true) => Err("there is no drafting head"),
+            _ if head_kv_host => Err("the head's keys and values are in RAM (KEYHOLE_HEAD_HOST)"),
             _ if ones.iter().any(|&own| own != one) => Err("this file's experts differ in size by layer"),
             _ if block.is_some() => Err("the batch's rows are lent (KEYHOLE_LEND)"),
             _ if bar => Err("the moves are packed straight into VRAM (KEYHOLE_BAR)"),
