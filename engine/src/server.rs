@@ -250,6 +250,7 @@ mod saved;
 mod scripted;
 mod shed;
 mod stops;
+mod structured;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -288,6 +289,7 @@ pub struct Server {
     parked: Vec<park::Slot>, // conversations parked in RAM (KEYHOLE_PARK, server/park.rs)
     live: Option<saved::Live>,   // the chat whose conversation the context holds, where its client named it (server/saved.rs)
     shelf: Option<saved::Shelf>, // chats kept on the drive (KEYHOLE_SAVED, server/saved.rs), while they are
+    structured: structured::Compiler,
     shelves: Option<(PathBuf, Vec<PathBuf>)>, // where they would be, and the files the model came from (`saves`)
 }
 
@@ -374,7 +376,7 @@ impl Server {
         // A render tokenizes no more text than a prompt of the context could hold (`Tokenizer::bound`).
         let mut tok = Tokenizer::new(g);
         tok.bound(m.ctx());
-        Server { m, tok: Arc::new(tok), format, sampling: Sampling { penalties: penalties(), ..sampling(g) }, model_sampling: model_sampling(), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, start: drawn(), moments: Moments::default(), parked: vec![], live: None, shelf: None, shelves: None, files: vec![] }
+        Server { m, tok: Arc::new(tok), format, sampling: Sampling { penalties: penalties(), ..sampling(g) }, model_sampling: model_sampling(), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, start: drawn(), moments: Moments::default(), parked: vec![], live: None, shelf: None, shelves: None, files: vec![], structured: structured::Compiler::default() }
     }
 
     /// The engine failed while it wrote the reply to `id` (a read of the drive, the GPU, a parked conversation taken back:
@@ -490,6 +492,11 @@ impl Server {
         // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
         // `tune`: where the load's kernel shapes came from (crate::tune::State: tuned, checked, built-in, unverified, none).
         let mut own = object([("context", self.m.ctx().into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head())), ("tune", self.m.tune().word().into())]);
+        if structured::enabled(self.format) {
+            if let Json::Object(fields) = &mut own {
+                fields.push(("structured_json".into(), Json::Bool(true)));
+            }
+        }
         if let Json::Object(fields) = &mut own {
             fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
         }

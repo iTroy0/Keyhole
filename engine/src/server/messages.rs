@@ -156,7 +156,7 @@ impl Server {
         }
         self.moments.started = Some(Instant::now());
         let (mut blocks, mut sent, mut out) = (Blocks::default(), Instant::now(), Outbox::new(s)); // when an event last went out, and what is to go
-        let replied = self.generate(s, r, &id, &mut |piece, calls| {
+        let replied = self.generate(s, r, &id, None, &mut |piece, calls| {
             let events = match piece {
                 _ if !stream => return true,
                 Some(piece) => blocks.push(piece, &call_id(Api::Messages, start, served, calls.saturating_sub(1))),

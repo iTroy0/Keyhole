@@ -612,3 +612,19 @@ downloaded a model from Hugging Face yet, so a check that passes and a `file_don
 another device's: 401 without the key and with a wrong one, on `/health` and `/v1/models` alike; with it, both APIs
 answered. A streamed prompt of 12,552 tokens was read and answered in 9.5 s, one line `: working` after 5 s. No second
 device was used.
+
+### Experimental native JSON constraints
+
+A build with `cargo build --release --offline --manifest-path engine/Cargo.toml --features structured-json` and
+`KEYHOLE_STRUCTURED_JSON=1` enables native constraints for NemoChonk-Nano's
+OpenAI Chat Completions requests with `response_format` of type
+`json_object` or `json_schema`. Ordinary requests and the default engine
+still follow the existing sampling path. The capability is advertised as
+`keyhole.structured_json: true` in `/v1/models` only when enabled. The experiment rejects incompatible
+formats, custom stop sequences, tools, prefilled assistant replies and logprobs (the
+reported probability distribution would otherwise be the unconstrained one).
+Only the final text is JSON-constrained; thinking uses the normal sampler.
+The experiment uses llguidance's byte tokenizer and strict schema grammar;
+its supported schema subset and property order are documented upstream.
+A token limit can still truncate JSON and is reported as `length`, not
+successful completion. This is not a tool-arguments grammar.

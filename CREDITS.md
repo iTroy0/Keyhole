@@ -315,3 +315,53 @@ uses, tried, or only measured against:
 - **The Qwen model card's sampling settings** for thinking mode are the server's defaults, as the
   model file also carries them; the card's other set, for thinking off, is not used
   (`docs/prior-art.md`, "Sampling for code"; `docs/limits.md`).
+
+
+### Experimental structured JSON feature
+
+The optional `structured-json` engine feature uses [llguidance 1.11.0](https://github.com/guidance-ai/llguidance/tree/v1.11.0)
+(Microsoft Corporation, MIT) and its toktrie/derivre stack, with serde_json for schema values.
+The default release does not enable this feature. See NOTICE for llguidance attribution.
+
+New or updated lock entries (manifest licenses for the experimental dependencies):
+
+| Crate | Version | License |
+|---|---|---|
+| ahash | 0.8.17 | MIT OR Apache-2.0 |
+| allocator-api2 | 0.2.22 | MIT OR Apache-2.0 |
+| anyhow | 1.0.105 | MIT OR Apache-2.0 |
+| borrow-or-share | 0.2.4 | MIT-0 |
+| crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 |
+| crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 |
+| crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 |
+| derivre | 0.3.13 | MIT |
+| either | 1.19.0 | MIT OR Apache-2.0 |
+| fluent-uri | 0.4.1 | MIT |
+| foldhash | 0.2.0 | Zlib |
+| getrandom | 0.3.4 | MIT OR Apache-2.0 |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 |
+| itoa | 1.0.19 | MIT OR Apache-2.0 |
+| llguidance | 1.11.0 | MIT |
+| memchr | 2.8.4 | Unlicense OR MIT |
+| micromap | 0.3.0 | MIT |
+| percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
+| r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
+| r-efi | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
+| rayon | 1.12.0 | MIT OR Apache-2.0 |
+| rayon-core | 1.13.0 | MIT OR Apache-2.0 |
+| ref-cast | 1.0.27 | MIT OR Apache-2.0 |
+| ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 |
+| referencing | 0.65.0 | MIT |
+| regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
+| serde | 1.0.230 | MIT OR Apache-2.0 |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 |
+| serde_json | 1.0.158 | MIT OR Apache-2.0 |
+| strum | 0.28.0 | MIT |
+| strum_macros | 0.28.0 | MIT |
+| toktrie | 1.11.0 | MIT |
+| wasip2 | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| wit-bindgen | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
+| zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
+| zmij | 1.0.23 | MIT |

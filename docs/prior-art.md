@@ -2179,3 +2179,11 @@ For us: Qwen's own rule as an option, off, and never inside a task. The penaltie
 | A fixed per-token time budget that picks what to read | Not found. |
 | 10 tok/s for a model larger than RAM plus VRAM on 16 GB + 32 GB | Not found in print (figures there: 0.6 to 2.2 tok/s). **Measured here: llama.cpp b12675 does it for gpt-oss-120b, 12.1 tok/s warm.** Not open for this model. |
 | A driver that computes arrays indexed in loops wrong, worked around in the shader's source | Taken: Tint's rewrites for FXC's array bugs; unrolling suggested for a Mali GPU. Here the loops are written out only where a probe of a real kernel finds the driver wrong. |
+
+## Native JSON schema constraints (2026-12-31)
+
+The experiment uses [llguidance 1.11.0](https://github.com/guidance-ai/llguidance/tree/v1.11.0)
+(source), a prior token-mask implementation with a byte trie and grammar parser. Its
+JSON Schema compiler and request-local matcher are used directly; the engine
+provides the same token bytes as its reply reader and applies the mask before
+sampling. The grammar is not a new parsing or speculative decoding algorithm.

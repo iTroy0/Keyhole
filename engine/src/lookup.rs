@@ -351,7 +351,7 @@ mod tests {
         assert_eq!((l.copy(60, 20, 3, &[23]), l.pending.len()), (vec![21, 22], 2));
         assert_eq!((l.copy(60, 20, 3, &[19]), l.pending.len()), (vec![], 0));
         l.own_floor = |_| 0.99;
-        assert_eq!(l.copy(60, 20, 3, &[]), []);
+        assert!(l.copy(60, 20, 3, &[]).is_empty());
     }
 
     #[test]

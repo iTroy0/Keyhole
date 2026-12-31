@@ -543,3 +543,20 @@ fn a_mark_the_model_writes_locks_no_conversation() {
         assert_eq!((three.text.as_str(), three.tokens[1]), ("Bye.", two.held()));
     }
 }
+
+#[cfg(feature = "structured-json")]
+#[test]
+fn native_json_whole_http_and_drafted_rows() {
+    let s = served(Format::Mistral, 4096, |server| server.structured.test_enabled = true);
+    let schema = r#", "response_format":{"type":"json_schema","json_schema":{"name":"action","schema":{"type":"object","properties":{"n":{"const":7}},"required":["n"],"additionalProperties":false}}}"#;
+    for stream in [false, true] {
+        let h = s.hears(Chat, stream, &user(r#"[THINK]not a JSON thought[/THINK]{"n":7}"#), schema);
+        assert_eq!((h.reasoning.as_str(), h.text.as_str(), h.finish.as_str()), ("not a JSON thought", r#"{"n":7}"#, "stop"));
+    }
+    let h = s.hears(Chat, false, &user(r#"{"n":7}"#), &format!(r#"{schema}, "max_tokens":3"#));
+    assert_eq!(h.finish, "length");
+    let refused = s.chat("Hello.", r#", "response_format":{"type":"json_schema"}"#);
+    assert_eq!(refused.status, 400);
+    let refused = s.chat("Hello.", &format!(r#"{schema}, "logprobs":true"#));
+    assert_eq!(refused.status, 400);
+}

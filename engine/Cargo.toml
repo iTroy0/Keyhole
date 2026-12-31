@@ -12,6 +12,8 @@ publish = false
 # make a build with it take this PC's card for another, KEYHOLE_TEST_PROPOSE gives a tune's proposals in the search's
 # place, and KEYHOLE_TEST_ODD makes a shape's kernel give other bits. No release is built with it.
 tune-test = []
+# Experimental native structured outputs; ordinary builds and requests remain unchanged.
+structured-json = ["dep:llguidance", "dep:serde_json"]
 
 # A build keeps its parts, so that the next one compiles what changed alone: 6 to 12 s for 133 on the reference PC, with the
 # same bits and the same speed. A release is built whole, with CARGO_INCREMENTAL=0 (app/release/pack.mjs).
@@ -23,6 +25,8 @@ wgpu = "24" # Vulkan, as rigprobe uses it
 ash = "0.38" # wgpu's own Vulkan device, for events and mapped RAM; the version wgpu-hal 24 uses
 naga = { version = "24", features = ["wgsl-in", "spv-out"] } # kbench isa: a kernel to SPIR-V as wgpu writes it; the version wgpu 24 uses
 pollster = "0.4"
+llguidance = { version = "=1.11.0", optional = true }
+serde_json = { version = "1", features = ["preserve_order"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2" # the Linux memory, file and signal calls and their constants (store.rs, gpu.rs); already in the lock through wgpu

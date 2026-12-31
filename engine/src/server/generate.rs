@@ -177,7 +177,7 @@ impl Server {
     /// answers it with a short result of its own (`HELD`) and the model writes on in a new turn, up to `TRIES`
     /// times; the client sees only what follows. Else, and after the last try, the reply ends without the call,
     /// with a line that says so (`HELD_LINE`).
-    pub(super) fn generate(&mut self, s: &TcpStream, r: Request, id: &str, say: &mut dyn FnMut(Option<&Event>, usize) -> bool) -> io::Result<Reply> {
+    pub(super) fn generate(&mut self, s: &TcpStream, r: Request, id: &str, mut grammar: Option<super::structured::Grammar>, say: &mut dyn FnMut(Option<&Event>, usize) -> bool) -> io::Result<Reply> {
         let Request { prompt, mut pictures, marks, tools, mut sampler, limit, mut calls, stops: texts, restart, at, made, edge: shed_edge, asked, chat, fresh: forgets, logprobs: want_lp, .. } = r;
         // With tool_choice none (`Calls::never`) the reply is read as one without tools, so that nothing in it is taken for a
         // call of theirs, also not one written without its `<tool_call>` (`qwen::Reader`).
@@ -327,7 +327,11 @@ impl Server {
         };
         // In a format whose messages say whom they are for, a header is held to those that the request leaves (`muse::Recipients`).
         let mut recipients = self.format.recipients(&self.tok, &prompt, &tools, never, &mut calls.must);
-        let mut next = uncalled(sampler.pick(&logits), Row { logits: &logits, few: None }, &answer);
+        let mut next = if let Some(g) = grammar.as_mut() {
+            g.pick(Row { logits: &logits, few: None }, &mut sampler)?.0
+        } else {
+            uncalled(sampler.pick(&logits), Row { logits: &logits, few: None }, &answer)
+        };
         if let Some(r) = &mut recipients {
             next = r.next(next, true, Row { logits: &logits, few: None });
         }
@@ -501,10 +505,12 @@ impl Server {
                 // (none is forced): the pass's guess of the next one is then the draw itself (`Model::drawing`). Not where
                 // a call's beginning gives way to another token (`uncalled`), which may be none of the few a draw weighs, or a header's
                 // token to one that leads to whom it may be for (`recipients`), or when logprobs asks for the full vocabulary.
-                let other = never || want_lp.is_some() || recipients.as_ref().is_some_and(|r| r.holds());
+                let other = grammar.is_some() || never || want_lp.is_some() || recipients.as_ref().is_some_and(|r| r.holds());
                 self.m.drawing((!greedy).then_some(began == 2), if forced.is_empty() && !other { sampler.draws() } else { None });
                 self.m.looking(if other { None } else { sampler.reach() }); // `uncalled` asks for another token than the best, wherever that one stands
                 self.m.weighing(if other { None } else { sampler.most() });
+                // The grammar operates on the full vocabulary rather than the unmasked GPU shortlist.
+                let mut grammar_error = None;
                 let penalizes = sampler.penalizes(); // by the draws the pass was told
                 let mut followed = false; // a forced token written in this pass
                 self.m.write(next, &mut |row, decided| {
@@ -519,21 +525,36 @@ impl Server {
                     }
                     let best;
                     let drawn = forced.is_empty();
-                    (next, best) = if drawn { sampler.pick_row(row) } else { (forced.remove(0), row.most_likely()) };
+                    (next, best) = if let Some(g) = grammar.as_mut() {
+                        let picked = if drawn { g.pick(row, &mut sampler) } else {
+                            let token = forced.remove(0);
+                            g.advance(token).map(|()| (token, row.most_likely()))
+                        };
+                        match picked {
+                            Ok(picked) => picked,
+                            Err(e) => {
+                                grammar_error = Some(e);
+                                return (stops[0], false); // no unvalidated token is streamed
+                            }
+                        }
+                    } else if drawn { sampler.pick_row(row) } else { (forced.remove(0), row.most_likely()) };
                     // A token the pass decides (KEYHOLE_REJECT: `Qwen4::write`), the draw's number taken all the same;
                     // not past a forced token of the pass, which takes no number: the rule's own numbers, counted by
                     // the pass's positions from its start, would then be those of the next pass's first positions,
                     // which would use them again. Its drafts there are checked by the draw, as without the switch. So are
                     // those behind the thinking's end, where penalties act no more that the pass was told of.
                     followed |= !drawn || sampler.penalizes() != penalizes;
-                    next = uncalled(decided.filter(|_| !followed).unwrap_or(next), row, &answer);
-                    if let Some(r) = &mut recipients {
-                        next = r.next(next, drawn, row);
+                    if grammar.is_none() {
+                        next = uncalled(decided.filter(|_| !followed).unwrap_or(next), row, &answer);
+                        if let Some(r) = &mut recipients {
+                            next = r.next(next, drawn, row);
+                        }
                     }
                     first = best == next;
                     finish = said(say, next, written, &mut answer, &mut kind, &mut alive, &mut forced, &mut sampler, row.logits);
                     (next, finish.is_none())
                 })?;
+                if let Some(e) = grammar_error { return Err(e); }
                 passes[began] = [passes[began][0] + 1, passes[began][1] + written - before];
                 let each = at.elapsed().as_secs_f64() / these.iter().sum::<usize>().max(1) as f64;
                 for (s, n) in spent.iter_mut().zip(these) {
@@ -584,6 +605,9 @@ impl Server {
             room = written + (limit - written).min(ctx - self.held.len());
             begun = answer.calls.len();
         };
+        if finish == "stop" && grammar.as_ref().is_some_and(|g| !g.ended()) {
+            return Err(io::Error::other("native JSON ended without an accepting EOS"));
+        }
         let reply_s = t1.elapsed().as_secs_f64();
         self.moments.last = Some(Instant::now());
         let marked = markup(&answer, &tools, &reader.markup(), self.format.tags());
@@ -641,6 +665,14 @@ impl Server {
             Ok(r) => r,
             Err((kind, why)) => return refuse(kind, why),
         };
+        let grammar = match self.structured.request(&b, self.format, &self.vocab, &r.prompt, !r.tools.is_empty(), !r.stops.is_empty()) {
+            Ok(g) => g,
+            Err(why) => return refuse(Refused::Field { name: "response_format" }, why),
+        };
+        // Logprob reporting in this release describes the original distribution, not the constrained one.
+        if grammar.is_some() && r.logprobs.is_some() {
+            return refuse(Refused::Field { name: "logprobs" }, Refusal::from("native JSON does not support logprobs".to_string()).of("logprobs"));
+        }
         self.served += 1;
         let (id, created, name, served, start, stream, size, made, want_lp) = (request_id(Api::Chat, self.start, self.served), now(), self.name.clone(), self.served, self.start, r.stream, r.prompt.len(), r.made, r.logprobs.is_some());
         let left = left_out(&b, self.format);
@@ -669,7 +701,7 @@ impl Server {
             return Ok(()); // the client has gone already
         }
         let (mut sent, mut out) = (Instant::now(), Outbox::new(s)); // when anything last went out, and what is to go
-        let replied = self.generate(s, r, &id, &mut |piece, calls| {
+        let replied = self.generate(s, r, &id, grammar, &mut |piece, calls| {
             let Some(piece) = piece else {
                 if !stream || (out.is_empty() && sent.elapsed() < PING) {
                     return true;
