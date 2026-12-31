@@ -279,6 +279,7 @@ pub(super) struct Head {
     /// None without `guessing`, without a list (`list`), or with KEYHOLE_CHAIN=0 (`chaining`).
     pub(super) chain: Option<Chain>,
     pub(super) looks: Option<Looks>, // the list's rows' first looks, where a step takes one (`looking`)
+    pub(super) host_mem: Vec<vk::DeviceMemory>, // RAM memory backing host-resident head buffers (KEYHOLE_HEAD_HOST), freed in Drop
 }
 
 impl Head {

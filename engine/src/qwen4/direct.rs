@@ -911,8 +911,16 @@ impl Qwen4 {
 }
 
 impl Drop for Qwen4 {
-    /// The RAM the GPU took (`Direct`) is given back before any field goes, the store's RAM with it.
+    /// The RAM the GPU took (`Direct`) and any host-resident head memory are given back before any field goes.
     fn drop(&mut self) {
+        let host_mem = self.head.as_mut().map(|h| std::mem::take(&mut h.host_mem)).unwrap_or_default();
+        if !host_mem.is_empty() {
+            self.gpu.wait();
+            self.head = None; // drop wgpu::Buffer handles before freeing their Vulkan memory
+            for mem in host_mem {
+                self.gpu.free(mem);
+            }
+        }
         if let Some(direct) = self.direct.as_mut() {
             direct.free(&self.gpu);
         }

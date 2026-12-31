@@ -1976,11 +1976,24 @@ impl Qwen4 {
                     false => (floats(kv_floats), floats(kv_floats)),
                 };
                 let (raw, pooled) = (floats(head_ring * 128), floats(ctx.div_ceil(4) * 128));
-                // Its experts, all of them in VRAM, each packed as `pack` packs one: its router picks
-                // among them all, and the CPU has no part in the head.
+                // Its experts, in VRAM by default or in host RAM over PCIe when KEYHOLE_HEAD_HOST is set
+                // (reclaiming the head's 512 experts of VRAM for the main model's layers).
+                let head_host = std::env::var("KEYHOLE_HEAD_HOST").unwrap_or_default();
+                let mut host_mem = vec![];
                 let matrix = hg.stored(&name("ffn_gate_exps.weight"), head_typ)?.bytes() / experts; // its own (Q4_0 or Q8_0), whatever the model's experts are
-                assert!((experts * 3 * matrix) as u64 <= gpu.device.limits().max_storage_buffer_binding_size as u64, "the head's experts do not fit one binding");
-                let hot = gpu.storage((experts * 3 * matrix) as u64);
+                let hot_bytes = (experts * 3 * matrix) as u64;
+                assert!(hot_bytes <= gpu.device.limits().max_storage_buffer_binding_size as u64, "the head's experts do not fit one binding");
+                let (hot, hot_at) = match head_host.as_str() {
+                    "1" | "cached" => match gpu.host_storage_owned(hot_bytes, head_host == "cached") {
+                        Some((buf, at, mem)) => {
+                            host_mem.push(mem);
+                            println!("  the head's experts in RAM (KEYHOLE_HEAD_HOST={head_host}): {:.1} MB kept out of VRAM", hot_bytes as f64 / 1e6);
+                            (buf, Some(at))
+                        }
+                        None => (gpu.storage(hot_bytes), None),
+                    },
+                    _ => (gpu.storage(hot_bytes), None),
+                };
                 let mut parts = [0u64; 3];
                 for (at, part) in parts.iter_mut().zip(["gate", "up", "down"]) {
                     *at = hg.stored(&name(&format!("ffn_{part}_exps.weight")), head_typ)?.offset;
@@ -1995,7 +2008,15 @@ impl Qwen4 {
                             kernels::split(one, &mut packed[(3 * i + part) * matrix..][..matrix], 2, body);
                         }
                     }
-                    gpu.load(&hot, (from * 3 * matrix) as u64, &packed[..count * 3 * matrix]);
+                    if let Some(at) = hot_at {
+                        // Safety: `at` is mapped for `hot_bytes`; no GPU work reads `hot` yet.
+                        unsafe { std::ptr::copy_nonoverlapping(packed.as_ptr(), at.add(from * 3 * matrix), count * 3 * matrix) };
+                    } else {
+                        gpu.load(&hot, (from * 3 * matrix) as u64, &packed[..count * 3 * matrix]);
+                    }
+                }
+                if hot_at.is_some() {
+                    crate::gpu::wrote_host();
                 }
                 let slots = gpu.weights(&slot_bytes(&(0..experts as u32).collect::<Vec<u32>>()));
                 let (mask, rule) = (gpu.weights(&[0xff; MASK as usize]), gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST)); // every expert, and exact's rule
@@ -2131,7 +2152,7 @@ impl Qwen4 {
                     let body = if head_q8 { 32 } else { 16 };
                     draft::Seen { room: head_seen, place, out, logits: w_logits.clone(), rows: seen_rows, count: seen_count, blocks: d / 32, body, rows_most: head_rows, fixed: list.len(), added: 0, anew: 0 }
                 });
-                Some(Head { seen, table, q8: head_q8, params: run, fan, x: x.clone(), last, jobs: [first, fanned, cache, rest], state: [cache_k, cache_v, raw, pooled], top: top.map(|top| (top, gpu.staging(80))), top_host, list: head_list, ahead: None, saved, guessing, chain, looks })
+                Some(Head { seen, table, q8: head_q8, params: run, fan, x: x.clone(), last, jobs: [first, fanned, cache, rest], state: [cache_k, cache_v, raw, pooled], top: top.map(|top| (top, gpu.staging(80))), top_host, list: head_list, ahead: None, saved, guessing, chain, looks, host_mem })
             }
             _ => None,
         };

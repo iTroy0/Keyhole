@@ -1557,6 +1557,41 @@ impl Gpu {
         }
     }
 
+    /// `host_storage` that returns the memory handle so the caller frees it (`Gpu::free`) after dropping the buffer,
+    /// or None if RAM cannot back a host-visible storage buffer of `bytes`.
+    pub fn host_storage_owned(&self, bytes: u64, cached: bool) -> Option<(wgpu::Buffer, *mut u8, vk::DeviceMemory)> {
+        use vk::MemoryPropertyFlags as M;
+        unsafe {
+            let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
+            let buffer = self.raw.create_buffer(&vk::BufferCreateInfo::default().size(bytes).usage(usage), None).ok()?;
+            let need = self.raw.get_buffer_memory_requirements(buffer);
+            let want = M::HOST_VISIBLE | M::HOST_COHERENT;
+            let types = &self.memory.memory_types[..self.memory.memory_type_count as usize];
+            let index = (0..types.len()).find(|&i| need.memory_type_bits & 1 << i != 0 && types[i].property_flags.contains(want) && !types[i].property_flags.contains(M::DEVICE_LOCAL) && types[i].property_flags.contains(M::HOST_CACHED) == cached);
+            let Some(index) = index else {
+                self.raw.destroy_buffer(buffer, None);
+                return None;
+            };
+            let info = vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(index as u32);
+            let Ok(memory) = self.raw.allocate_memory(&info, None) else {
+                self.raw.destroy_buffer(buffer, None);
+                return None;
+            };
+            if self.raw.bind_buffer_memory(buffer, memory, 0).is_err() {
+                self.raw.destroy_buffer(buffer, None);
+                self.raw.free_memory(memory, None);
+                return None;
+            }
+            let Ok(at) = self.raw.map_memory(memory, 0, bytes, vk::MemoryMapFlags::empty()) else {
+                self.raw.destroy_buffer(buffer, None);
+                self.raw.free_memory(memory, None);
+                return None;
+            };
+            let desc = wgpu::BufferDescriptor { label: None, size: bytes, usage: U::STORAGE | U::COPY_SRC | U::COPY_DST, mapped_at_creation: false };
+            Some((self.device.create_buffer_from_hal::<Vulkan>(wgpu::hal::vulkan::Device::buffer_from_raw(buffer), &desc), at as *mut u8, memory))
+        }
+    }
+
     /// `host_storage` in the first memory type in RAM whose flags `kind` takes.
     fn host_bound(&self, bytes: u64, kind: impl Fn(vk::MemoryPropertyFlags) -> bool) -> (wgpu::Buffer, *mut u8, vk::Buffer) {
         use vk::MemoryPropertyFlags as M;
