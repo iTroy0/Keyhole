@@ -111,6 +111,9 @@ mod kquant_kernels {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod uring;
+
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::hint::black_box;
@@ -443,6 +446,77 @@ fn raw(path: &Path, places: &[u64], matrix: usize, secs: f64, threads: u64, grid
     (bytes.into_inner() as f64 / t0.elapsed().as_secs_f64() / 1e9, per_second(&samples))
 }
 
+/// Zero-crate io_uring sliding-window benchmark: keeps `qd` O_DIRECT reads in flight,
+/// submits every refilled batch in a single `io_uring_enter` syscall.
+#[cfg(target_os = "linux")]
+fn raw_uring(path: &Path, places: &[u64], matrix: usize, secs: f64, qd: usize, run: usize) -> (f64, String, u64, String) {
+    use std::os::unix::io::AsRawFd;
+    let file = OpenOptions::new().read(true).custom_flags(UNBUFFERED).open(path).expect("open the model file");
+    let raw_fd = file.as_raw_fd();
+    let mut ring = uring::Ring::new(qd.max(4) as u32, &[raw_fd]).expect("io_uring_setup");
+    let fd_arg = if ring.fixed_files { 0 } else { raw_fd };
+    let slot_pages = (run * matrix / PAGE) + 2;
+    let mut bufs: Vec<Vec<Page>> = (0..qd).map(|_| vec![Page([0; PAGE]); slot_pages]).collect();
+    let mut needs = vec![0usize; qd];
+    let mut rng = mix(1);
+    let mut done = vec![];
+    let mut bytes = 0u64;
+    let mut enters = 0u64;
+    let mut samples = vec![];
+    let mut inflight = 0usize;
+    let t0 = Instant::now();
+    let mut next_sample = 0.1f64;
+
+    let stage = |slot: usize, ring: &mut uring::Ring, bufs: &mut [Vec<Page>], needs: &mut [usize], rng: &mut u64| {
+        *rng = mix(*rng);
+        let at = places[(*rng % places.len() as u64) as usize];
+        let skew = (at % PAGE as u64) as usize;
+        let len = (skew + run * matrix).div_ceil(PAGE) * PAGE;
+        needs[slot] = skew + run * matrix;
+        let ok = ring.push_read(fd_arg, at - skew as u64, bufs[slot].as_mut_ptr() as *mut u8, len as u32, slot as u64);
+        assert!(ok, "io_uring SQ full");
+    };
+
+    for slot in 0..qd {
+        stage(slot, &mut ring, &mut bufs, &mut needs, &mut rng);
+        inflight += 1;
+    }
+
+    while inflight > 0 {
+        ring.submit_and_wait(1).expect("io_uring_enter");
+        enters += 1;
+        done.clear();
+        ring.pop_cqes(&mut done);
+        let keep = t0.elapsed().as_secs_f64() < secs;
+        for cqe in &done {
+            let slot = cqe.user_data as usize;
+            assert!(cqe.res >= needs[slot] as i32, "io_uring short/err read: {}", cqe.res);
+            bytes += (run * matrix) as u64;
+            inflight -= 1;
+            if keep {
+                stage(slot, &mut ring, &mut bufs, &mut needs, &mut rng);
+                inflight += 1;
+            }
+        }
+        let now = t0.elapsed().as_secs_f64();
+        if now >= next_sample {
+            samples.push((now, bytes as f64));
+            next_sample = now + 0.1;
+        }
+    }
+    let meta = format!(
+        "flags=0x{:x} fixed_files={}",
+        ring.setup_flags,
+        ring.fixed_files
+    );
+    (bytes as f64 / t0.elapsed().as_secs_f64() / 1e9, per_second(&samples), enters, meta)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn raw_uring(_path: &Path, _places: &[u64], _matrix: usize, _secs: f64, _qd: usize, _run: usize) -> (f64, String, u64, String) {
+    panic!("uring phases are Linux only")
+}
+
 /// The store at full depth; `kernel` CPU expert calls on each batch once in; `spin` threads spinning meanwhile.
 fn line(store: &mut Store, rng: &mut u64, secs: f64, kernel: usize, spin: usize) {
     let (one, used) = (3.0 * store.matrix_bytes() as f64, store.per_token);
@@ -595,6 +669,14 @@ fn main() {
                 let pieces: Vec<u64> = places.iter().filter(|&&at| inside(at, matrix)).flat_map(|&at| (0..parts).map(move |p| (at - shift) / PAGE as u64 * PAGE as u64 + p * piece)).collect();
                 let (rate, each) = raw(read, &pieces, piece as usize, secs, threads, false, 1, false);
                 println!("  {threads} reads in flight of {:.2} MB, a {parts}th of a matrix: {rate:.2} GB/s; each second: {each}", piece as f64 / 1e6);
+            }
+            _ if phase.starts_with("uring") => {
+                // uringN or uringNxK: single-thread io_uring keeping N reads in flight of K neighbouring matrices.
+                let mut numbers = phase.trim_start_matches(char::is_alphabetic).split('x').map(|n| n.parse::<usize>().expect("uringN or uringNxK"));
+                let (qd, run) = (numbers.next().unwrap_or(8), numbers.next().unwrap_or(1));
+                let firsts: Vec<u64> = places.iter().enumerate().filter(|&(i, &at)| i % experts + run <= experts && inside(at, run * matrix)).map(|(_, &at)| at - shift).collect();
+                let (rate, each, enters, meta) = raw_uring(read, &firsts, matrix, secs, qd, run);
+                println!("  io_uring QD={qd} of {run} matrices, {:.2} MB each ({meta}, {enters} enter syscalls): {rate:.2} GB/s; each second: {each}", (run * matrix) as f64 / 1e6);
             }
             _ if phase.starts_with("raw") || phase.starts_with("grid") || phase.starts_with("scat") => {
                 // rawN, rawNxK, scatNxK, gridN: N threads (8), K neighbouring matrices a read (1).
