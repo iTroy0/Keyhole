@@ -85,6 +85,7 @@ pub(super) fn fits(prompt: usize, limit: usize, ctx: usize) -> Result<(), String
 
 impl Server {
     pub(super) fn messages(&mut self, client: &Client, body: &[u8]) -> io::Result<()> {
+        if self.structured.poisoned { return client.refuse(&super::structured::restart_required()); }
         let (s, ctx) = (client.s, self.m.ctx());
         // The log says why a session of Claude Code ended: the refusal's kind and its counts (`Refused`), never text
         // from the request; the client's reply has the message.

@@ -388,7 +388,13 @@ impl Server {
         eprintln!("{id}: the engine failed while it wrote the reply ({e}); the client is told so, and the context is forgotten: the next request is read whole");
         (self.held.clear(), self.pictured.clear(), self.turns.clear());
         self.claim(None);
-        client.refuse(&Refusal::new(500, format!("the engine failed while it wrote the reply: {e}")))
+        let refusal = Refusal::new(500, format!("the engine failed while it wrote the reply: {e}"));
+        if structured::corrupt_row(&e) {
+            self.structured.poisoned = true;
+            eprintln!("{id}: native JSON detected invalid model logits; generation is stopped until restart");
+            return client.refuse(&refusal.code("engine_invalid_logits"));
+        }
+        client.refuse(&refusal)
     }
 
     /// What /v1/models says, under `keyhole`, of the files the model came from (serve.rs): the model's, the n-gram
@@ -449,13 +455,13 @@ impl Server {
                 true => match door.next_within((!idle).then_some(saved::IDLE)) {
                     Next::Asked(asked) => asked,
                     Next::Idle => {
-                        let said = self.save(&|| door.waits());
+                        let said = if self.structured.poisoned { None } else { self.save(&|| door.waits()) };
                         idle = !door.waits();
                         said.into_iter().for_each(|line| eprintln!("{line}"));
                         continue;
                     }
                     Next::Ending => {
-                        self.save(&|| false).into_iter().for_each(|line| eprintln!("{line}"));
+                        if !self.structured.poisoned { self.save(&|| false).into_iter().for_each(|line| eprintln!("{line}")); }
                         crate::gpu::stop::ready();
                         std::thread::sleep(Duration::from_secs(60)); // the watcher ends the process
                         return Ok(());

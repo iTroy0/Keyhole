@@ -81,6 +81,7 @@ jobs:
         run: |
           rustup toolchain install "$RUST" --profile minimal --no-self-update && rustup default "$RUST"
           cargo test --release --locked --manifest-path engine/Cargo.toml --target-dir target
+          cargo test --release --locked --manifest-path engine/Cargo.toml --target-dir target --features structured-json
           mkdir -p passed && date -u > passed/when
   window:
     strategy:

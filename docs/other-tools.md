@@ -627,4 +627,10 @@ Only the final text is JSON-constrained; thinking uses the normal sampler.
 The experiment uses llguidance's byte tokenizer and strict schema grammar;
 its supported schema subset and property order are documented upstream.
 A token limit can still truncate JSON and is reported as `length`, not
-successful completion. This is not a tool-arguments grammar.
+successful completion. The grammar does not turn corrupt model logits into a
+valid token. A row with no finite model score, NaN or positive infinity fails
+the request with `engine_invalid_logits`; following generation requests return
+503 `engine_restart_required` until the operator restarts the engine. A valid
+model row with no finite grammar-compatible token fails that request instead.
+The /v1/models capability describes support at load time, not health. No
+unconstrained fallback or automatic restart. This is not a tool-arguments grammar.

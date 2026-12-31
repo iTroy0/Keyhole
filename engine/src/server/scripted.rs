@@ -34,6 +34,7 @@ pub struct Script {
     pub fails: AtomicUsize,   // the pass of the next reply that fails, from 1; 0: none does
     pub written: AtomicUsize, // the tokens written since the start, the server's own among them
     pub held: Mutex<String>,  // the context as text, after the last run
+    pub corrupt_row: AtomicBool, // a scripted model row with no finite score, during a write
     pub tempted: AtomicBool,  // a second token stands 1 below each that it writes
 }
 
@@ -150,6 +151,7 @@ impl Model for Scripted {
             let (next, on) = if self.whole {
                 let mut logits = vec![f32::NEG_INFINITY; self.vocab()];
                 weighed.iter().rev().for_each(|&(t, l)| logits[t as usize] = l);
+                if self.script.corrupt_row.load(Relaxed) { logits.fill(f32::NAN); }
                 pick(Row { logits: &logits, few: None }, None)
             } else {
                 pick(Row { logits: &[], few: Some(&weighed) }, None)

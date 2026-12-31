@@ -560,3 +560,21 @@ fn native_json_whole_http_and_drafted_rows() {
     let refused = s.chat("Hello.", &format!(r#"{schema}, "logprobs":true"#));
     assert_eq!(refused.status, 400);
 }
+
+#[cfg(feature = "structured-json")]
+#[test]
+fn native_json_corrupt_model_rows_stop_generation_until_restart() {
+    let s = served(Format::Mistral, 4096, |server| server.structured.test_enabled = true);
+    s.script.corrupt_row.store(true, Relaxed);
+    let schema = r#", "response_format":{"type":"json_object"}"#;
+    let failed = s.chat(r#"{"n":7}"#, schema);
+    assert_eq!(failed.status, 500);
+    assert_eq!(failed.get("error.code"), r#""engine_invalid_logits""#);
+    s.script.corrupt_row.store(false, Relaxed);
+    let written = s.script.written.load(Relaxed);
+    let stopped = s.chat("Hello.", "");
+    assert_eq!(stopped.status, 503);
+    assert_eq!(stopped.get("error.code"), r#""engine_restart_required""#);
+    assert_eq!(s.message("Hello.", "").status, 503);
+    assert_eq!(s.script.written.load(Relaxed), written);
+}

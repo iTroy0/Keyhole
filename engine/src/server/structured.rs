@@ -18,6 +18,7 @@ pub(super) fn enabled(format: Format) -> bool {
 
 #[derive(Default)]
 pub(super) struct Compiler {
+    pub(super) poisoned: bool, // A corrupt model row is not repaired by dropping the grammar or continuing requests.
     #[cfg(test)]
     pub(super) test_enabled: bool,
     #[cfg(feature = "structured-json")]
@@ -36,6 +37,25 @@ pub(super) struct Grammar {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase { Start, Thinking, Content, End }
+
+/// Keep GPU/logit failure distinct from an otherwise valid row with no grammar-compatible token.
+#[derive(Debug)]
+struct InvalidLogits { finite: usize, nan: usize, positive_infinity: usize }
+
+impl std::fmt::Display for InvalidLogits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "native JSON received corrupt model logits (finite {}, NaN {}, +Inf {}); stop and restart the engine",
+            self.finite, self.nan, self.positive_infinity)
+    }
+}
+impl std::error::Error for InvalidLogits {}
+pub(super) fn corrupt_row(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|e| e.is::<InvalidLogits>())
+}
+pub(super) fn restart_required() -> Refusal {
+    Refusal::new(503, "the engine stopped accepting generation after an invalid native JSON model row; inspect the log and restart the engine")
+        .code("engine_restart_required")
+}
 
 impl Compiler {
     /// No change to the existing prompt-only format behavior unless the experiment is enabled.
@@ -127,8 +147,12 @@ impl Grammar {
             let accepting = if thinking { false } else {
                 self.matcher.is_accepting().map_err(|_| io::Error::other("native JSON acceptance failed"))?
             };
+            let (mut finite, mut nan, mut positive_infinity) = (0, 0, 0);
             self.masked.clear();
             self.masked.extend(row.logits.iter().enumerate().map(|(id, &score)| {
+                finite += score.is_finite() as usize;
+                nan += score.is_nan() as usize;
+                positive_infinity += (score == f32::INFINITY) as usize;
                 let id = id as u32;
                 let allowed = if thinking { id >= 1000 || id == mistral::END_THINK }
                     else if start && id == mistral::THINK { true }
@@ -136,8 +160,11 @@ impl Grammar {
                     else { id >= 1000 && mask.as_ref().unwrap().is_allowed(id) };
                 if allowed && score.is_finite() { score } else { f32::NEG_INFINITY }
             }));
+            if finite == 0 || nan != 0 || positive_infinity != 0 {
+                return Err(io::Error::other(InvalidLogits { finite, nan, positive_infinity }));
+            }
             if !self.masked.iter().any(|x| x.is_finite()) {
-                return Err(io::Error::other("native JSON has no finite allowed logit"));
+                return Err(io::Error::other(format!("native JSON has no finite allowed logit ({} finite unmasked model logits)", finite)));
             }
             let picked = sampler.pick_row(Row { logits: &self.masked, few: None });
             if !self.masked[picked.0 as usize].is_finite() {
@@ -213,6 +240,20 @@ mod tests {
         g.advance(mistral::END_THINK).unwrap();
         assert_eq!(pick(&mut g, &[(1000, 10.), (1001, 5.), (mistral::END, 20.)], &mut sampler), 1001);
         assert_eq!(pick(&mut g, &[(mistral::END, 10.)], &mut sampler), mistral::END);
+    }
+    #[test]
+    fn distinguishes_corrupt_rows_from_grammar_dead_ends() {
+        let mut g = grammar(r#"{"type":"object"}"#, &[b"not JSON", b"{}"]);
+        let mut sampler = Sampler::new(Some(0.0), None, None, 0);
+        let mut logits = vec![f32::NEG_INFINITY; g.size];
+        logits[1000] = 0.;
+        let err = g.pick(Row { logits: &logits, few: None }, &mut sampler).unwrap_err();
+        assert!(!corrupt_row(&err) && err.to_string().contains("finite unmasked"));
+        logits[1001] = f32::NAN;
+        let err = g.pick(Row { logits: &logits, few: None }, &mut sampler).unwrap_err();
+        assert!(corrupt_row(&err) && err.to_string().contains("NaN 1"));
+        logits.fill(f32::NEG_INFINITY);
+        assert!(corrupt_row(&g.pick(Row { logits: &logits, few: None }, &mut sampler).unwrap_err()));
     }
     #[test]
     fn refuses_partial_logits() {
