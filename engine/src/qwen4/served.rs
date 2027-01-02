@@ -14,12 +14,12 @@ impl Model for Qwen4 {
     fn rewind(&mut self, pos: usize) -> usize { Qwen4::rewind(self, pos) }
     fn goes_on_from(&self, shared: usize) -> usize { Qwen4::goes_on_from(self, shared) }
     fn call_pieces(&self) -> (usize, usize, usize) { Qwen4::call_pieces(self) }
+    fn outer_span(&self) -> Option<(usize, usize)> { Qwen4::outer_span(self) }
     fn pin(&mut self, stay: Stay) { Qwen4::pin(self, stay) }
 
     fn batch_on(&mut self, tokens: &[u32]) -> io::Result<()> { Qwen4::batch_on(self, tokens) }
-    /// A piece takes a second at the most: nobody is asked in its midst.
-    fn batch_while(&mut self, tokens: &[u32], logits: bool, _on: &mut dyn FnMut(f64) -> bool) -> io::Result<Option<Vec<f32>>> {
-        if logits { Qwen4::batch(self, tokens, false).map(Some) } else { Qwen4::batch_on(self, tokens).map(|()| Some(vec![])) }
+    fn batch_while(&mut self, tokens: &[u32], logits: bool, on: &mut dyn FnMut(f64) -> bool) -> io::Result<Option<Vec<f32>>> {
+        Qwen4::batch_while(self, tokens, logits, on)
     }
     fn batch_next(&mut self, tokens: &[u32]) { Qwen4::batch_next(self, tokens) }
     fn rounds(&self) -> bool { self.read16 }

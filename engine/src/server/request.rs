@@ -698,22 +698,15 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: Sampling, model
 pub(super) fn feed(m: &mut dyn Model, tokens: &[u32], stays: [(usize, Stay); 4], moment: &mut dyn FnMut(usize, bool) -> bool) -> io::Result<(usize, Vec<f32>)> {
     assert!(!tokens.is_empty(), "at least the prompt's last token is run");
     let (per, most, pairs) = m.call_pieces(); // two pieces a call where they go in pairs (KEYHOLE_PAIRS)
+    let outer = m.outer_span();
     let mut cuts: Vec<(usize, Option<Stay>)> = stays.into_iter().filter(|&(at, _)| 0 < at && at < tokens.len()).map(|(at, stay)| (at, Some(stay))).collect();
     cuts.sort_by_key(|&(at, _)| at);
     cuts.push((tokens.len(), None));
     // The calls: the tokens between two cuts in pieces as `batch` cuts them (`pieces`), `per` pieces a
-    // call, so that a call's two go as a pair and `batch` keeps them as they are. The engine reads the next call's n-gram rows while it runs one
-    // (`Model::batch_next`).
-    let (mut calls, mut from) = (vec![], 0);
-    for &(to, _) in &cuts {
-        let mut at = from;
-        for two in pieces(&tokens[from..to], most, pairs).chunks(per) {
-            let length: usize = two.iter().map(|piece| piece.len()).sum();
-            calls.push(&tokens[at..at + length]);
-            at += length;
-        }
-        from = to;
-    }
+    // call, so that a call's two go as a pair and `batch` keeps them as they are. Spans long enough for
+    // `outer_span` go in calls of up to `max_call` so layer-outer prefill can take them. The engine reads
+    // the next call's n-gram rows while it runs one (`Model::batch_next`).
+    let calls = feed_calls(tokens, &cuts, per, most, pairs, outer);
     let (mut logits, mut done, mut next) = (vec![], 0, 0);
     for (to, stay) in cuts {
         let mut on = true;
@@ -799,4 +792,49 @@ pub(super) fn ending(tok: &Tokenizer, reader: &dyn Reader, written: usize, room:
     let Some(end) = reader.cut().filter(|end| written + end.len() + 2 > room) else { return vec![] };
     let end = tok.encode(&end);
     if written + end.len() <= room && written + end.len() + 2 > room { end } else { vec![] }
+}
+
+fn feed_calls<'a>(tokens: &'a [u32], cuts: &[(usize, Option<Stay>)], per: usize, most: usize, pairs: usize, outer: Option<(usize, usize)>) -> Vec<&'a [u32]> {
+    let push_pieces = |calls: &mut Vec<&'a [u32]>, span: &'a [u32]| {
+        let mut at = 0;
+        for two in pieces(span, most, pairs).chunks(per) {
+            let length: usize = two.iter().map(|piece| piece.len()).sum();
+            calls.push(&span[at..at + length]);
+            at += length;
+        }
+    };
+    let (mut calls, mut from) = (vec![], 0);
+    for &(to, _) in cuts {
+        match outer.filter(|&(min_span, _)| to - from >= min_span) {
+            Some((min_span, max_call)) => {
+                for chunk in tokens[from..to].chunks(max_call) {
+                    if chunk.len() >= min_span {
+                        calls.push(chunk);
+                    } else {
+                        push_pieces(&mut calls, chunk);
+                    }
+                }
+            }
+            None => push_pieces(&mut calls, &tokens[from..to]),
+        }
+        from = to;
+    }
+    calls
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feed_calls_groups_outer_spans_and_respects_cuts() {
+        let tokens = vec![0u32; 20000];
+        let lens = |calls: Vec<&[u32]>| calls.into_iter().map(|c| c.len()).collect::<Vec<_>>();
+        // Without outer_span: regular 2-piece calls of 2048.
+        assert_eq!(lens(feed_calls(&tokens[..10000], &[(10000, None)], 2, 2048, 256, None)), vec![4096, 4096, 1808]);
+        // With outer_span(8192, 16384): 10k stays one call; 20k becomes [16384, 3616]; cut at 10k stays respected.
+        assert_eq!(lens(feed_calls(&tokens[..10000], &[(10000, None)], 2, 2048, 256, Some((8192, 16384)))), vec![10000]);
+        assert_eq!(lens(feed_calls(&tokens, &[(20000, None)], 2, 2048, 256, Some((8192, 16384)))), vec![16384, 3616]);
+        assert_eq!(lens(feed_calls(&tokens, &[(10000, Some(Stay::Start)), (20000, None)], 2, 2048, 256, Some((8192, 16384)))), vec![10000, 10000]);
+    }
 }

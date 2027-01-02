@@ -105,6 +105,12 @@ pub trait Model {
     /// positions, and the shortest piece that goes in a pair (`pieces`).
     fn call_pieces(&self) -> (usize, usize, usize);
 
+    /// Where a model reads long spans between `stays` cuts faster in one call (layer-outer prefill):
+    /// `(min_tokens, max_call)`. `None` leaves `feed` splitting into `call_pieces`.
+    fn outer_span(&self) -> Option<(usize, usize)> {
+        None
+    }
+
     /// Keeps the place where the context ends to go back to, until the next call with the same `stay`.
     fn pin(&mut self, stay: Stay);
 
