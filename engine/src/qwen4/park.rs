@@ -295,7 +295,7 @@ impl Qwen4 {
     /// `reset`): its keys' room is made in VRAM (`make_room`), its bytes go back where they were,
     /// and the sequence goes on from `parked.pos` with the checkpoints it had. `tokens`: the
     /// context's tokens, for the drafts copied from it (lookup.rs). Err where `park_refused`
-    /// says why, the context then as it was.
+    /// says why, the context then as it was; or where its room cannot be made, the engine then at position 0 with no context.
     pub fn unpark(&mut self, parked: Parked, tokens: &[u32]) -> io::Result<()> {
         if let Some(why) = self.park_refused() {
             return Err(io::Error::other(format!("a parked context cannot be taken back: {why}")));
@@ -315,7 +315,10 @@ impl Qwen4 {
         if let (Some(kv), Some(_)) = (self.kvram.as_mut(), parked.past) {
             kv.taken_back_past();
         }
-        self.make_room(parked.pos)?;
+        if let Err(e) = self.make_room(parked.pos) {
+            self.reset(); // not at `parked.pos`, whose keys and state are not there
+            return Err(e);
+        }
         let states: Vec<Buffer> = parked.checkpoints.iter().map(|c| self.state_room(c.bytes)).collect();
         self.gpu.wait();
         {

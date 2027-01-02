@@ -253,7 +253,8 @@ fn product_all_by(path: Simd, m: &Matrix, count: usize, x: &[f32], y: &mut [f32]
 
 /// A place that a call's threads write, each elements of its own.
 pub(crate) struct Shared<T = f32>(pub(crate) *mut T);
-unsafe impl<T> Sync for Shared<T> {}
+// Safety: a call's threads write elements of their own, so a T goes from one thread to another, and none is read by two.
+unsafe impl<T: Send> Sync for Shared<T> {}
 impl<T> Shared<T> {
     pub(crate) fn at(&self, i: usize) -> *mut T {
         // Safety: the callers stay inside what they were given.

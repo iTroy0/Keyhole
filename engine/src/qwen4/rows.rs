@@ -214,12 +214,17 @@ struct Batch {
 unsafe impl Sync for Batch {}
 unsafe impl Send for Batch {}
 
+/// The threads that read rows, by what KEYHOLE_ROW_READS says: one at least, for with none the first read is waited for for good.
+fn row_threads(asked: Option<&str>) -> usize {
+    asked.and_then(|v| v.parse().ok()).unwrap_or(ROW_READS).max(1)
+}
+
 impl RowReads {
     pub(super) fn new(path: &Path) -> io::Result<RowReads> {
         use std::sync::atomic::Ordering;
         let line = std::sync::Arc::new(RowLine { now: std::sync::Mutex::new((0, vec![], false)), wake: std::sync::Condvar::new(), done: (std::sync::Mutex::new(()), std::sync::Condvar::new()), last: std::sync::Mutex::new((0, 0, 0, 0.0)) });
         // KEYHOLE_ROW_READS=N: N threads instead (to compare).
-        let threads = std::env::var("KEYHOLE_ROW_READS").ok().and_then(|v| v.parse().ok()).unwrap_or(ROW_READS);
+        let threads = row_threads(std::env::var("KEYHOLE_ROW_READS").ok().as_deref());
         for _ in 0..threads {
             let file = crate::store::open_unbuffered(path)?;
             let line = line.clone();
@@ -533,6 +538,11 @@ impl Drop for RowReads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_have_a_thread_that_reads_them() {
+        assert_eq!([None, Some(""), Some("x"), Some("0"), Some("1"), Some("16")].map(row_threads), [ROW_READS, ROW_READS, ROW_READS, 1, 1, 16]);
+    }
 
     /// Rows of one byte to five pages long, each at every place in a page that matters (its start, its end,
     /// past its half), are read as the file holds them. A row longer than two pages less its place in the

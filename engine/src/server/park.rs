@@ -60,7 +60,12 @@ pub(super) fn slots() -> usize {
 /// The most RAM all parked conversations take together: KEYHOLE_PARK_GB (GB of 1e9 bytes); 8 unless set.
 pub(super) fn cap() -> u64 {
     static GB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *GB.get_or_init(|| (std::env::var("KEYHOLE_PARK_GB").ok().and_then(|v| v.parse::<f64>().ok()).filter(|g| *g >= 0.0).unwrap_or(8.0) * 1e9) as u64)
+    *GB.get_or_init(|| cap_of(std::env::var("KEYHOLE_PARK_GB").ok().as_deref()))
+}
+
+/// `cap` by what KEYHOLE_PARK_GB says: 8 GB where it is unset, no number or less than 0.
+fn cap_of(asked: Option<&str>) -> u64 {
+    (asked.and_then(|v| v.parse::<f64>().ok()).filter(|g| *g >= 0.0).unwrap_or(8.0) * 1e9) as u64
 }
 
 /// The physical RAM a park must leave free beside what it takes: past it Windows pages the engine's own
@@ -285,14 +290,23 @@ impl Server {
         if let Some(slot) = taken {
             let n = holds(&slot.held, &slot.pictured, prompt, marks);
             let len = slot.held.len();
-            // `unpark` refuses before it changes anything; the context then goes on as it is.
+            // Where `unpark` refuses before it changes anything the context goes on as it is. Where it fails later the engine holds
+            // another place than it did, and none of the context's tokens: the prompt is then read whole, as where a chat on the drive
+            // cannot be taken back (`fetch`).
+            let at = self.m.pos();
             match self.m.unpark(slot.parked, &slot.held) {
                 Ok(()) => {
                     said.push(format!("a parked conversation of {len} tokens taken back, which holds {n} of the prompt where the context held {kept}"));
                     (self.held, self.turns, self.pictured) = (slot.held, slot.turns, slot.pictured);
                     self.live = slot.live;
                 }
-                Err(e) => said.push(format!("a parked conversation of {len} tokens let go, not taken back: {e}")),
+                Err(e) => {
+                    said.push(format!("a parked conversation of {len} tokens let go, not taken back: {e}"));
+                    if self.m.pos() != at {
+                        self.live = None;
+                        (self.held.clear(), self.pictured.clear(), self.turns.clear());
+                    }
+                }
             }
         }
         Ok(Some(format!("{} in {:.3} s", said.join("; "), t0.elapsed().as_secs_f64())))
@@ -318,7 +332,7 @@ impl Server {
 mod tests {
     use super::super::scripted::{self, Script, Scripted};
     use super::super::{Format, Server};
-    use super::{best, common, holds, off, plan, room, Leaving, Limits, Plan, LEAST};
+    use super::{best, cap_of, common, holds, off, plan, room, Leaving, Limits, Plan, LEAST};
     use std::sync::{atomic::Ordering::Relaxed, Arc};
 
     /// A server of the scripted model whose every slot (`slots`, two in the tests) holds a parked conversation of `bytes`, and whose
@@ -396,6 +410,101 @@ mod tests {
         assert_eq!(room(&[], 1, Limits { cap: 0, ..to(2, None) }), None);
         assert_eq!(room(&[], gb, to(2, None)), leaving(0, 0));
         assert_eq!(room(&[gb, gb], gb, to(2, None)), leaving(1, 1));
+    }
+
+    /// A parked conversation that cannot be taken back: refused before anything changed, the context goes on as it is; failed once the
+    /// engine's context was gone, the server forgets its tokens too. It kept them, and the next read went on behind tokens that the
+    /// engine did not hold.
+    #[test]
+    fn a_take_back_that_fails_leaves_the_server_and_the_engine_at_one_place() {
+        for how in [1, 2] {
+            let (mut server, script, _) = full(1000);
+            script.unparks.store(how, Relaxed);
+            // The parked conversation 1 goes on; the context, conversation 2, is parked for it first.
+            let said = server.switch(&[talk(1), vec![9, 9]].concat(), &[], None).unwrap().unwrap();
+            assert!(said.contains("let go, not taken back"), "{said}");
+            assert_eq!(server.m.pos(), server.held.len(), "{how}: {said}");
+            assert_eq!(server.held, if how == 1 { talk(2) } else { vec![] });
+            assert_eq!(first(&server), [0, 2], "the context is parked, and the one that failed is gone");
+        }
+    }
+
+    /// The cap as KEYHOLE_PARK_GB says it, in GB of 1e9 bytes: what is no number, or less than none, is the 8 it is unset.
+    #[test]
+    fn the_cap_is_what_was_asked_for() {
+        let gb = 1_000_000_000u64;
+        assert_eq!([None, Some(""), Some("x"), Some("-1"), Some("nan")].map(cap_of), [8 * gb; 5]);
+        assert_eq!(["0", "-0", "0.5", "12", "1e-9"].map(|v| cap_of(Some(v))), [0, 0, gb / 2, 12 * gb, 1]);
+        assert_eq!(cap_of(Some("inf")), u64::MAX, "no cap");
+        assert_eq!(room(&[gb, gb], gb, Limits { slots: 3, cap: u64::MAX, available: None, margin: gb }), Some(Leaving { before: 0, all: 0 }));
+    }
+
+    /// The floor and the cap to the byte: what leaves exactly the margin free, or fills the cap exactly, is parked; a byte more is not,
+    /// or has another leave first. No slots, nothing parked.
+    #[test]
+    fn a_park_goes_to_the_last_byte_and_no_further() {
+        let (need, margin) = (3_000u64, 1_500u64);
+        let to = |slots: usize, cap: u64, available: u64| Limits { slots, cap, available: Some(available), margin };
+        let leaving = |before: usize, all: usize| Some(Leaving { before, all });
+        // The RAM's floor.
+        assert_eq!(room(&[], need, to(1, 10_000, need + margin)), leaving(0, 0));
+        assert_eq!(room(&[], need, to(1, 10_000, need + margin - 1)), None);
+        assert_eq!(room(&[1], need, to(2, 10_000, need + margin - 1)), leaving(1, 1), "a byte short, and the oldest gives it");
+        // The cap.
+        assert_eq!(room(&[1_000], need, to(2, 4_000, 1 << 40)), leaving(0, 0));
+        assert_eq!(room(&[1_000], need, to(2, 3_999, 1 << 40)), leaving(0, 1));
+        assert_eq!(room(&[], need, to(1, need, 1 << 40)), leaving(0, 0));
+        assert_eq!(room(&[], need, to(1, need - 1, 1 << 40)), None);
+        // No slot, whatever there is; a context of no bytes.
+        assert_eq!((room(&[], need, to(0, 1 << 40, 1 << 40)), room(&[1], 0, to(0, 1 << 40, 1 << 40))), (None, None));
+        assert_eq!(room(&[], 0, to(1, 0, margin)), leaving(0, 0));
+    }
+
+    /// Of every list of up to four parked conversations, limits at each side of what they take: as few of the oldest leave as will do, the
+    /// limits are kept both while the copy is made and after it, and None is said only where all of them leaving does not do.
+    #[test]
+    fn as_few_as_will_do_leave_and_the_oldest_first() {
+        let sizes = [0u64, 1, 5, 9];
+        for code in 0..sizes.len().pow(4) * 5 {
+            let (n, code) = (code % 5, code / 5);
+            let parked: Vec<u64> = (0..n).map(|i| sizes[code / sizes.len().pow(i as u32) % sizes.len()]).collect();
+            let held = |gone: usize| parked[gone..].iter().sum::<u64>();
+            for (slots, cap, free, need) in (0..4).flat_map(|s| [0u64, 6, 7, 20].into_iter().flat_map(move |c| [None, Some(2u64), Some(8), Some(9), Some(60)].into_iter().flat_map(move |f| [1u64, 7].map(move |n| (s, c, f, n))))) {
+                let limits = Limits { slots, cap, available: free, margin: 2 };
+                let copied = |gone: usize| free.is_none_or(|f| f + parked[..gone].iter().sum::<u64>() >= need + 2);
+                let kept = |gone: usize| n - gone < slots && held(gone) + need <= cap;
+                let case = format!("{parked:?}, {need} more, {slots} slots, a cap of {cap}, {free:?} free");
+                match room(&parked, need, limits) {
+                    None => assert!(!(copied(n) && kept(n)), "{case}"),
+                    Some(Leaving { before, all }) => {
+                        assert!(before <= all && all <= n && copied(before) && copied(all) && kept(all), "{case}: {before} of {all}");
+                        assert!(all == 0 || !(copied(all - 1) && kept(all - 1)), "{case}: {all} leave, one fewer does");
+                        assert!(free.is_none() || before == 0 || !copied(before - 1), "{case}: {before} leave before, one fewer does");
+                    }
+                }
+            }
+        }
+    }
+
+    /// --shed turns parking off whatever else is asked, and is what is said where the engine refuses too; with no slots neither is.
+    #[test]
+    fn why_parking_is_off_is_said_in_order() {
+        assert!(off(2, true, Some("the never-waiting mode")).unwrap().contains("--shed"));
+        assert!(off(0, true, Some("the never-waiting mode")).unwrap().contains("KEYHOLE_PARK is not set"));
+        assert_eq!(off(usize::MAX, false, None), None);
+    }
+
+    /// With pictures, where a prompt's picture stands at the very place the two part, behind it, or is the prompt's last token.
+    #[test]
+    fn a_picture_at_the_edge_of_what_is_shared() {
+        let held: Vec<u32> = (0..3000).collect();
+        let (a, b) = ((2999, 0xa), (2999, 0xb));
+        assert_eq!(holds(&held, &[a], &held, &[a]), 2999, "the last token is run again, so its picture is not asked for");
+        assert_eq!(holds(&held, &[a], &held, &[b]), 2999);
+        let longer = [&held[..], &[1, 2]].concat();
+        assert_eq!((holds(&held, &[a], &longer, &[a]), holds(&held, &[a], &longer, &[b])), (3000, 2999));
+        assert_eq!(holds(&held, &[(0, 1)], &longer, &[(0, 2)]), 0, "another first picture: nothing is shared");
+        assert_eq!(holds(&[], &[], &[5], &[]), 0);
     }
 
     #[test]

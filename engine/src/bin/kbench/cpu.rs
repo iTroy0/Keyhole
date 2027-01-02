@@ -375,7 +375,7 @@ fn stored(w: &[*const u8], rows: usize, blocks: usize, x: *const f32, y: &[*mut 
 /// The variants: a name, how many runs of rows it takes at once, the kernel. The first is the
 /// engine's; the second is what it was before the second pass (bytes shuffled, widened and
 /// converted, the scale through `half`); "both" is what it is now, written here.
-const VARIANTS: [(&str, usize, Kernel); 11] = [
+static VARIANTS: [(&str, usize, Kernel); 11] = [
     ("mxfp4.rs's gemv", 1, stored),
     ("as it was before the second pass", 1, variant::<1, 0, 0, 0>),
     ("the scale by F16C", 1, variant::<1, 0, 1, 0>),
@@ -388,6 +388,25 @@ const VARIANTS: [(&str, usize, Kernel); 11] = [
     ("both, 2 runs, prefetched 1024", 2, variant::<2, 1, 1, 1024>),
     ("both, 2 runs, prefetched 4096", 2, variant::<2, 1, 1, 4096>),
 ];
+
+/// Whether this CPU has what kbench's own AVX-512 kernels take, and KEYHOLE_SIMD leaves it: on one without (a Ryzen 9 5900X) they end
+/// kbench with an illegal instruction.
+pub(crate) fn avx512() -> bool {
+    keyhole_engine::simd::simd() == keyhole_engine::simd::Simd::Avx512
+}
+
+/// Ends kbench with a line that says so where `avx512` is not the case, for the command `what`, which has nothing to run then.
+pub(crate) fn needs_avx512(what: &str) {
+    if !avx512() {
+        eprintln!("kbench {what} needs a processor with AVX-512 (avx512f, avx512bw, f16c), and KEYHOLE_SIMD to leave it");
+        std::process::exit(2);
+    }
+}
+
+/// The variants that run here: the engine's own alone where there is no AVX-512, in which the others are written.
+fn variants() -> &'static [(&'static str, usize, Kernel)] {
+    if avx512() { &VARIANTS } else { &VARIANTS[..1] }
+}
 
 /// y = W x for `rows` rows at `w` by a kernel that takes `s` runs of rows at once: the rows in
 /// s equal runs.
@@ -498,6 +517,7 @@ unsafe fn before(format: Format, w: &[u8], x: &[f32], y: &mut [f32]) {
 /// 16th a subnormal, every 64th zero),
 /// through mxfp4.rs's `gemv` and its `gemv_many` of 11 inputs, against the kernel as it was.
 pub fn bits() {
+    needs_avx512("bits"); // the kernel as it was is of AVX-512
     let mut r = Rng::new(21);
     for (format, rows, cols) in [(Format::Iq4nl, 37, 2560), (Format::Iq4nl, 61, 640)] {
         let mut w: Vec<u8> = (0..rows * format.row_bytes(cols)).map(|_| r.next() as u8).collect();
@@ -751,7 +771,7 @@ pub fn kernel(gb: f64) {
         let w = ram.matrix(3, part);
         let mut want = vec![0f32; rows];
         stored(&[w], rows, blocks, input.as_ptr(), &[want.as_mut_ptr()]);
-        for (name, s, kernel) in VARIANTS {
+        for &(name, s, kernel) in variants() {
             let mut got = vec![0f32; rows];
             apply(kernel, s, w, rows, blocks, input.as_ptr(), got.as_mut_ptr());
             assert!(got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()), "{name}: other bits than mxfp4.rs's gemv on {rows} rows of {blocks} blocks");
@@ -778,7 +798,7 @@ pub fn kernel(gb: f64) {
         black_box(&y);
         best / (reps * rows * blocks) as f64 * 1e9
     };
-    for (name, s, kernel) in VARIANTS {
+    for &(name, s, kernel) in variants() {
         let (wide, narrow) = (timed(kernel, s, 0, ROWS, D / 32, &x), timed(kernel, s, 2, D / CHUNKS, FF / 32, &act));
         println!("{name:<36} {:>22} {:>22}", format!("{wide:.3} ({:.1})", BLOCK as f64 / wide), format!("{narrow:.3} ({:.1})", BLOCK as f64 / narrow));
     }
@@ -799,7 +819,7 @@ pub fn kernel(gb: f64) {
     let experts = order.len() / 5 * 5;
     println!("from RAM, {experts} experts in a random order as cpu::experts shares them out, 5 a call: us an expert at best and at the median of 3 (GB/s of weights at best)");
     println!("{:<36} {:>22} {:>22} {:>22} {:>22}", "kernel", "8 threads, a core each", "12 as Windows", "16", "6, a core each");
-    for (name, s, kernel) in VARIANTS {
+    for &(name, s, kernel) in variants() {
         let run = |threads: usize, pin: Option<&[usize]>| {
             let mut secs: Vec<f64> = (0..3).map(|_| compute(&ram, &order, 5, threads, pin, kernel, s, &x, &act)).collect();
             secs.sort_by(f64::total_cmp);
@@ -1016,9 +1036,9 @@ pub fn pool(gb: f64, gap_us: f64) {
     ];
     let mut at = 0;
     for (threads, spin, lead, v) in ways {
+        let Some(&(name, s, kernel)) = variants().get(v) else { continue };
         let pool = Pool::new(threads - 1);
         pool.shared.spin.store(spin, Relaxed);
-        let (name, s, kernel) = VARIANTS[v];
         let (mut samples, mut of5) = (vec![], vec![]);
         for n in [5, 1, 2, 3, 4, 5, 6, 8, 10] {
             let mut times = vec![];
@@ -1270,4 +1290,44 @@ pub fn calls(model: &std::path::Path, gb: f64, gap_us: f64, hot: bool) {
         }
     }
     black_box(&many.out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `sum` reads the whole lines of 64 bytes inside what it is given, from the first that begins at one on, whichever instructions it
+    /// has, with and without a prefetch: the AVX2 form, a PC's without AVX-512, as the plain loop.
+    #[test]
+    fn a_plain_read_adds_the_same_lines_by_every_path() {
+        let mut r = Rng::new(3);
+        let bytes: Vec<u8> = (0..1024).map(|_| r.next() as u8).collect();
+        for from in [0, 1, 31, 32, 33, 63, 64, 65] {
+            for len in [0, 1, 63, 64, 65, 127, 128, 200, 640, 900] {
+                let part = &bytes[from..from + len];
+                let skip = part.as_ptr().align_offset(64).min(len);
+                let words = part[skip..].chunks_exact(64).flat_map(|line| line.chunks_exact(8));
+                let want = words.fold(0u64, |s, w| s.wrapping_add(u64::from_le_bytes(w.try_into().unwrap())));
+                for ahead in [0, 256] {
+                    // Safety: inside `part`; each path only where the processor has it.
+                    unsafe {
+                        assert_eq!(sum(part.as_ptr(), len, ahead), want, "from {from}, {len} bytes");
+                        if is_x86_feature_detected!("avx2") {
+                            assert_eq!(sum256(part.as_ptr(), len, ahead), want, "AVX2, from {from}, {len} bytes");
+                        }
+                        if is_x86_feature_detected!("avx512f") {
+                            assert_eq!(sum512(part.as_ptr(), len, ahead), want, "AVX-512, from {from}, {len} bytes");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Without AVX-512 the engine's own kernel is left, which has a path for every processor.
+    #[test]
+    fn the_variants_are_those_this_cpu_runs() {
+        assert_eq!(variants().len(), if avx512() { VARIANTS.len() } else { 1 });
+        assert_eq!(VARIANTS[0].0, "mxfp4.rs's gemv");
+    }
 }

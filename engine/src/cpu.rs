@@ -422,6 +422,13 @@ pub fn task_rows(rows: usize) -> usize {
     rows.div_ceil(threads()).div_ceil(4) * 4
 }
 
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Whether this thread is at a task of a call: one that made a call of its own would wait for `CALL`, which the call it is part of holds
+    /// until it ends, for good. Looked at in a build with debug assertions alone.
+    static AT_A_TASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Runs tasks of the current call until none are left to take.
 fn take() {
     // A task taken keeps the call open (DONE stays short of TASKS), so JOB and TASKS hold still meanwhile.
@@ -429,9 +436,13 @@ fn take() {
         let job = unsafe { *(JOB.load(Relaxed) as *const &(dyn Fn(usize) + Sync)) };
         let task = TASKS.load(Relaxed) - left;
         // A task that panics would leave the other threads using the caller's stack after it unwinds.
+        #[cfg(debug_assertions)]
+        AT_A_TASK.set(true);
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(task))).is_err() {
             std::process::abort();
         }
+        #[cfg(debug_assertions)]
+        AT_A_TASK.set(false);
         DONE.fetch_add(1, Release);
     }
 }
@@ -466,6 +477,8 @@ pub(crate) fn run_then(tasks: usize, f: &(dyn Fn(usize) + Sync), taken: &dyn Fn(
         taken();
         return;
     }
+    #[cfg(debug_assertions)]
+    assert!(!AT_A_TASK.get(), "a task of the pool's calls the pool: it would wait for itself");
     pool();
     let _one = CALL.lock().unwrap();
     JOB.store(&f as *const _ as *mut (), Relaxed);
@@ -799,6 +812,20 @@ mod tests {
             }
             assert!(hits.iter().all(|h| h.load(Relaxed) == 100), "{tasks} tasks");
         }
+    }
+
+    /// A task that makes a call of its own would wait for `CALL` for good: a build with debug assertions says so and ends, as for any
+    /// panic of a task. The test runs itself again as a child process.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_call_inside_a_call_is_said() {
+        if std::env::var_os("KEYHOLE_TEST_NESTED_CALL").is_some() {
+            run(4, &|_| run(4, &|_| {}));
+            return;
+        }
+        let me = std::env::current_exe().unwrap();
+        let child = std::process::Command::new(me).args(["--exact", "cpu::tests::a_call_inside_a_call_is_said", "--test-threads=1", "--nocapture"]).env("KEYHOLE_TEST_NESTED_CALL", "1").output().unwrap();
+        assert!(!child.status.success() && String::from_utf8_lossy(&child.stderr).contains("a task of the pool's calls the pool"), "{}", String::from_utf8_lossy(&child.stderr));
     }
 
     #[test]

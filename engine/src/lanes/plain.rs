@@ -21,7 +21,8 @@ pub fn unit(m: &Matrix, row: usize, u: usize) -> [f32; 32] {
     std::array::from_fn(|i| match m.kind {
         Kind::Mxfp4 => {
             let code = codes[i % 16] >> (4 * (i / 16)) & 15;
-            LEVELS[code as usize] * f32::from_bits((head[0] as u32 - 1) << 23)
+            // An exponent of 0, which no sound block has (`sound`), goes round: its product means nothing, and is no reason to end.
+            LEVELS[code as usize] * f32::from_bits((head[0] as u32).wrapping_sub(1) << 23)
         }
         Kind::Q8 => half(u16::from_le_bytes([head[0], head[1]])) * codes[i] as i8 as f32,
         Kind::Bf16 => f32::from_bits((u16::from_le_bytes([codes[2 * i], codes[2 * i + 1]]) as u32) << 16),

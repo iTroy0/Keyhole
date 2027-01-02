@@ -360,4 +360,32 @@ mod tests {
         assert_eq!(cut[2], (vec![(&b, STAGE + 8, 0, 8)], (2 * STAGE, 8)));
         assert!(windows::<&str>(&[], STAGE).is_empty());
     }
+
+    /// A parked context of 524,288 positions, 12 layers' keys and values of 1,024 bytes each and what it carries: 12.9 GB, past what 32 bits
+    /// count, through the halves of the staging buffer a park takes (park.rs). Every byte once, in order, none past a window's end.
+    #[test]
+    fn a_context_of_12_gb_goes_in_windows() {
+        const HALF: u64 = STAGE / 2;
+        for positions in [262_143u64, 262_144, 524_287, 524_288] {
+            let buffers: Vec<usize> = (0..25).collect();
+            let parts: Vec<(&usize, u64, u64)> = buffers.iter().map(|b| if *b == 0 { (b, 48, 1_000_016) } else { (b, 0, positions * 1024) }).collect();
+            let total: u64 = parts.iter().map(|p| p.2).sum();
+            assert!(total > u32::MAX as u64);
+            let (cut, mut place, mut part, mut done) = (windows(&parts, HALF), 0u64, 0, 0u64);
+            assert_eq!(cut.len() as u64, total.div_ceil(HALF));
+            for (copies, (from, bytes)) in &cut {
+                assert!(*from == place && *bytes <= HALF && *bytes == copies.iter().map(|c| c.3).sum::<u64>());
+                let mut into = 0;
+                for &(buffer, at, to, n) in copies {
+                    assert!(n > 0 && to == into && buffer == parts[part].0 && at == parts[part].1 + done, "at {place}");
+                    (into, done) = (into + n, done + n);
+                    if done == parts[part].2 {
+                        (part, done) = (part + 1, 0);
+                    }
+                }
+                place += bytes;
+            }
+            assert_eq!((place, part, done), (total, parts.len(), 0));
+        }
+    }
 }

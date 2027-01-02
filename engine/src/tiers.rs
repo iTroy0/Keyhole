@@ -547,7 +547,7 @@ mod tests {
         let pool = layers * experts;
         let routed = routing(tokens, layers, per, experts, 11);
         // Two experts in three are held, each in a slot of its own; of the others, the odd ones count where they are.
-        let slot_of: Vec<Option<usize>> = (0..pool).map(|id| (id % 3 != 0).then_some(id - id / 3 - 1)).collect();
+        let slot_of: Vec<Option<usize>> = (0..pool).map(|id| (id % 3 != 0).then(|| id - id / 3 - 1)).collect();
         let slots = slot_of.iter().flatten().count();
         let counts = |id: usize| id % 2 == 1;
         let (mut one, mut run) = (Worth::new(pool, slots, 40), Worth::new(pool, slots, 40));

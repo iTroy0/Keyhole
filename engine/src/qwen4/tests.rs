@@ -301,6 +301,30 @@ fn the_keys_have_their_room_up_to_the_end_of_every_context() {
     }
 }
 
+/// The keys' reach past the launchers' contexts, at 262,144 and 524,288 positions and either side of each, by arithmetic in 128 bits: no
+/// slot too few at the last position, and none below 4 GB alone. And the numbers by which a kernel finds a position's keys (a float's
+/// place in its buffer, `pos KV DIM`) fit the 32 bits it reckons in.
+#[test]
+fn the_keys_have_their_room_at_the_longest_contexts() {
+    use super::{below, head_reach, reach};
+    for one in [1_843_200, 2_764_800, 3_342_336] {
+        for (ctx, key_bytes) in [262_144, 524_288].into_iter().flat_map(|ctx| [1024, 2048, 16_384].map(|k| (ctx, k))) {
+            for positions in [0, 1, 131_072, 262_143, 262_144, 262_145, ctx - 1, ctx, ctx + 1, 2 * ctx] {
+                let bytes = positions.min(ctx) as u128 * key_bytes as u128;
+                let first = reach(positions, ctx, key_bytes, one);
+                assert!(first as u128 * one as u128 >= bytes && (first == 0 || (first as u128 - 1) * (one as u128) < bytes), "{positions} of {ctx}, {key_bytes} bytes each");
+                for own in [one, one / 2, 921_600] {
+                    let slot = below(first, one, own);
+                    assert!(slot as u128 * own as u128 >= bytes, "an expert of {own} bytes among the keys of {positions}");
+                }
+            }
+            // The head's draft steps go past a run's end, and never past the context's.
+            assert_eq!(reach(head_reach(ctx), ctx, key_bytes, one), reach(ctx, ctx, key_bytes, one));
+            assert!((ctx as u64 * key_bytes as u64 / 2) <= 1 << 32, "a number of 16 bits past what a kernel can count");
+        }
+    }
+}
+
 /// A shared buffer through a whole context, as `make_room` walks it with `vacate`: the keys
 /// come a slot at a time or several at once, the experts' worth changes between two steps,
 /// and between two steps experts trade places as the moves do (the one that comes takes the

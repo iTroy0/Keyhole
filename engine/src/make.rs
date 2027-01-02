@@ -649,7 +649,7 @@ mod tests {
     fn q8_0_blocks(blocks: usize, seed: u64) -> Vec<u8> {
         let mut raw = noise(blocks * 34, seed);
         for (b, block) in raw.chunks_exact_mut(34).enumerate() {
-            let d = 0x1400u16 + (b as u16 * 37 % 0x1000);
+            let d = 0x1400u16 + ((b as u16).wrapping_mul(37) % 0x1000);
             block[..2].copy_from_slice(&d.to_le_bytes());
         }
         raw

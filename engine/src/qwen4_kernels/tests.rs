@@ -1245,3 +1245,19 @@ fn a_write_back_begins_at_a_turns_first_position() {
         }
     }
 }
+
+/// `Pos` and the router's `Rule`, each member where the kernels read it: four words, no room between them; and a context's last position,
+/// at the longest one served (524,288), is in its word whole.
+#[test]
+fn what_a_run_is_told_is_written_where_the_kernels_read_it() {
+    use crate::kernels::laid_out;
+    let named = |names: [&str; 4]| (names.iter().enumerate().map(|(i, n)| (n.to_string(), 4 * i as u32)).collect::<Vec<_>>(), 16);
+    let words = |bytes: [u8; 16]| [0, 4, 8, 12].map(|at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()));
+    assert_eq!(laid_out(POS, "Pos"), named(["pos", "count", "shift", "slot"]));
+    for at in [0, 262_143, 262_144, 524_287] {
+        assert_eq!(words(run(at, 1, 2, 3)), [at as u32, 1, 2, 3]);
+        assert_eq!(words(pos(at, 1024)), [at as u32, 1024, 0, 0]);
+    }
+    assert_eq!(laid_out(&pick(256, 8), "Rule"), named(["stand", "wait", "share", "pad1"]));
+    assert_eq!(words(rule(1, 7, 0.25)), [1, 7, 0.25f32.to_bits(), 0]);
+}

@@ -37,6 +37,7 @@ pub struct Script {
     pub tempted: AtomicBool,  // a second token stands 1 below each that it writes
     pub parks: AtomicU64,     // the bytes a park of its context is said to take; 0: it parks none
     pub no_ram: AtomicBool,   // a park finds no RAM, whatever was free before it
+    pub unparks: AtomicUsize, // how taking back fails: 0, it does not; 1, before it changes anything; 2, once the context held is gone
 }
 
 pub struct Scripted {
@@ -202,6 +203,13 @@ impl Model for Scripted {
     }
 
     fn unpark(&mut self, parked: Parked, tokens: &[u32]) -> io::Result<()> {
+        match self.script.unparks.load(Relaxed) {
+            0 => {}
+            how => {
+                self.held = if how == 1 { std::mem::take(&mut self.held) } else { vec![] };
+                return Err(io::Error::other("the scripted failure"));
+            }
+        }
         self.held = parked.context();
         assert_eq!(self.held, tokens, "the parked context's own tokens");
         Ok(())

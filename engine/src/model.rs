@@ -203,7 +203,8 @@ pub trait Model {
         None
     }
 
-    /// Takes a parked context back in the place of the one held; `tokens` are its own. Refused, it changes nothing.
+    /// Takes a parked context back in the place of the one held; `tokens` are its own. Refused, it changes nothing; where it fails
+    /// once it has begun, `pos` is another than before, and the context held is gone.
     fn unpark(&mut self, _parked: Parked, _tokens: &[u32]) -> io::Result<()> {
         Err(refused())
     }

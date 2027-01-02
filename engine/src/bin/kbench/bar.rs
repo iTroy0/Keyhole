@@ -47,6 +47,7 @@ fn reads(gpu: &Gpu) {
 }
 
 pub fn bar(moves: usize, rounds: usize) {
+    crate::cpu::needs_avx512("bar"); // `stream`
     let gpu = Gpu::new().expect("a GPU");
     reads(&gpu);
     let dma = gpu.dma.clone().expect("a copy engine (KEYHOLE_DMA unset)");

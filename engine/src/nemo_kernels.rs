@@ -90,6 +90,20 @@ impl Pos {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn a_pos_lies_as_the_kernels_read_it() {
+    use std::mem::{align_of, offset_of, size_of};
+    let own = [("pos", offset_of!(Pos, pos)), ("count", offset_of!(Pos, count)), ("copy", offset_of!(Pos, copy)), ("to", offset_of!(Pos, to))].map(|(name, at)| (name.to_string(), at as u32));
+    // The products for AMD's matrix units take the same one, each with the struct in a text of its own.
+    for text in [POS, crate::mma::index16::QUERIES, crate::mma::rounded::PARTS_SUM] {
+        assert_eq!(crate::kernels::laid_out(text, "Pos"), (own.to_vec(), size_of::<Pos>() as u32));
+    }
+    assert_eq!((size_of::<Pos>(), align_of::<Pos>()), (16, 4));
+    let pos = Pos { pos: 262_143, count: 2, copy: 3, to: 4 };
+    assert_eq!(pos.bytes(), *[262_143u32, 2, 3, 4].map(u32::to_le_bytes).as_flattened());
+}
+
 /// `Pos` in a kernel's text, as `pp`.
 pub const POS: &str = "
 struct Pos { pos: u32, count: u32, copy: u32, to: u32, }

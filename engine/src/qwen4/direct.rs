@@ -941,6 +941,18 @@ impl Drop for Qwen4 {
 mod tests {
     use super::*;
 
+    /// The K-quants' `At` as the kernel reads it: three vec4s, the words of each matrix's place, of its place in the slot, and the forms.
+    #[test]
+    fn an_experts_place_is_written_where_the_kernel_reads_it() {
+        let (members, span) = crate::kernels::laid_out(KSPLIT, "At");
+        assert_eq!(members, [("src".into(), 0), ("dst".into(), 16), ("form".into(), 32)]);
+        let lays = Lays::Kq(vec![None, Some(KqLayer { form: [5, 6, 7, 8], sizes: [64; 3], places: [0, 64, 128] })]);
+        let bytes = lays.at(1, [10, 20, 30], 1000);
+        assert_eq!((bytes.len() as u64, lays.at_bytes()), (span as u64, span as u64));
+        let words: Vec<u32> = bytes.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
+        assert_eq!(words, [10, 20, 30, 0, 1000, 1016, 1032, 0, 5, 6, 7, 8]);
+    }
+
     /// The kernel lays an expert's three matrices out from RAM the GPU took as `kernels::split` lays
     /// them out, to the byte: what `pack` gives the scratch.
     #[test]

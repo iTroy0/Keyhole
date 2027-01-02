@@ -124,3 +124,25 @@ impl Glimmer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The keys and values of a cache one behind another, a head after another, where the whole is past 4 GB too: no two heads' places meet,
+    /// and the last ends with the buffer.
+    #[test]
+    fn a_long_caches_heads_lie_one_behind_another() {
+        for room in [262_144, 524_288] {
+            let cache = Cache { buf: Buf::Cache(0), heads: 20, room };
+            for places in [room - TILE, room] {
+                let all: Vec<Slice> = cache.at(0..places).collect();
+                assert_eq!(all.len(), 40);
+                assert!(all.windows(2).all(|s| s[0].at + room * PLACE == s[1].at && s[0].bytes == places * PLACE));
+            }
+            let last = cache.at(room - TILE..room).last().unwrap();
+            assert_eq!(last.at as u64 + last.bytes as u64, 40 * room as u64 * PLACE as u64);
+        }
+        assert!(40 * 524_288 * PLACE as u64 > u32::MAX as u64);
+    }
+}

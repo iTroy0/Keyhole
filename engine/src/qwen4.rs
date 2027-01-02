@@ -602,7 +602,7 @@ pub fn pieces<T>(items: &[T], most: usize, pairs: usize) -> Vec<&[T]> {
     let mut cut: Vec<&[T]> = items.chunks(most).collect();
     let (full, rest) = (items.len() / most, items.len() % most);
     let on = *ON.get_or_init(|| std::env::var("KEYHOLE_EVEN").map_or(true, |v| v != "0"));
-    if on && full % 2 == 1 && 0 < rest && rest < pairs && most + rest >= 2 * pairs {
+    if on && full % 2 == 1 && 0 < rest && rest < pairs && most + rest >= pairs.saturating_mul(2) {
         let both = &items[items.len() - most - rest..];
         let (a, b) = both.split_at(both.len().div_ceil(2));
         cut.truncate(full - 1);

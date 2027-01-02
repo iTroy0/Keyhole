@@ -372,9 +372,42 @@ pub fn down_q8() -> String {
 }
 
 
+/// Where the members of struct `name` of a kernel's `text` lie in a uniform, and its bytes, as naga, which wgpu compiles a kernel with, lays them
+/// out: for a test of the bytes the CPU writes for it.
+#[cfg(test)]
+pub(crate) fn laid_out(text: &str, name: &str) -> (Vec<(String, u32)>, u32) {
+    let from = text.find(&format!("struct {name} {{")).unwrap_or_else(|| panic!("no struct {name}"));
+    let own = &text[from..from + text[from..].find('}').expect("its end") + 1];
+    let source = format!("{own}\n@group(0) @binding(0) var<uniform> it: {name};\n");
+    let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+    // As a uniform: naga refuses one whose arrays' elements are not 16 bytes apart.
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).expect("a uniform");
+    let (_, of) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some(name)).expect("the struct");
+    let naga::TypeInner::Struct { members, span } = &of.inner else { panic!("{name} is a struct") };
+    (members.iter().map(|m| (m.name.clone().unwrap(), m.offset)).collect(), *span)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `Routed`'s count stands alone before its slots, which begin at 16 bytes: each member where the kernel reads it.
+    #[test]
+    fn a_routed_is_written_where_the_kernels_read_it() {
+        let (members, span) = laid_out(ROUTED, "Routed");
+        assert_eq!(members, [("n".into(), 0), ("slot".into(), 16), ("weight".into(), 64)]);
+        let slots: Vec<u32> = (100..112).collect();
+        let weights: Vec<f32> = (1..13).map(|w| w as f32).collect();
+        for n in [0, 1, 11, 12] {
+            let bytes = routed(&slots[..n], &weights[..n]);
+            let word = |at: u32, i: usize| u32::from_le_bytes(bytes[at as usize + 4 * i..][..4].try_into().unwrap());
+            assert_eq!((bytes.len() as u32, word(0, 0)), (span, n as u32));
+            for i in 0..12 {
+                assert_eq!(word(members[1].1, i), if i < n { slots[i] } else { 0 });
+                assert_eq!(f32::from_bits(word(members[2].1, i)), if i < n { weights[i] } else { 0.0 });
+            }
+        }
+    }
 
     #[test]
     fn split_moves_the_scales_behind_the_weights() {

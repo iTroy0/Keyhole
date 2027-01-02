@@ -121,6 +121,9 @@ pub fn direct(rounds: usize) {
             ("VRAM, 16 bytes a store", bar as usize, Way::Quarters, true),
             ("RAM, 64 bytes a store", ram as usize, Way::Lines, false),
         ] {
+            if way != Way::Plain && !crate::cpu::avx512() {
+                continue; // `matrix` is of AVX-512
+            }
             let line: Vec<String> = [1, 2, 3, 4, 6, 8, 12, 16]
                 .iter()
                 .map(|&threads| {

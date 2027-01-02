@@ -774,7 +774,7 @@ impl Qwen4 {
 #[cfg(test)]
 mod tests {
     use crate::sampling::Row;
-    use super::{asked_by, growing, k, largest, long_check, resolve_source, workgroup_bytes, words, Faults, Gpu, Qwen4, LONG, SLOTS};
+    use super::{asked_by, growing, k, largest, long_check, pool_slots, resolve_source, workgroup_bytes, words, Faults, Gpu, Qwen4, LONG, NONE, POOL, SLOTS};
     use crate::tiers::Trace;
     use std::path::Path;
 
@@ -795,6 +795,26 @@ mod tests {
         assert_eq!(asked_by(Some("1"), SLOTS, 100_000), Some(SLOTS), "set, as before");
         assert_eq!(asked_by(Some("1"), SLOTS, 4 * SLOTS), None, "a context its rows hold never uses it");
         assert_eq!(asked_by(Some("1"), 4, 64), Some(4));
+    }
+
+    /// The cache and its pool at the longest contexts: between them a place for every block, each of the pool's told from a slot of the
+    /// cache and from NONE by its word in the table, and a bit for every block in `resolve`'s bitmap.
+    #[test]
+    fn every_block_of_the_longest_contexts_has_a_place() {
+        for ctx in [LONG - 1, LONG, LONG + 1, LONG + 4, 524_284, 524_287, 524_288, 524_289] {
+            let (blocks, pool) = (ctx.div_ceil(4), pool_slots(ctx, SLOTS));
+            assert!(SLOTS + pool >= blocks && pool >= SLOTS, "{ctx}: {pool} slots of the pool");
+            assert!((ctx - 1) / 4 < blocks, "the last position's block");
+            for slot in [0, 1, pool - 1, blocks - 1] {
+                let word = POOL | slot as u32;
+                assert!(word != NONE && word & POOL != 0 && (word & !POOL) as usize == slot, "{ctx}: slot {slot}");
+            }
+            assert!((SLOTS - 1) as u32 & POOL == 0);
+            assert!(32 * words(ctx) >= blocks && 32 * (words(ctx) - 1) < blocks, "{ctx}: {} words", words(ctx));
+        }
+        assert_eq!((pool_slots(524_288, SLOTS), words(524_288)), (110_592, 4096));
+        // A layer's pool of keys in 32 bits, 2,048 bytes a position: under 1 GB at 524,288 positions, so its words are counted in 32 bits.
+        assert_eq!((pool_slots(524_288, SLOTS) * 4 * 2048) as u64, 905_969_664);
     }
 
     #[test]
