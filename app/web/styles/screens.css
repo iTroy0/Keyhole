@@ -219,14 +219,15 @@ button.model-pick:hover { background: var(--hover); }
 .family { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: none; color: var(--second); font: inherit; font-weight: 500; cursor: pointer; }
 .family:hover { background: var(--hover); }
 .family[aria-pressed="true"] { background: var(--here); color: var(--text); }
-/* A family's kinds under its tab: the tabs of one bar, drawn as the right bar's Engine and Files are (side.css), so that they are seen to be tabs. */
+/* A family's kinds under its tab: the tabs of one bar, drawn as the right bar's Engine and Files are (side.css), so that they are seen to be tabs.
+   Only in their bar: a file's mark by its kind is a .kind as well (pane.css). */
 .kinds { display: flex; flex-wrap: wrap; align-self: flex-start; max-width: 100%; padding: 3px; gap: 3px; border: 1px solid var(--edge); border-radius: 9px; background: var(--well); }
-.kind { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 8px; min-width: 104px; height: 30px; padding: 0 16px; border: 0; border-radius: 6px; background: none; color: var(--second); font: inherit; font-weight: 500; cursor: pointer; }
-@media (max-width: 620px) { .kind { min-width: 0; padding: 0 9px; } } /* four on one line in the narrowest window */
-.kind:hover { background: var(--hover); color: var(--text); }
-.kind[aria-pressed="true"] { background: var(--here); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
-.kind .count { color: var(--faint); font-family: var(--mono); font-size: var(--tiny); }
-.kind .check-sign { transform: none; }
+.kinds .kind { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 8px; min-width: 104px; height: 30px; padding: 0 16px; border: 0; border-radius: 6px; background: none; color: var(--second); font: inherit; font-weight: 500; cursor: pointer; }
+@media (max-width: 620px) { .kinds .kind { min-width: 0; padding: 0 9px; } } /* four on one line in the narrowest window */
+.kinds .kind:hover { background: var(--hover); color: var(--text); }
+.kinds .kind[aria-pressed="true"] { background: var(--here); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.kinds .count { color: var(--faint); font-family: var(--mono); font-size: var(--tiny); }
+.kinds .check-sign { transform: none; }
 .family .count { color: var(--faint); font-family: var(--mono); font-size: var(--tiny); }
 .family .check-sign { transform: none; }
 .model { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

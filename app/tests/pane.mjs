@@ -459,6 +459,8 @@ try {
     await say("Show the dot");
     await page.until(`[...document.querySelectorAll(".pane-file-tab")].some(t => t.dataset.file === "dot.png")`, "the model's file as a tab of its own");
     assert.deepStrictEqual(await page.run(`[document.querySelector(".pane-file-tab[aria-selected=true]").dataset.file, !!document.querySelector('.pane-file-tab[data-file="dot.png"] .dot-changed')]`), ["README.md", true]);
+    // A file's mark is as wide as its sign: the Models page's tabs are of the same class, and their style once stretched it.
+    assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".kind")].filter(k => !k.closest(".kinds") && k.getBoundingClientRect().width > 24).length`), 0);
     await page.run(`document.querySelector('.pane-file-tab[data-file="dot.png"]').click()`);
     await page.until(`document.querySelector(".preview-picture")?.naturalWidth === 1`, "the picture, from the preview's server");
     await page.run(`document.querySelector(".pane-file-tab").focus()`);
