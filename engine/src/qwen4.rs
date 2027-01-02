@@ -496,6 +496,7 @@ use crate::lookup; // drafts copied from the context
 mod room; // room for the keys, rows lent
 mod moves; // experts that trade places
 mod batch; // a prompt in batches
+mod outer; // layer-outer super-chunk prefill (KEYHOLE_LAYER_OUTER)
 mod direct; // the scratch's experts laid out by the GPU from RAM
 mod pairs; // a prompt's pieces two at a time
 mod rows; // embedding and n-gram rows
@@ -1304,6 +1305,7 @@ pub struct Qwen4 {
     slot: Vec<u32>,
     slots: Vec<Buffer>, // [layer]: its part of `slot`, for the router's picks
     hot: Vec<Buffer>,   // [layer]: the buffer its VRAM experts are in, packed (kernels::pack_expert): the shared buffer `home` names
+    shared_memories: Vec<(ash::vk::DeviceMemory, u64)>, // raw allocations backing the shared buffers, for layer-outer tail aliasing
     /// The shared buffers (`open_with`): each holds an attention layer's keys, or its values,
     /// from byte 0 on, `key_bytes` a position, and from slot `first` on the VRAM experts of the
     /// layers whose `home` it is. `first` is the slots the context's positions have reached
@@ -1493,6 +1495,7 @@ pub struct Qwen4 {
     h: Buffer,      // [position][d]: the token mixer's input
     hm: Buffer,     // [position][d]: h′, the MoE's input
     picked: Buffer, // [position][3 used]: the picks, their weights, the wanted
+    outer: [Buffer; 5], // [n, w_ffn, fsh, moe_gpu, route_out] for KEYHOLE_LAYER_OUTER
     cpu_in: Buffer, // [position][d]: the RAM experts' sum the layer adds, or the embedding
     ple_in: Buffer, // [position][d]: E, the token's n-gram rows
     state: Vec<Buffer>, // what a sequence carries: S, the convolution windows, the n-gram history; zeroed by `reset`

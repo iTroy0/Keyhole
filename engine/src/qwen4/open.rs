@@ -1453,6 +1453,7 @@ impl Qwen4 {
         let class_groups = class_own.map(|own| [(4 * heads / own.map_or(1, |(own, ..)| own)) as u32, 1, 1]);
         let route_out = rows_of(experts + 1);
         let (gu, act, fsh) = (rows_of(2 * ff), rows_of(ff), rows_of(d));
+        let outer = [x.clone(), w_ffn.clone(), fsh.clone(), moe_gpu.clone(), route_out.clone()];
         // cpu_in in VRAM the CPU writes, where the card has it and no block of rows is lent: a run in
         // one piece's CPU part writes its sums there, and the join copies nothing (encode.rs `join_bar`).
         let bar_in = (encode::join_bar() && block.is_none() && gpu.has_mapped_vram()).then(|| gpu.vram_mapped((max * d * 4) as u64)).flatten();
@@ -2304,7 +2305,7 @@ impl Qwen4 {
         let head_slots = head_room.as_ref().map_or(0, |[k, _]| (k.size() / one as u64) as usize);
         let head_holes = head_slots.saturating_sub(head_first); // each buffer's, at the load
         let mut kept_out; // whether one binding's length keeps experts out of VRAM that it had room for (`too_many`)
-        let (hot, recent, slot, home, held, shared_buffers, shared_raw, shared_at) = loop {
+        let (hot, recent, slot, home, held, shared_buffers, shared_raw, shared_at, shared_memories) = loop {
             (tries, kept_out) = (tries + 1, false);
             // As many experts as fit with the keys: a buffer is as long as its keys at least, and
             // has `first` slots and `spare` more below its experts' count.
@@ -2394,9 +2395,15 @@ impl Qwen4 {
             // mapped where the CPU packs the moves into them (`bar`). Memory of their own that the card has no room
             // for is refused (where wgpu's buffers are made past the budget): then, as past the budget, with less.
             let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC;
+            let lo_raw = match std::env::var("KEYHOLE_LAYER_OUTER").ok().as_deref() {
+                Some("0") => false,
+                None | Some("1") => held.iter().sum::<usize>() + store.slots < layers * experts,
+                Some(s) => s.parse::<usize>().is_ok_and(|t| t >= 2),
+            };
+            let raw_shared = gpu.dma.is_some() || lo_raw;
             let (mut buffers, mut handles, mut memories, mut at, mut short) = (vec![], vec![], vec![], vec![], false);
             for &bytes in &sizes {
-                if gpu.dma.is_none() {
+                if !raw_shared {
                     buffers.push(gpu.buffer(bytes, usage));
                     continue;
                 }
@@ -2457,7 +2464,7 @@ impl Qwen4 {
                     memories.into_iter().for_each(|memory| gpu.free(memory));
                     return Err(io::Error::new(io::ErrorKind::OutOfMemory, format!("VRAM has no room for the context's keys and values: a context of {ctx} positions takes {:.2} GB of them, and VRAM has {:.2} GB for them: its budget of {:.2} GB less the model's other parts and {:.2} GB kept spare (the card refused {unmade} bytes of them after {tries} tries). Start with a shorter context: the keys of about {fits} positions fit", gb(need), gb(left), gb(budget), gb(margin))));
                 }
-                _ => break (hot, recent, slot, home, held, buffers, handles, at),
+                _ => break (hot, recent, slot, home, held, buffers, handles, at, memories),
             }
         };
         let t_made = t_open.elapsed().as_secs_f64();
@@ -2948,6 +2955,7 @@ impl Qwen4 {
             slot,
             slots,
             hot: hot_buffers,
+            shared_memories: shared_memories.iter().zip(&shared_buffers).map(|(&m, b)| (m, b.size())).collect(),
             first,
             ones,
             key_bytes,
@@ -3084,6 +3092,7 @@ impl Qwen4 {
             h,
             hm,
             picked,
+            outer,
             cpu_in,
             ple_in,
             state,

@@ -162,7 +162,7 @@ fn send_later() -> bool {
 
 /// The first `to.len()` 4-byte words of `back` into `to`, bytes as they are (a GPU's buffer and
 /// this machine are both little-endian: what `from_le_bytes` gives).
-fn copy_words<T: Copy>(back: &[u8], to: &mut [T]) {
+pub(super) fn copy_words<T: Copy>(back: &[u8], to: &mut [T]) {
     assert!(std::mem::size_of::<T>() == 4 && back.len() >= 4 * to.len(), "4-byte words, as many as asked");
     // Safety: `to` is `to.len()` words of plain 4 bytes (u32 or f32), `back` has at least as many bytes.
     unsafe { std::ptr::copy_nonoverlapping(back.as_ptr(), to.as_mut_ptr() as *mut u8, 4 * to.len()) }
@@ -296,7 +296,7 @@ impl Grouped {
 /// Where `grouped` finds the weights of the experts it computes: the layer's VRAM buffer, the
 /// scratch, or the indexer's scores (`Grouped::big`).
 #[derive(Clone, Copy, PartialEq)]
-enum On {
+pub(super) enum On {
     Hot,
     Scratch,
     Big,
@@ -686,7 +686,7 @@ pub(super) struct FirstUsed {
 
 /// The GPU's clock around a layer's experts by expert (`Qwen4::by_expert_clock`): in the submission that computes them, for one
 /// of its own costs the GPU some 49 us of idling (docs/architecture.md, "The hand-off").
-struct Around {
+pub(super) struct Around {
     pool: vk::QueryPool,
     first: u32, // the place before them; the one after them is the next
     clear: Option<u32>,
@@ -736,37 +736,42 @@ impl Qwen4 {
     /// one ([position][vocab]): the server's call for a prompt. `routed` is then
     /// [position][layer][used], and with `record`, `inputs` and `mixed` [position][layer][d].
     pub fn batch(&mut self, tokens: &[u32], all: bool) -> io::Result<Vec<f32>> {
-        self.batch_of(tokens, all, true)
+        self.batch_of(tokens, all, true, None).map(|out| out.expect("no stop callback"))
     }
 
     /// `batch` for tokens that others follow at once, so that nobody reads their logits: it makes none (`output_unasked`).
     pub fn batch_on(&mut self, tokens: &[u32]) -> io::Result<()> {
-        self.batch_of(tokens, false, false).map(|_| ())
+        self.batch_of(tokens, false, false, None).map(|_| ())
+    }
+
+    /// `batch` or `batch_on` with a stop callback checked between layers of a layer-outer call.
+    pub fn batch_while(&mut self, tokens: &[u32], logits: bool, on: &mut dyn FnMut(f64) -> bool) -> io::Result<Option<Vec<f32>>> {
+        self.batch_of(tokens, false, logits, Some(on))
     }
 
     /// Whether a piece or a pair whose logits nobody reads goes without them: its output is 1.2 ms of the card, and the CPU waited
     /// for it before it gave the head's run on the piece. Not with `record`, whose numbers come back with the logits, nor with
     /// KEYHOLE_TRACE, whose lines hash them. KEYHOLE_OUTPUT_ALWAYS=1: every piece's, as before.
-    fn output_unasked(&self) -> bool {
+    pub(super) fn output_unasked(&self) -> bool {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         !self.record && self.trace.is_none() && !*OFF.get_or_init(|| std::env::var("KEYHOLE_OUTPUT_ALWAYS").is_ok_and(|v| v == "1"))
     }
 
     /// `batch`, its last logits `wanted` or not (`batch_on`). The submissions of one with a long piece go without wgpu's semaphores (`Gpu::order_begins`;
     /// KEYHOLE_READ_ORDERED=0: with them, as before): the same commands in the same order, so the same bits.
-    fn batch_of(&mut self, tokens: &[u32], all: bool, wanted: bool) -> io::Result<Vec<f32>> {
+    fn batch_of(&mut self, tokens: &[u32], all: bool, wanted: bool, on: Option<&mut dyn FnMut(f64) -> bool>) -> io::Result<Option<Vec<f32>>> {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if tokens.len() < crate::mma::from() || *OFF.get_or_init(|| std::env::var("KEYHOLE_READ_ORDERED").is_ok_and(|v| v == "0")) {
-            return self.batch_in(tokens, all, wanted);
+            return self.batch_in(tokens, all, wanted, on);
         }
         self.gpu.order_begins();
-        let done = self.batch_in(tokens, all, wanted);
+        let done = self.batch_in(tokens, all, wanted, on);
         self.gpu.order_ends();
         done
     }
 
     /// What the jobs of a piece of `count` positions are chosen by (`ROUNDED`).
-    fn chosen_by(&self, count: usize) -> usize {
+    pub(super) fn chosen_by(&self, count: usize) -> usize {
         if self.fast { count + ROUNDED } else { count }
     }
 
@@ -775,9 +780,9 @@ impl Qwen4 {
         self.read16 && least >= crate::mma::from()
     }
 
-    fn batch_in(&mut self, tokens: &[u32], all: bool, wanted: bool) -> io::Result<Vec<f32>> {
+    fn batch_in(&mut self, tokens: &[u32], all: bool, wanted: bool, on: Option<&mut dyn FnMut(f64) -> bool>) -> io::Result<Option<Vec<f32>>> {
         if tokens.is_empty() {
-            return Ok(vec![]);
+            return Ok(Some(vec![]));
         }
         // What a caller can send wrong is refused before anything changes.
         self.fits(tokens)?;
@@ -836,6 +841,13 @@ impl Qwen4 {
         // and a short last one cut into a pair (`pieces`). A short one goes as a step does
         // (`step_inner`): a piece pays some 24 ms of hand-offs that a step does not (48 round trips
         // of a layer).
+        if !all {
+            match self.layer_outer_batch(tokens, wanted, on)? {
+                super::outer::OuterRun::Done(logits) => return Ok(Some(logits)),
+                super::outer::OuterRun::Stopped => return Ok(None),
+                super::outer::OuterRun::Skipped => {}
+            }
+        }
         let runs: Vec<&[u32]> = self.cuts(tokens);
         // The tokens the caller's next call starts with (`batch_next`), whose n-gram rows this
         // call's last piece reads ahead.
@@ -927,7 +939,7 @@ impl Qwen4 {
             );
             self.kinds_report();
         }
-        Ok(logits)
+        Ok(Some(logits))
     }
 
     /// KEYHOLE_TIMES=3: where the read's layers up to their picks went, summed over its pieces (`Kinds`), us a position
@@ -2523,7 +2535,7 @@ impl Qwen4 {
     /// without pairs in a round as it was). `begun`: commands that go before the first round's, in its submission; `clock`:
     /// the GPU's clock before the first round and after the last.
     #[allow(clippy::too_many_arguments)]
-    fn grouped(&self, mut begun: Option<wgpu::CommandEncoder>, clock: Option<Around>, who: usize, l: usize, count: usize, picks: &[u32], these: &[(usize, u32)], on: On, whole: Option<(&[u32], usize)>) -> usize {
+    pub(super) fn grouped(&self, mut begun: Option<wgpu::CommandEncoder>, clock: Option<Around>, who: usize, l: usize, count: usize, picks: &[u32], these: &[(usize, u32)], on: On, whole: Option<(&[u32], usize)>) -> usize {
         let scratch = on != On::Hot;
         let (used, g) = (self.used, &self.grouped);
         let mut place = vec![NONE; self.experts];
